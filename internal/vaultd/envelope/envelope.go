@@ -13,9 +13,9 @@ import (
 
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 
+	"github.com/devXpro/vault/internal/origin"
 	"github.com/devXpro/vault/internal/vaultd/backend"
-	"github.com/devXpro/vault/internal/vaultd/origin"
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // Value keys: the device-sealed values and the bound text field of vault's "add" form.

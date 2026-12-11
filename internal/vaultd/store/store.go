@@ -22,8 +22,12 @@ var ErrNotPaired = errors.New("store: not paired")
 
 // Pairing is everything vaultd keeps about its pairing. Identity, Cap and Ticket are secret.
 type Pairing struct {
-	V        int      `json:"v"`
-	Hub      string   `json:"hub"`
+	V int `json:"v"`
+	// Hub is the address typed at pairing: it only reaches the hub.
+	Hub string `json:"hub"`
+	// Issuer is the hub's public URL as vault's pair answer named it ($HUB_ISSUER). Key statements and envelopes
+	// are bound to it. Empty in a pairing made before the answer carried it: Hub stands in.
+	Issuer   string   `json:"issuer,omitempty"`
 	Name     string   `json:"name"`
 	Rcv      string   `json:"rcv"`
 	Cap      string   `json:"cap"`
@@ -37,6 +41,15 @@ type Pairing struct {
 	Ticket string `json:"ticket,omitempty"`
 
 	key *ecdsa.PrivateKey
+}
+
+// HubIssuer is the hub string everything vaultd signs or checks is bound to: the issuer vault named at pairing, or
+// the typed address when it named none.
+func (p *Pairing) HubIssuer() string {
+	if p.Issuer != "" {
+		return p.Issuer
+	}
+	return p.Hub
 }
 
 // Key is the identity key.

@@ -257,3 +257,12 @@ func Nonce() string {
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
+
+// VerifyBody checks the signature of a whole body for op with a 65-byte public key.
+func VerifyBody(pub []byte, op string, b Body) error {
+	_, sig, err := Open(b)
+	if err != nil {
+		return err
+	}
+	return Verify(pub, op, b.P, sig)
+}

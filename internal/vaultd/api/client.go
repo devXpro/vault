@@ -15,8 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // maxAnswer is the most of an answer vaultd reads: 20 events with envelopes of 6 KiB fit.
@@ -64,9 +65,9 @@ func RetryAfter(err error) time.Duration {
 	return 0
 }
 
-// NormalizeHub checks a hub address and returns it as the hub's public URL: https (http only for a loopback host,
-// for tests), no user info, path, query or fragment, no trailing slash. This exact string is bound into the key
-// statements and envelopes, so it must equal the hub's HUB_ISSUER.
+// NormalizeHub checks the hub address typed at pairing and returns it as a URL to call: https (http only for a
+// loopback host, for tests), no user info, path, query or fragment, no trailing slash. It only reaches the hub. What
+// statements and envelopes are bound to is the issuer the pair answer names (ValidIssuer).
 func NormalizeHub(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if !strings.Contains(s, "://") {
@@ -90,6 +91,27 @@ func NormalizeHub(s string) (string, error) {
 		return "", errors.New("a hub address must use https")
 	}
 	return scheme + "://" + host, nil
+}
+
+// ValidIssuer checks the hub URL a pair answer names ($HUB_ISSUER): it is bound into statements and envelopes as
+// given, so unlike NormalizeHub it is not rewritten, only refused when it is not a plain https URL (http only for a
+// loopback host) without user info, query, fragment, trailing slash or white space.
+func ValidIssuer(s string) bool {
+	if s == "" || len(s) > 200 || strings.ContainsFunc(s, unicode.IsSpace) || strings.HasSuffix(s, "/") {
+		return false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		h := u.Hostname()
+		return h == "localhost" || h == "127.0.0.1" || h == "::1"
+	}
+	return false
 }
 
 // Client calls one hub's vault.

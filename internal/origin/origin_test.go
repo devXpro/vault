@@ -16,6 +16,11 @@ type vectors struct {
 		Site  string `json:"site"`
 		Alias string `json:"alias"`
 	} `json:"alias"`
+	Allowed []struct {
+		URL     string   `json:"url"`
+		Origins []string `json:"origins"`
+		Allowed bool     `json:"allowed"`
+	} `json:"allowed"`
 }
 
 func load(t *testing.T) vectors {
@@ -54,6 +59,14 @@ func TestDefaultAliasVectors(t *testing.T) {
 		}
 		if got := DefaultAlias(o); got != c.Alias {
 			t.Errorf("DefaultAlias(%q) = %q, want %q", c.Site, got, c.Alias)
+		}
+	}
+}
+
+func TestAllowedVectors(t *testing.T) {
+	for _, c := range load(t).Allowed {
+		if got := Allowed(c.URL, c.Origins); got != c.Allowed {
+			t.Errorf("Allowed(%q, %v) = %t, want %t", c.URL, c.Origins, got, c.Allowed)
 		}
 	}
 }

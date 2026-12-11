@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/devXpro/vault/internal/vaultd/api"
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 func TestNormalizeHub(t *testing.T) {
@@ -75,5 +75,29 @@ func TestErrors(t *testing.T) {
 	srv.Close()
 	if err := api.New(url).Call(context.Background(), k, wire.OpPoll, wire.Poll{}, nil); api.Code(err) != "unreachable" {
 		t.Errorf("closed server: %v", err)
+	}
+}
+
+func TestValidIssuer(t *testing.T) {
+	for s, want := range map[string]bool{
+		"https://hub.example.com":      true,
+		"https://hub.example.com:8443": true,
+		"http://localhost:8080":        true,
+		"http://127.0.0.1:1":           true,
+		"":                             false,
+		"https://hub.example.com/":     false,
+		"https://hub.example.com/x":    true,
+		"http://hub.example.com":       false,
+		"ftp://hub.example.com":        false,
+		"hub.example.com":              false,
+		"https://u@hub.example.com":    false,
+		"https://hub.example.com?q":    false,
+		"https://hub.example.com#f":    false,
+		"https://hub .example.com":     false,
+		"https://":                     false,
+	} {
+		if got := api.ValidIssuer(s); got != want {
+			t.Errorf("ValidIssuer(%q) = %t, want %t", s, got, want)
+		}
 	}
 }

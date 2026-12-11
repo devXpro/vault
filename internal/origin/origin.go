@@ -1,6 +1,6 @@
 // Package origin turns the site text of a record into the origins a login may be filled on (docs/PROTOCOL.md §4.4),
-// gives a record its default alias, and ranks records against a site an assistant names. vault and vaultd must run
-// the same Parse: testdata/vectors.json pins it for both.
+// gives a record its default alias, ranks records against a site an assistant names, and checks a page's origin
+// against them. vault and vaultd import this one copy; testdata/vectors.json pins it (Parse, DefaultAlias, Allowed).
 package origin
 
 import (
@@ -155,4 +155,36 @@ func Loose(o string, origins []string) bool {
 		}
 	}
 	return false
+}
+
+// Of is the origin of a page URL as a browser reports it (http and https only, any host), "" when it has none.
+// vaultd uses it on the tab's URL; it is not restricted to localHosts, because Allowed compares the result with the
+// record's origins exactly.
+func Of(pageURL string) string {
+	u, err := url.Parse(pageURL)
+	if err != nil || u.User != nil {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return ""
+	}
+	if u.Hostname() == "" {
+		return ""
+	}
+	host, err := normHost(u.Hostname())
+	if err != nil {
+		return ""
+	}
+	port := u.Port()
+	if port != "" && (scheme != "https" || port != "443") && (scheme != "http" || port != "80") {
+		return scheme + "://" + host + ":" + port
+	}
+	return scheme + "://" + host
+}
+
+// Allowed reports whether the origin of pageURL is exactly one of origins.
+func Allowed(pageURL string, origins []string) bool {
+	o := Of(pageURL)
+	return o != "" && slices.Contains(origins, o)
 }

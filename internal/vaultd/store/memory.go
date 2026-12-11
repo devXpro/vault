@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // State is what a memory-mode vaultd keeps on disk: nothing that opens anything. The ticket can only ask the person
@@ -16,6 +16,7 @@ import (
 type State struct {
 	V        int      `json:"v"`
 	Hub      string   `json:"hub"`
+	Issuer   string   `json:"issuer,omitempty"`
 	Name     string   `json:"name"`
 	Rcv      string   `json:"rcv"`
 	Backends []string `json:"backends,omitempty"`
@@ -63,7 +64,7 @@ func (m *Memory) Save(p *Pairing) error {
 	if err := EnsureDir(m.Dir); err != nil {
 		return err
 	}
-	st, err := json.Marshal(State{V: 1, Hub: p.Hub, Name: p.Name, Rcv: p.Rcv, Backends: p.Backends})
+	st, err := json.Marshal(State{V: 1, Hub: p.Hub, Issuer: p.Issuer, Name: p.Name, Rcv: p.Rcv, Backends: p.Backends})
 	if err != nil {
 		return err
 	}

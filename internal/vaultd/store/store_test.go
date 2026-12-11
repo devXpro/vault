@@ -14,7 +14,7 @@ import (
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 
 	"github.com/devXpro/vault/internal/vaultd/store"
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // fakeItems is an in-memory Items.

@@ -22,7 +22,7 @@ import (
 	"github.com/devXpro/vault/internal/vaultd/daemon"
 	"github.com/devXpro/vault/internal/vaultd/store"
 	"github.com/devXpro/vault/internal/vaultd/vaulttest"
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 const (
@@ -526,5 +526,94 @@ func TestSupersededPolls(t *testing.T) {
 			t.Fatalf("not detected: %+v", d.Status())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// issuerSpelling is the same loopback server under another name: the hub calls itself localhost, vaultd was typed
+// 127.0.0.1.
+func issuerSpelling(t *testing.T, v *vaulttest.Vault) string {
+	t.Helper()
+	i := strings.LastIndex(v.Hub, ":")
+	if i < 0 || !strings.HasPrefix(v.Hub, "http://127.0.0.1") {
+		t.Fatalf("unexpected fake address %s", v.Hub)
+	}
+	return "http://localhost" + v.Hub[i:]
+}
+
+// TestIssuerFromThePairAnswer: what statements and envelopes are bound to is the hub's name in the pair answer, not
+// the address typed at pairing. The fake checks the key statement and seals the envelope against its issuer, so a
+// login only works when vaultd used it; the issuer also survives a memory-mode re-pair.
+func TestIssuerFromThePairAnswer(t *testing.T) {
+	dir := t.TempDir()
+	b := &recBackend{}
+	e := newEnv(t, store.NewMemory(dir), b)
+	e.v.Issuer = issuerSpelling(t, e.v)
+	r := e.pair(t)
+	st, _, err := store.NewMemory(dir).Previous()
+	if err != nil || st.Hub != e.v.Hub || st.Issuer != e.v.Issuer {
+		t.Fatalf("state %+v (%v): want the typed hub %s and the issuer %s", st, err, e.v.Hub, e.v.Issuer)
+	}
+	e.start(t)
+	req := "lr_AAAAAAAAAAAAAAAAAAAAAA"
+	k := login(t, e, r.ID, req)
+	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
+		Envelope: e.v.Seal(vaulttest.NewDevice(), k, site, "bella@example.com", "pw-1", target, exp())})
+	if rep := report(t, e.v); rep.Outcome != "done" {
+		t.Fatalf("report %+v", rep)
+	}
+	e.halt()
+
+	// A restart: the re-pair carries the issuer, and the new generation signs against it.
+	d2 := daemon.New(daemon.Config{Store: store.NewMemory(dir), Backends: []backend.Backend{&recBackend{}},
+		Log: slog.New(slog.DiscardHandler), QuickPoll: 50 * time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = d2.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(5 * time.Second)
+	for d2.Status().State != daemon.StatePaired {
+		if time.Now().After(deadline) {
+			t.Fatalf("not re-paired: %+v", d2.Status())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	nr := e.v.Only()
+	if nr == nil || nr.ID == r.ID {
+		t.Fatal("no new generation")
+	}
+	e.v.Push(nr.ID, wire.Event{Type: wire.EventKeyNeeded, Req: "lr_BBBBBBBBBBBBBBBBBBBBBB", Round: 1, NotAfter: notAfter()})
+	if k := key(t, e.v); k.Rcv != nr.ID {
+		t.Fatalf("key for %s", k.Rcv)
+	}
+	if st, _, err := store.NewMemory(dir).Previous(); err != nil || st.Issuer != e.v.Issuer || st.Rcv != nr.ID {
+		t.Fatalf("state after the re-pair: %+v (%v)", st, err)
+	}
+}
+
+// TestPairAnswerWithoutIssuer: a vault that does not name its hub (older) leaves the typed address in charge.
+func TestPairAnswerWithoutIssuer(t *testing.T) {
+	e := newEnv(t, store.NewMemory(t.TempDir()), &recBackend{})
+	e.v.OmitIssuer = true
+	r := e.pair(t)
+	e.start(t)
+	k := login(t, e, r.ID, "lr_AAAAAAAAAAAAAAAAAAAAAA")
+	if k.Round != 2 {
+		t.Fatalf("round %d", k.Round)
+	}
+}
+
+// TestPairAnswerInvalidIssuer: an issuer that is not a plain https URL is refused and nothing is kept.
+func TestPairAnswerInvalidIssuer(t *testing.T) {
+	for _, bad := range []string{"https://hub.example.com/", "ftp://hub.example.com", "https://u:p@hub.example.com",
+		"https://hub.example.com?x=1", "hub.example.com", "https://hub example.com", "http://hub.example.com"} {
+		e := newEnv(t, store.NewMemory(t.TempDir()), &recBackend{})
+		e.v.Issuer = bad
+		e.v.AddCode(code)
+		if err := e.d.Pair(context.Background(), e.v.Hub, "mac", code); !errors.Is(err, daemon.ErrInvalid) {
+			t.Errorf("issuer %q: %v, want invalid", bad, err)
+		}
+		if _, err := e.st.Load(); !errors.Is(err, store.ErrNotPaired) {
+			t.Errorf("issuer %q: a pairing was kept", bad)
+		}
 	}
 }
