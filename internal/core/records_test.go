@@ -17,12 +17,13 @@ import (
 func TestAddRecord(t *testing.T) {
 	e := newEnv(t)
 	a := e.alice
-	res := e.addRecord(a, "https://www.example.co.uk/login https://login.example.co.uk", "", "u", "p")
+	res := e.addRecord(a, "https://www.example.co.uk/login https://login.example.co.uk", "example.co.uk", "u", "p")
 	if res.Document == nil || res.Toast == "" {
 		t.Fatal("no document after add")
 	}
 	rec := e.state(a).Records[0]
-	if rec.Alias != "example.co.uk" || !slices.Equal(rec.Origins, []string{"https://www.example.co.uk", "https://login.example.co.uk"}) ||
+	if rec.Alias != "example.co.uk" || rec.Bound != "example.co.uk" ||
+		!slices.Equal(rec.Origins, []string{"https://www.example.co.uk", "https://login.example.co.uk"}) ||
 		rec.Site != "https://www.example.co.uk/login https://login.example.co.uk" || rec.Form != formAdd ||
 		rec.Device != confirm.KID(e.phone.agree.PublicKey().Bytes()) {
 		t.Fatalf("record %+v", rec)
@@ -33,17 +34,19 @@ func TestAddRecord(t *testing.T) {
 	for name, c := range map[string]struct {
 		site, alias, code, field string
 	}{
-		"taken default":   {"https://shop.example.co.uk", "", "alias_taken", "alias"},
-		"taken typed":     {"https://other.example", "example.co.uk", "alias_taken", "alias"},
-		"recent":          {"https://other.example", "recent", "alias_invalid", "alias"},
-		"upper case":      {"https://other.example", "Other", "alias_invalid", "alias"},
-		"http":            {"http://other.example", "", "site_invalid", "site"},
-		"empty site":      {"", "", "required", "site"},
-		"six sites":       {"a.example b.example c.example d.example e.example f.example", "", "too_many_sites", "site"},
-		"newline":         {"https://a.example\nhttps://b.example", "", "site_invalid", "site"},
-		"zero width":      {"https://a.example\u200b", "", "site_invalid", "site"},
-		"long site":       {"https://a.example/" + strings.Repeat("x", 600), "", "site_invalid", "site"},
-		"ipv6 no default": {"http://[::1]:8080", "", "alias_invalid", "alias"},
+		"no alias":       {"https://shop.example.co.uk", "", "required", "alias"},
+		"blank alias":    {"https://shop.example.co.uk", "  ", "required", "alias"},
+		"alias newline":  {"https://shop.example.co.uk", "shop\n", "alias_invalid", "alias"},
+		"taken typed":    {"https://other.example", "example.co.uk", "alias_taken", "alias"},
+		"recent":         {"https://other.example", "recent", "alias_invalid", "alias"},
+		"upper case":     {"https://other.example", "Other", "alias_invalid", "alias"},
+		"http":           {"http://other.example", "", "site_invalid", "site"},
+		"empty site":     {"", "", "required", "site"},
+		"six sites":      {"a.example b.example c.example d.example e.example f.example", "", "too_many_sites", "site"},
+		"newline":        {"https://a.example\nhttps://b.example", "", "site_invalid", "site"},
+		"zero width":     {"https://a.example\u200b", "", "site_invalid", "site"},
+		"long site":      {"https://a.example/" + strings.Repeat("x", 600), "", "site_invalid", "site"},
+		"ipv6 bad alias": {"http://[::1]:8080", "[::1]", "alias_invalid", "alias"},
 	} {
 		_, err := e.submitAdd(a, c.site, c.alias, "u", "p")
 		var r *Refusal
@@ -57,7 +60,7 @@ func TestAddRecord(t *testing.T) {
 		t.Fatalf("no bundle: %v", err)
 	}
 	// A hint on two lines or too long.
-	values := map[string]string{"site": "https://h.example", "hint": strings.Repeat("h", 41)}
+	values := map[string]string{"site": "https://h.example", "alias": "h", "hint": strings.Repeat("h", 41)}
 	if _, err := e.svc.FormPost(e.ctx, a, formAdd, contract.FormRequest{Values: values, Action: formAdd,
 		Bundle: e.phone.bundle(a, formAdd, values, "u", "p")}); refusalCode(err) != "hint_invalid" {
 		t.Fatalf("a long hint: %v", err)
@@ -168,11 +171,95 @@ func TestEditRecord(t *testing.T) {
 	}
 }
 
+// Every confirmation expects the alias the record's bundle carries bound in, with the site (FX-M1's open point): two
+// authentic bundles of one person, form and site can no longer stand in for each other, because the phone finds
+// another alias bound in the other one and fails with mismatch. A rename keeps the bundle and the alias it carries.
+func TestAliasIsExpected(t *testing.T) {
+	e, mac, _ := setup(t) // "example.com" on https://example.com, known to mac
+	a := e.alice
+	work := e.state(a).Records[0]
+	e.addRecord(a, "https://example.com", "home", "u2", "p2") // a second login of the same site, through the same form
+	home := e.state(a).Records[1]
+	if work.Bound != "example.com" || home.Bound != "home" || work.Form != home.Form {
+		t.Fatalf("bound aliases %q %q", work.Bound, home.Bound)
+	}
+	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+	it := confirmed(e, mac, id)
+	if it.Bundle == nil || len(it.Bundle.Expect) != 2 || it.Bundle.Expect["site"] != "https://example.com" ||
+		it.Bundle.Expect["alias"] != "example.com" {
+		t.Fatalf("expect %+v", it.Bundle)
+	}
+	e.phone.approve(it, e.clock.now()) // its own bundle passes
+	// The other login's bundle in its place (a lying hub handed it over when the record was saved): the phone refuses.
+	b, err := confirm.OpenBundle(e.phone.agree, confirm.PublicKey(e.phone.bkey), home.Bundle, hub, wire.Module, a.Acc,
+		a.Sub, it.Bundle.Form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirm.CheckExpect(b, it.Bundle.Expect) {
+		t.Fatal("the phone would take another record's bundle")
+	}
+	if !confirm.CheckExpect(b, map[string]string{"site": work.Site}) {
+		t.Fatal("the site alone should not tell the two apart: the test lost its point")
+	}
+
+	// A rename keeps the bundle, so the confirmations still expect the alias it carries, and that alias stays taken.
+	edit := func(values map[string]string, bundle string) error {
+		_, err := e.svc.FormPost(e.ctx, a, formEdit, contract.FormRequest{Values: values, Section: secLogins,
+			Row: work.ID, Action: actEdit, Bundle: bundle})
+		return err
+	}
+	if err := edit(map[string]string{"alias": "job"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.state(a).Records[0]; got.Alias != "job" || got.Bound != "example.com" {
+		t.Fatalf("rename %+v", got)
+	}
+	if _, err := e.submitAdd(a, "https://other.example", "example.com", "u", "p"); refusalCode(err) != "alias_taken" {
+		t.Fatalf("an alias another bundle carries: %v", err)
+	}
+	if _, err := e.svc.Reveal(e.ctx, a, "job"); err != nil {
+		t.Fatal(err)
+	}
+	var show *contract.OutboxItem
+	for _, x := range e.outbox() {
+		if strings.HasPrefix(x.ID, "vault:show:") {
+			show = &x
+		}
+	}
+	if show == nil || show.Bundle == nil || show.Bundle.Expect["alias"] != "example.com" {
+		t.Fatalf("the reveal does not expect the bound alias: %+v", show)
+	}
+
+	// A new bundle needs an alias to carry: an edit that replaces it without one is refused on the alias field.
+	values := map[string]string{"site": "https://example.com"}
+	var r *Refusal
+	if err := edit(values, e.phone.bundle(a, formEdit, values, "u3", "p3")); refusalCode(err) != "required" ||
+		!asRefusal(err, &r) || r.Field != "alias" {
+		t.Fatalf("a new bundle without an alias: %v", err)
+	}
+	values["alias"] = "job"
+	if err := edit(values, e.phone.bundle(a, formEdit, values, "u3", "p3")); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.state(a).Records[0]; got.Bound != "job" || got.Form != formEdit {
+		t.Fatalf("replace %+v", got)
+	}
+	if _, err := e.submitAdd(a, "https://other.example", "example.com", "u", "p"); err != nil {
+		t.Fatalf("the old alias is free once no bundle carries it: %v", err)
+	}
+
+	// A record saved before aliases were bound expects its site only.
+	if got := (&Record{Site: "https://old.example"}).expect(); len(got) != 1 || got["site"] != "https://old.example" {
+		t.Fatalf("legacy expect %v", got)
+	}
+}
+
 func TestRecentAndScreenActions(t *testing.T) {
 	e, mac, _ := setup(t)
 	a := e.alice
 	first := e.state(a).Records[0].ID
-	e.addRecord(a, "https://second.example", "", "u", "p")
+	e.addRecord(a, "https://second.example", "second.example", "u", "p")
 	second := e.state(a).Records[1].ID
 	if e.state(a).Recent != second {
 		t.Fatal("the last added is not recent")

@@ -215,9 +215,10 @@ func (w *world) pairingCode() string {
 // addRecord adds the test login through the add form, sealed by the phone as the app does.
 func (w *world) addRecord() {
 	w.t.Helper()
-	values := map[string]string{"site": site, "alias": "", "hint": ""}
+	values := map[string]string{"site": site, "alias": "bank.example", "hint": ""}
+	bound := map[string]string{"site": site, "alias": "bank.example"} // the app leaves empty fields out
 	b, err := confirm.SealBundle(w.phone.bkey, w.phone.agree.PublicKey().Bytes(), confirm.Bundle{V: 1,
-		Values: map[string]string{"login": login, "password": password}, Bound: map[string]string{"site": site}},
+		Values: map[string]string{"login": login, "password": password}, Bound: bound},
 		issuer, wire.Module, w.alice.Acc, w.alice.Sub, "add")
 	if err != nil {
 		w.t.Fatal(err)

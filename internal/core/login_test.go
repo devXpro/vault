@@ -26,7 +26,7 @@ func TestLoginEndToEnd(t *testing.T) {
 	a := e.alice
 	r := e.newReceiver()
 	r.pair(a, "mac", wire.ModeKeychain)
-	e.addRecord(a, "https://login.example.com", "", markerLogin, markerPassword)
+	e.addRecord(a, "https://login.example.com", "example.com", markerLogin, markerPassword)
 	r.poll() // online
 
 	id, code := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
@@ -166,7 +166,7 @@ func TestEnumerationResistance(t *testing.T) {
 	a := e.alice
 	r := e.newReceiver()
 	r.pair(a, "mac", wire.ModeKeychain)
-	e.addRecord(a, "https://bank.example", "", "u", "p")
+	e.addRecord(a, "https://bank.example", "bank.example", "u", "p")
 	r.poll()
 
 	shape := func(in LoginIn) (map[string]string, []wire.Event, string) {

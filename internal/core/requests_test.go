@@ -19,7 +19,7 @@ func setup(t *testing.T) (*env, *receiver, *receiver) {
 	mac, srv := e.newReceiver(), e.newReceiver()
 	mac.pair(a, "mac", wire.ModeKeychain)
 	srv.pair(a, "srv", wire.ModeKeychain)
-	e.addRecord(a, "https://example.com", "", "u", "p")
+	e.addRecord(a, "https://example.com", "example.com", "u", "p")
 	rec := e.state(a).Records[0].ID
 	if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, _ time.Time) error {
 		st.receiver(mac.rcv).Known = []string{rec}
@@ -318,7 +318,7 @@ func TestDelete(t *testing.T) {
 	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
 	confirmed(e, mac, id)
 	bella := Caller{Acc: a.Acc, Sub: "per_bella"}
-	e.addRecord(bella, "https://bella.example", "", "b", "b")
+	e.addRecord(bella, "https://bella.example", "bella.example", "b", "b")
 	if err := e.svc.DeletePerson(e.ctx, a.Acc, a.Sub); err != nil {
 		t.Fatal(err)
 	}

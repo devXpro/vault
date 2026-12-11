@@ -121,7 +121,7 @@ func TestScreenSpeaksTheLanguage(t *testing.T) {
 	}
 
 	e.ctx = pl
-	res := e.addRecord(a, "https://login.example.com", "", "u", "p")
+	res := e.addRecord(a, "https://login.example.com", "example.com", "u", "p")
 	if res.Toast != textsPL["toast.added"] || res.Document.Title != textsPL["tab.title"] {
 		t.Fatalf("add in Polish: %q", res.Toast)
 	}

@@ -37,6 +37,10 @@ type Record struct {
 	Created int64    `json:"created"`
 	Updated int64    `json:"updated"`
 	Used    int64    `json:"used,omitempty"`
+	// Bound is the alias text the bundle carries bound in, exactly as the form sent it with the bundle: a rename keeps
+	// the bundle and so this text. Every confirmation of the record expects it (Record.expect). Empty only for a record
+	// saved before aliases were bound.
+	Bound string `json:"bound,omitempty"`
 }
 
 // Receiver is one pairing generation of a receiver (vaultd).

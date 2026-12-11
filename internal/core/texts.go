@@ -92,6 +92,7 @@ var (
 	refHintInvalid  = newRefusal(422, "hint_invalid", "hint")
 	refSiteRequired = newRefusal(422, "required", "site")
 	refPassRequired = newRefusal(422, "required", "password")
+	refAliasNeeded  = newRefusal(422, "required", "alias")
 	refTooMany      = newRefusal(422, "too_many_records", "")
 	refGone         = newRefusal(404, "gone", "")
 	refUpdateApp    = newRefusal(400, "update_app", "")

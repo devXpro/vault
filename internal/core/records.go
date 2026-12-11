@@ -59,7 +59,8 @@ func checkHint(h string) *Refusal {
 }
 
 // pickAlias is the alias a record gets: the one typed, else the registrable domain of its first origin; unique among
-// the person's other records.
+// the person's other records, both their aliases and the aliases their bundles carry bound in (Record.Bound), so no
+// two bundles of a person name the same alias.
 func (st *State) pickAlias(typed string, origins []string, self string) (string, *Refusal) {
 	a := strings.TrimSpace(typed)
 	if a == "" {
@@ -69,11 +70,36 @@ func (st *State) pickAlias(typed string, origins []string, self string) (string,
 		return "", refAliasInvalid
 	}
 	for _, r := range st.Records {
-		if r.Alias == a && r.ID != self {
+		if (r.Alias == a || strings.TrimSpace(r.Bound) == a) && r.ID != self {
 			return "", refAliasTaken
 		}
 	}
 	return a, nil
+}
+
+// boundAlias is the alias text a submission with a new bundle binds into it: the alias as the form sent it, which the
+// app bound into the bundle with the other text fields (an empty one is left out of a bundle). A new bundle needs one:
+// the confirmations expect it, so the phone refuses another of the person's bundles in its place.
+func boundAlias(req contract.FormRequest) (string, *Refusal) {
+	typed := req.Values["alias"]
+	switch {
+	case strings.TrimSpace(typed) == "":
+		return "", refAliasNeeded
+	case len(typed) > maxSiteText || !clean(typed):
+		return "", refAliasInvalid
+	}
+	return typed, nil
+}
+
+// expect is what a confirmation of rec asks the phone to find bound in its bundle (PROTOCOL §7.2): the site text and
+// the alias as the form sent them. Together they tell the person's records apart, so a bundle of another record (two
+// logins of one site, of one form) fails with mismatch. A record saved before aliases were bound has only the site.
+func (rec *Record) expect() map[string]string {
+	m := map[string]string{"site": rec.Site}
+	if rec.Bound != "" {
+		m["alias"] = rec.Bound
+	}
+	return m
 }
 
 func checkBundle(b string) *Refusal {
@@ -163,7 +189,11 @@ func (st *State) add(req contract.FormRequest, now time.Time, lang string) (stri
 	if ref := checkBundle(req.Bundle); ref != nil {
 		return "", ref
 	}
-	alias, ref := st.pickAlias(req.Values["alias"], origins, "")
+	bound, ref := boundAlias(req)
+	if ref != nil {
+		return "", ref
+	}
+	alias, ref := st.pickAlias(bound, origins, "")
 	if ref != nil {
 		return "", ref
 	}
@@ -173,7 +203,7 @@ func (st *State) add(req contract.FormRequest, now time.Time, lang string) (stri
 	}
 	t := now.Unix()
 	rec := Record{ID: newID("rec_"), Alias: alias, Site: site, Origins: origins, Hint: hint, Form: formAdd,
-		Bundle: req.Bundle, Device: confirm.BundleKID(req.Bundle), Created: t, Updated: t}
+		Bundle: req.Bundle, Bound: bound, Device: confirm.BundleKID(req.Bundle), Created: t, Updated: t}
 	st.Records = append(st.Records, rec)
 	st.Recent = rec.ID
 	return tr(lang, "toast.added"), nil
@@ -184,13 +214,16 @@ func (st *State) add(req contract.FormRequest, now time.Time, lang string) (stri
 func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time, lang string) (string, error) {
 	site := req.Values["site"]
 	replace := site != "" || req.Bundle != ""
-	origins := rec.Origins
+	origins, bound := rec.Origins, rec.Bound
 	if replace {
 		var ref *Refusal
 		if origins, ref = checkSite(site); ref != nil {
 			return "", ref
 		}
 		if ref := checkBundle(req.Bundle); ref != nil {
+			return "", ref
+		}
+		if bound, ref = boundAlias(req); ref != nil {
 			return "", ref
 		}
 	}
@@ -213,7 +246,7 @@ func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time, lang
 	}
 	rec.Alias, rec.Hint, rec.Updated = alias, hint, now.Unix()
 	if replace {
-		rec.Site, rec.Origins, rec.Form, rec.Bundle = site, origins, formEdit, req.Bundle
+		rec.Site, rec.Origins, rec.Form, rec.Bundle, rec.Bound = site, origins, formEdit, req.Bundle, bound
 		rec.Device = confirm.BundleKID(req.Bundle)
 		for i := range st.Receivers {
 			st.Receivers[i].Known = slices.DeleteFunc(st.Receivers[i].Known, func(id string) bool { return id == rec.ID })

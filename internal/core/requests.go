@@ -282,7 +282,7 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 	item := contract.OutboxItem{ID: confirmID(r.ID), Account: st.acc, Person: st.person, Kind: contract.NotifyConfirm,
 		Title: tr(lang, "confirm.login_title", rec.Alias), Lines: lines, Code: r.Code, Requires: contract.RequiresDevice,
 		CreatedAt: now.UTC().Format(time.RFC3339), ExpiresAt: expires.UTC().Format(time.RFC3339),
-		Bundle: &contract.ConfirmBundle{Form: rec.Form, Value: rec.Bundle, Expect: map[string]string{"site": rec.Site},
+		Bundle: &contract.ConfirmBundle{Form: rec.Form, Value: rec.Bundle, Expect: rec.expect(),
 			Receiver: &contract.ConfirmReceiver{ID: rc.ID, Name: rc.Name, Identity: rc.Identity, Key: pub,
 				KeyExp: keyExp, KeyNonce: r.ID, KeySig: sig},
 			Context: string(ctxJSON)}}
@@ -308,7 +308,7 @@ func (s *Service) show(st *State, rec *Record, now time.Time) {
 		Kind: contract.NotifyConfirm, Title: tr(lang, "confirm.show_title", rec.Alias), Lines: lines, Code: newCode(nil),
 		Requires: contract.RequiresDevice, CreatedAt: now.UTC().Format(time.RFC3339),
 		ExpiresAt: now.Add(confirmLife).UTC().Format(time.RFC3339),
-		Bundle: &contract.ConfirmBundle{Form: rec.Form, Value: rec.Bundle, Expect: map[string]string{"site": rec.Site},
+		Bundle: &contract.ConfirmBundle{Form: rec.Form, Value: rec.Bundle, Expect: rec.expect(),
 			Show: showSeconds}}
 	if err := confirm.CheckItem(item); err != nil {
 		s.log.Error("a show confirmation breaks the contract", "err", err)

@@ -137,7 +137,7 @@ func TestTripwireTwoKeys(t *testing.T) {
 	a := e.alice
 	r := e.newReceiver()
 	r.pair(a, "mac", wire.ModeKeychain)
-	e.addRecord(a, "https://example.com", "", "u", "p")
+	e.addRecord(a, "https://example.com", "example.com", "u", "p")
 	r.poll()
 	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
 	ev := r.poll()
@@ -281,7 +281,7 @@ func TestRepair(t *testing.T) {
 	if r.ticket == "" {
 		t.Fatal("memory mode got no ticket")
 	}
-	e.addRecord(a, "https://example.com", "", "u", "p")
+	e.addRecord(a, "https://example.com", "example.com", "u", "p")
 	recID := e.state(a).Records[0].ID
 	if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, _ time.Time) error {
 		st.receiver(r.rcv).Known = []string{recID}
