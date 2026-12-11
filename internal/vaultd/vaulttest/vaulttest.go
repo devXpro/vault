@@ -44,6 +44,7 @@ type Key struct {
 	Round    int
 	Pub      []byte
 	NotAfter int64
+	Label    string
 }
 
 // Report is an outcome vaultd reported.
@@ -379,7 +380,7 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
 			return
 		}
-		v.Keys <- Key{Rcv: rc.ID, Req: k.Req, Round: k.Round, Pub: pub, NotAfter: k.NotAfter}
+		v.Keys <- Key{Rcv: rc.ID, Req: k.Req, Round: k.Round, Pub: pub, NotAfter: k.NotAfter, Label: k.Label}
 		answer(w, http.StatusOK, struct{}{})
 	case wire.OpReport:
 		var rep wire.Report

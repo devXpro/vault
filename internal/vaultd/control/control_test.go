@@ -16,6 +16,8 @@ import (
 type fakeHandler struct {
 	paired  bool
 	gotCode string
+	target  string
+	label   string
 }
 
 func (h *fakeHandler) Status() daemon.Status {
@@ -26,7 +28,7 @@ func (h *fakeHandler) Status() daemon.Status {
 	return s
 }
 
-func (h *fakeHandler) Pair(_ context.Context, _, name, code string) error {
+func (h *fakeHandler) PairExpecting(_ context.Context, _, name, code string, _ []string) error {
 	if name == "taken" {
 		return errors.New("x")
 	}
@@ -34,7 +36,14 @@ func (h *fakeHandler) Pair(_ context.Context, _, name, code string) error {
 	return nil
 }
 
-func (h *fakeHandler) TrustDevice(string) error { return daemon.ErrUnknownDevice }
+func (h *fakeHandler) TrustDevice(string, bool) error { return daemon.ErrUnknownDevice }
+
+func (h *fakeHandler) ForgetDevice(string) error { return daemon.ErrUnknownDevice }
+
+func (h *fakeHandler) BindTarget(target, label string) error {
+	h.target, h.label = target, label
+	return nil
+}
 
 func (h *fakeHandler) Unpair(context.Context) error { h.paired = false; return nil }
 
@@ -82,6 +91,13 @@ func TestSocket(t *testing.T) {
 	}
 	if a := call(control.Request{Op: "trust_device", Fingerprint: "x"}); a.Error != "unknown_device" {
 		t.Fatalf("trust %+v", a)
+	}
+	if a := call(control.Request{Op: "forget_device", Fingerprint: "x"}); a.Error != "unknown_device" {
+		t.Fatalf("forget device %+v", a)
+	}
+	a = call(control.Request{Op: "target", Target: "paseo:agent-1/1765480000000-abc", Label: "Fix the build"})
+	if a.Error != "" || h.target != "paseo:agent-1/1765480000000-abc" || h.label != "Fix the build" {
+		t.Fatalf("target %+v", a)
 	}
 	if a := call(control.Request{Op: "nope"}); a.Error != "unknown_op" {
 		t.Fatalf("unknown op %+v", a)

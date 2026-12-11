@@ -2,10 +2,10 @@
 // waits for logins the person approves on the phone, opens each envelope with a key that lives for one login, and
 // fills the login form in the agent's own browser tab.
 //
-//	vaultd pair --hub https://hub.example.com --name mac [CODE]
+//	vaultd pair --hub https://hub.example.com --name mac [--device "ABCD EFGH IJKL MNOP"] [CODE]
 //	vaultd run [--backend paseo] [--paseo http://127.0.0.1:6767]
 //	vaultd status
-//	vaultd trust-device "ABCD EFGH IJKL MNOP"
+//	vaultd trust-device [--replace] "ABCD EFGH IJKL MNOP" | vaultd forget-device "ABCD EFGH IJKL MNOP"
 //	vaultd unpair | vaultd forget
 package main
 
@@ -39,13 +39,17 @@ var version = "dev"
 const usage = `vaultd: the vault receiver daemon
 
 Usage:
-  vaultd pair --hub URL --name NAME [--mode keychain] [CODE]
-                       pair with the vault of a hub; without CODE it is read from the terminal
+  vaultd pair --hub URL --name NAME [--mode keychain] [--device FINGERPRINT]... [CODE]
+                       pair with the vault of a hub; without CODE it is read from the terminal; --device names
+                       the phone (its fingerprint in the app) that approves logins, so no other device is pinned
   vaultd run [--mode keychain|memory] [--state DIR] [--backend paseo|browser] [--paseo URL]
                        the daemon (memory mode: the first start reads VAULTD_HUB, VAULTD_NAME, VAULTD_PAIR_CODE)
   vaultd status        the running daemon's state
-  vaultd trust-device FINGERPRINT
-                       trust the phone whose envelope was refused (compare the fingerprint with the app first)
+  vaultd trust-device [--replace] FINGERPRINT
+                       trust the phone whose envelope was refused (compare the fingerprint with the app first;
+                       --replace forgets every other pinned device), or confirm a device pinned on first use
+  vaultd forget-device FINGERPRINT
+                       forget a pinned device
   vaultd unpair        tell vault and forget the pairing
   vaultd forget        forget the pairing here only
   vaultd version
@@ -67,6 +71,8 @@ type opts struct {
 	hub, name                          string
 	backends                           string
 	paseoURL                           string
+	devices                            stringList
+	replace                            bool
 }
 
 func (o *opts) register(fs *flag.FlagSet) {
@@ -79,6 +85,8 @@ func (o *opts) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.name, "name", "", "this receiver's name, e.g. mac")
 	fs.StringVar(&o.backends, "backend", "paseo", "fill backends, comma-separated: paseo, browser")
 	fs.StringVar(&o.paseoURL, "paseo", paseo.DefaultBase, "the Paseo daemon's address (loopback only)")
+	fs.Var(&o.devices, "device", "pair: the fingerprint of a phone that will approve logins (repeatable; from the app)")
+	fs.BoolVar(&o.replace, "replace", false, "trust-device: the device replaces every pinned one")
 }
 
 func (o *opts) resolve() error {
@@ -145,7 +153,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "status":
 		err = cmdStatus(ctx, &o, stdout)
 	case "trust-device":
-		err = cmdSocket(ctx, &o, control.Request{Op: control.OpTrustDevice, Fingerprint: strings.Join(positional, " ")},
+		err = cmdSocket(ctx, &o, control.Request{Op: control.OpTrustDevice, Fingerprint: strings.Join(positional, " "),
+			Replace: o.replace},
+			stdout)
+	case "forget-device":
+		err = cmdSocket(ctx, &o, control.Request{Op: control.OpForgetDevice, Fingerprint: strings.Join(positional, " ")},
 			stdout)
 	case "unpair":
 		err = cmdUnpair(ctx, &o, control.OpUnpair, stdout, log)
@@ -261,7 +273,8 @@ func cmdPair(ctx context.Context, o *opts, args []string, stdin io.Reader, stdou
 	}
 	var st daemon.Status
 	if ans, err := callSocket(ctx, o.socket, control.Request{Op: control.OpPair, Hub: o.hub, Name: o.name,
-		Code: code}); err == nil {
+		Devices: o.devices,
+		Code:    code}); err == nil {
 		if ans.Error != "" {
 			return pairError(ans.Error)
 		}
@@ -274,7 +287,7 @@ func cmdPair(ctx context.Context, o *opts, args []string, stdin io.Reader, stdou
 		if err != nil {
 			return err
 		}
-		if err := d.Pair(ctx, o.hub, o.name, code); err != nil {
+		if err := d.PairExpecting(ctx, o.hub, o.name, code, o.devices); err != nil {
 			return pairError(control.ErrorCode(err))
 		}
 		st = d.Status()
@@ -337,6 +350,16 @@ func printStatus(w io.Writer, ans control.Answer) error {
 	}
 	if s.RefusedDevice != "" {
 		_, _ = fmt.Fprintf(w, "refused:     %s (compare it with the iPhone app, then vaultd trust-device)\n", s.RefusedDevice)
+		if s.PinsSuspect {
+			_, _ = fmt.Fprintln(w, "             another device is pinned: if your phone did not change, that pin may be forged;"+
+				" trust-device --replace keeps only this one")
+		}
+	}
+	for _, u := range s.UnconfirmedDevices {
+		_, _ = fmt.Fprintf(w, "unconfirmed: %s (pinned on first use: compare it with the app, then vaultd trust-device)\n", u)
+	}
+	for _, x := range s.ExpectedDevices {
+		_, _ = fmt.Fprintf(w, "expected:    %s\n", x)
 	}
 	if s.LastError != "" {
 		_, _ = fmt.Fprintf(w, "last error:  %s\n", s.LastError)
@@ -373,5 +396,15 @@ func cmdUnpair(ctx context.Context, o *opts, op string, stdout io.Writer, log *s
 		return err
 	}
 	_, _ = fmt.Fprintln(stdout, "Pairing forgotten.")
+	return nil
+}
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ",") }
+
+func (l *stringList) Set(v string) error {
+	*l = append(*l, v)
 	return nil
 }

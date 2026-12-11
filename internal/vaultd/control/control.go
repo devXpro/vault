@@ -27,6 +27,10 @@ const (
 	OpTrustDevice = "trust_device"
 	OpUnpair      = "unpair"
 	OpForget      = "forget"
+	// OpForgetDevice removes a pinned device by its fingerprint.
+	OpForgetDevice = "forget_device"
+	// OpTarget records a target the Paseo plugin's vault_target tool made for an agent, with the agent's title.
+	OpTarget = "target"
 )
 
 // Request is one line from a client.
@@ -36,6 +40,13 @@ type Request struct {
 	Name        string `json:"name,omitempty"`
 	Code        string `json:"code,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Replace (trust_device): the refused device takes the place of every pinned one.
+	Replace bool `json:"replace,omitempty"`
+	// Devices (pair): the fingerprints of the phones that will approve logins (optional, at most 4).
+	Devices []string `json:"devices,omitempty"`
+	// Target and Label (target): a target and the title of the agent it belongs to.
+	Target string `json:"target,omitempty"`
+	Label  string `json:"label,omitempty"`
 }
 
 // Answer is the status, or an error code.
@@ -47,8 +58,10 @@ type Answer struct {
 // Handler is what the socket drives (the daemon).
 type Handler interface {
 	Status() daemon.Status
-	Pair(ctx context.Context, hub, name, code string) error
-	TrustDevice(fp string) error
+	PairExpecting(ctx context.Context, hub, name, code string, devices []string) error
+	TrustDevice(fp string, replace bool) error
+	ForgetDevice(fp string) error
+	BindTarget(target, label string) error
 	Unpair(ctx context.Context) error
 	Forget() error
 }
@@ -152,10 +165,14 @@ func handle(ctx context.Context, h Handler, req Request) Answer {
 	case OpStatus:
 	case OpPair:
 		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		err = h.Pair(cctx, req.Hub, req.Name, req.Code)
+		err = h.PairExpecting(cctx, req.Hub, req.Name, req.Code, req.Devices)
 		cancel()
 	case OpTrustDevice:
-		err = h.TrustDevice(req.Fingerprint)
+		err = h.TrustDevice(req.Fingerprint, req.Replace)
+	case OpForgetDevice:
+		err = h.ForgetDevice(req.Fingerprint)
+	case OpTarget:
+		err = h.BindTarget(req.Target, req.Label)
 	case OpUnpair:
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err = h.Unpair(cctx)

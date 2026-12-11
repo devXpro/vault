@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 )
@@ -37,6 +38,12 @@ type Pairing struct {
 	Identity string `json:"identity,omitempty"`
 	// Devices are the pinned device signing keys (base64url of the 65-byte point).
 	Devices []string `json:"devices,omitempty"`
+	// Unconfirmed are the pinned device keys the first envelope pinned on its own (TOFU) and the person has not
+	// confirmed against the app yet (vaultd trust-device with their fingerprint).
+	Unconfirmed []string `json:"unconfirmed,omitempty"`
+	// Expect are the normalised fingerprints of the phones the person named at pairing: the first envelope pins its
+	// device only when it is one of them (no TOFU of an unknown device, SR2 L3).
+	Expect []string `json:"expect,omitempty"`
 	// Ticket is the re-pair ticket (memory mode).
 	Ticket string `json:"ticket,omitempty"`
 
@@ -184,4 +191,32 @@ func readJSON(path string, v any) error {
 		return err
 	}
 	return json.Unmarshal(data, v)
+}
+
+// Unpin removes a pinned device key by its fingerprint (as NormFP compares); false when none has it.
+func (p *Pairing) Unpin(fp string) bool {
+	n := len(p.Devices)
+	match := func(d string) bool {
+		b, err := confirm.DecodeKey(d)
+		return err == nil && NormFP(confirm.Fingerprint(b)) == NormFP(fp)
+	}
+	p.Devices = slices.DeleteFunc(p.Devices, match)
+	p.Unconfirmed = slices.DeleteFunc(p.Unconfirmed, match)
+	return len(p.Devices) != n
+}
+
+// UnconfirmedFingerprints are the fingerprints of the device keys pinned on first use and not confirmed yet.
+func (p *Pairing) UnconfirmedFingerprints() []string {
+	out := []string{}
+	for _, d := range p.Unconfirmed {
+		if b, err := confirm.DecodeKey(d); err == nil {
+			out = append(out, confirm.Fingerprint(b))
+		}
+	}
+	return out
+}
+
+// NormFP is a fingerprint as compared: upper case, without spaces and dashes.
+func NormFP(s string) string {
+	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(s))
 }

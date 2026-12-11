@@ -54,9 +54,11 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	}
 	d.mu.Lock()
 	devices := append([]string(nil), p.Devices...)
+	expect := append([]string(nil), p.Expect...)
 	d.mu.Unlock()
 	opened, err := envelope.Open(priv, value, envelope.Params{
-		Hub: p.HubIssuer(), Rcv: p.Rcv, Req: req, Now: d.now(), Devices: devices, Backend: d.backendFor,
+		Hub: p.HubIssuer(), Rcv: p.Rcv, Req: req, Now: d.now(), Devices: devices, Expect: expect,
+		Backend: d.backendFor,
 	})
 	if err != nil {
 		var r *envelope.Refusal
@@ -74,6 +76,10 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	if opened.Pin {
 		d.mu.Lock()
 		p.Pin(opened.Device)
+		if len(p.Expect) == 0 {
+			p.Unconfirmed = append(p.Unconfirmed, confirm.Encode(opened.Device)) // TOFU: the person confirms it later
+		}
+		p.Expect = nil
 		err := d.cfg.Store.Save(p)
 		d.mu.Unlock()
 		if err != nil {
@@ -84,6 +90,13 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	b := d.backendFor(backend.Prefix(opened.Target))
 	if b == nil {
 		return backend.EnvelopeInvalid, "target"
+	}
+	if backend.Prefix(opened.Target) == wire.BackendPaseo {
+		if _, ok := d.targetLabel(opened.Target); !ok {
+			// Not a target the agent made with vault_target in the last 30 minutes: another assistant may be aiming
+			// at that agent's tab (SR2 L6).
+			return backend.TargetGone, "unbound"
+		}
 	}
 	lock := d.targetLock(opened.Target)
 	lock.Lock()

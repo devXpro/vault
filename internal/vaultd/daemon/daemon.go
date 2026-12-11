@@ -11,10 +11,12 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 
@@ -87,9 +89,17 @@ type Status struct {
 	Online             bool     `json:"online"`
 	DeviceFingerprints []string `json:"device_fingerprints"`
 	RefusedDevice      string   `json:"refused_device,omitempty"`
-	LastError          string   `json:"last_error,omitempty"`
-	Version            string   `json:"version"`
-	Recent             []Fill   `json:"recent"`
+	// UnconfirmedDevices are pinned on first use and not yet confirmed against the app (SR2 L3).
+	UnconfirmedDevices []string `json:"unconfirmed_devices"`
+	// ExpectedDevices are the phones named at pairing, while none is pinned yet.
+	ExpectedDevices []string `json:"expected_devices,omitempty"`
+	// PinsSuspect: an envelope came from an unknown device while others are pinned. Either the phone changed, or the
+	// pinned key is not the person's phone (a forged first login): replace rather than add, unless both phones are
+	// the person's.
+	PinsSuspect bool   `json:"pins_suspect,omitempty"`
+	LastError   string `json:"last_error,omitempty"`
+	Version     string `json:"version"`
+	Recent      []Fill `json:"recent"`
 }
 
 // shortKey is one short-lived key: for one request and round, in memory only.
@@ -128,7 +138,8 @@ type Daemon struct {
 	targets   map[string]*sync.Mutex
 	wake      chan struct{}
 	fills     sync.WaitGroup
-	inst      string // this process's instance id (wire.Common.Inst), new at every start
+	inst      string                 // this process's instance id (wire.Common.Inst), new at every start
+	bound     map[string]boundTarget // targets vault_target made (BindTarget)
 }
 
 // New is a daemon; Run starts it.
@@ -155,6 +166,7 @@ func New(cfg Config) *Daemon {
 		targets: map[string]*sync.Mutex{},
 		wake:    make(chan struct{}, 1),
 		inst:    wire.Nonce(),
+		bound:   map[string]boundTarget{},
 	}
 }
 
@@ -195,6 +207,7 @@ func (d *Daemon) Status() Status {
 		Mode:               d.cfg.Store.Mode(),
 		Online:             d.state == StatePaired && !d.lastPoll.IsZero() && d.now().Sub(d.lastPoll) < onlineFor,
 		DeviceFingerprints: []string{},
+		UnconfirmedDevices: []string{},
 		LastError:          d.lastError,
 		Version:            d.cfg.Version,
 		Recent:             slices.Clone(d.recent),
@@ -205,6 +218,11 @@ func (d *Daemon) Status() Status {
 	if p := d.pairing; p != nil {
 		s.Name, s.Hub, s.Fingerprint = p.Name, p.Hub, p.Fingerprint()
 		s.DeviceFingerprints = p.DeviceFingerprints()
+		s.UnconfirmedDevices = p.UnconfirmedFingerprints()
+		if len(p.Devices) == 0 {
+			s.ExpectedDevices = slices.Clone(p.Expect)
+		}
+		s.PinsSuspect = d.refused != nil && len(p.Devices) > 0
 	}
 	if d.refused != nil {
 		s.RefusedDevice = confirm.Fingerprint(d.refused)
@@ -238,11 +256,21 @@ func NormalizeCode(code string) (string, bool) {
 
 // Pair pairs with vault on hub under name with a pairing code (§8.3) and keeps the pairing.
 func (d *Daemon) Pair(ctx context.Context, hub, name, code string) error {
+	return d.PairExpecting(ctx, hub, name, code, nil)
+}
+
+// PairExpecting is Pair with the fingerprints of the phones the person expects to approve logins: the first envelope
+// pins its device only if it is one of them.
+func (d *Daemon) PairExpecting(ctx context.Context, hub, name, code string, devices []string) error {
+	expect, ok := expectedDevices(devices)
+	if !ok {
+		return ErrInvalid
+	}
 	hub, err := api.NormalizeHub(hub)
 	if err != nil || !wire.ReceiverName.MatchString(name) {
 		return ErrInvalid
 	}
-	code, ok := NormalizeCode(code)
+	code, ok = NormalizeCode(code)
 	if !ok {
 		return ErrInvalid
 	}
@@ -282,7 +310,7 @@ func (d *Daemon) Pair(ctx context.Context, hub, name, code string) error {
 		return ErrInvalid
 	}
 	p := &store.Pairing{V: 1, Hub: hub, Name: name, Rcv: ans.Rcv, Cap: ans.Cap, Mode: d.cfg.Store.Mode(),
-		Backends: d.prefixes()}
+		Backends: d.prefixes(), Expect: expect}
 	if ans.Hub != "" {
 		// What the hub binds statements and envelopes to is what it says it is, not what was typed.
 		if !api.ValidIssuer(ans.Hub) {
@@ -316,32 +344,138 @@ func (d *Daemon) adopt(p *store.Pairing, client *api.Client) {
 	d.signal()
 }
 
-// TrustDevice pins the device key an envelope was refused for, given its fingerprint (§9.2 trust-device).
-func (d *Daemon) TrustDevice(fp string) error {
+// fpRe is a normalised device fingerprint (confirm.Fingerprint without spaces): 16 characters of base32.
+var fpRe = regexp.MustCompile(`^[A-Z2-7]{16}$`)
+
+// maxExpected bounds the phones named at pairing.
+const maxExpected = 4
+
+// expectedDevices normalises the fingerprints named at pairing; false when one is not a fingerprint.
+func expectedDevices(devices []string) ([]string, bool) {
+	if len(devices) > maxExpected {
+		return nil, false
+	}
+	var out []string
+	for _, fp := range devices {
+		n := store.NormFP(fp)
+		if !fpRe.MatchString(n) {
+			return nil, false
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out, true
+}
+
+// TrustDevice handles the person's word on a device fingerprint (§9.2 trust-device, SR2 L3). For the device an
+// envelope was refused for, it pins it: in place of every pinned device with replace (the phone changed, or the pinned
+// key was never the person's phone), next to them without. For a device pinned on first use, it confirms it.
+func (d *Daemon) TrustDevice(fp string, replace bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.pairing == nil {
 		return ErrNotPaired
 	}
-	if d.refused == nil || normFP(fp) != normFP(confirm.Fingerprint(d.refused)) {
+	p := d.pairing
+	want := store.NormFP(fp)
+	refused := d.refused != nil && want == store.NormFP(confirm.Fingerprint(d.refused))
+	switch {
+	case refused:
+		if replace {
+			p.Devices, p.Unconfirmed = nil, nil
+		}
+		p.Pin(d.refused)
+	case slices.ContainsFunc(p.UnconfirmedFingerprints(), func(u string) bool { return store.NormFP(u) == want }):
+		p.Unconfirmed = slices.DeleteFunc(p.Unconfirmed, func(dv string) bool {
+			b, err := confirm.DecodeKey(dv)
+			return err == nil && store.NormFP(confirm.Fingerprint(b)) == want
+		})
+	default:
 		return ErrUnknownDevice
 	}
-	d.pairing.Pin(d.refused)
-	if err := d.cfg.Store.Save(d.pairing); err != nil {
+	p.Expect = nil
+	if err := d.cfg.Store.Save(p); err != nil {
 		d.log.Error("cannot keep the pinned device", "error", err.Error())
 		return ErrStore
 	}
-	d.log.Info("device trusted", "device", confirm.Fingerprint(d.refused))
-	d.refused = nil
-	if d.lastError == "device_unpinned" {
-		d.lastError = ""
+	d.log.Info("device trusted", "device", want, "replace", replace)
+	if refused {
+		d.refused = nil
+		if d.lastError == "device_unpinned" {
+			d.lastError = ""
+		}
 	}
 	return nil
 }
 
-func normFP(s string) string {
-	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(s))
+// ForgetDevice removes a pinned device by its fingerprint. With none left, the next envelope pins its device again
+// (only one the person named at pairing, if any).
+func (d *Daemon) ForgetDevice(fp string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pairing == nil {
+		return ErrNotPaired
+	}
+	if !d.pairing.Unpin(fp) {
+		return ErrUnknownDevice
+	}
+	if err := d.cfg.Store.Save(d.pairing); err != nil {
+		d.log.Error("cannot forget the device", "error", err.Error())
+		return ErrStore
+	}
+	d.log.Info("device forgotten", "device", store.NormFP(fp))
+	return nil
 }
+
+// Targets the Paseo plugin's vault_target tool made (SR2 L6): vaultd fills only a target an agent asked for itself,
+// within targetLife, and names that agent on the confirmation.
+const (
+	targetLife = 30 * time.Minute
+	maxTargets = 256
+)
+
+type boundTarget struct {
+	label string
+	until time.Time
+}
+
+// BindTarget records that the agent the target names made it with vault_target; label is that agent's title, shown
+// to the person on the confirmation ("" for none).
+func (d *Daemon) BindTarget(target, label string) error {
+	if len(target) > 256 || label != "" && !validLabel(label) {
+		return ErrInvalid
+	}
+	if b := d.backendFor(backend.Prefix(target)); b == nil || !b.ValidTarget(target) {
+		return ErrInvalid
+	}
+	now := d.now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for t, bt := range d.bound {
+		if now.After(bt.until) {
+			delete(d.bound, t)
+		}
+	}
+	if _, ok := d.bound[target]; !ok && len(d.bound) >= maxTargets {
+		return ErrInvalid
+	}
+	d.bound[target] = boundTarget{label: label, until: now.Add(targetLife)}
+	return nil
+}
+
+// targetLabel is the label of a bound target, and whether it is bound now.
+func (d *Daemon) targetLabel(target string) (string, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	bt, ok := d.bound[target]
+	if !ok || d.now().After(bt.until) {
+		return "", false
+	}
+	return bt.label, true
+}
+
+func validLabel(s string) bool { return utf8.ValidString(s) && wire.LabelSyntax.MatchString(s) }
 
 // Unpair tells vault (when it is reachable) and forgets the pairing.
 func (d *Daemon) Unpair(ctx context.Context) error {
@@ -566,6 +700,10 @@ func (d *Daemon) keyNeeded(ctx context.Context, p *store.Pairing, client *api.Cl
 		return
 	}
 	pub, notAfter := k.pub, k.notAfter
+	label := ""
+	if bt, ok := d.bound[ev.Target]; ok && now.Before(bt.until) {
+		label = bt.label // the agent that made the target, for the confirmation (SR2 L6)
+	}
 	d.mu.Unlock()
 
 	idKey, err := p.Key()
@@ -580,7 +718,7 @@ func (d *Daemon) keyNeeded(ctx context.Context, p *store.Pairing, client *api.Cl
 	defer cancel()
 	err = client.Call(cctx, idKey, wire.OpKey, wire.Key{
 		Common: d.common(p), Req: ev.Req, Round: ev.Round, Kid: confirm.KID(pub), Pub: confirm.Encode(pub),
-		NotAfter: notAfter, Sig: confirm.Encode(sig),
+		NotAfter: notAfter, Sig: confirm.Encode(sig), Label: label,
 	}, nil)
 	if err != nil {
 		if api.IsCode(err, wire.ErrRevoked) {

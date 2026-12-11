@@ -69,6 +69,9 @@ type Params struct {
 	Now time.Time
 	// Devices are the pinned device signing keys (base64url). Empty: the first envelope pins its device (TOFU).
 	Devices []string
+	// Expect are the normalised fingerprints of the phones named at pairing (store.NormFP): with no device pinned yet,
+	// only one of them may be pinned. Empty: the first envelope pins whatever device signed it (TOFU).
+	Expect []string
 	// Backend gives the backend for a target's prefix, nil when vaultd runs none for it.
 	Backend func(prefix string) backend.Backend
 }
@@ -103,6 +106,9 @@ func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 		return nil, refuse("signature")
 	}
 	pin := len(p.Devices) == 0
+	if pin && len(p.Expect) > 0 && !slices.Contains(p.Expect, normFP(confirm.Fingerprint(dev))) {
+		return nil, &Refusal{Code: "device_unpinned", Device: dev}
+	}
 	if !pin && !slices.Contains(p.Devices, confirm.Encode(dev)) {
 		return nil, &Refusal{Code: "device_unpinned", Device: dev}
 	}
@@ -146,4 +152,9 @@ func wipeEnvelope(e *confirm.Envelope) {
 	clear(e.Values)
 	clear(e.Bound)
 	e.Values, e.Bound = nil, nil
+}
+
+// normFP is how fingerprints compare, as store.NormFP: upper case, without spaces and dashes.
+func normFP(s string) string {
+	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(s))
 }

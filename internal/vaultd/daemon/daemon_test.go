@@ -39,12 +39,18 @@ type recBackend struct {
 	got     []string
 	origins [][]string
 	outcome backend.Outcome
+	prefix  string // "browser" when empty
 }
 
-func (b *recBackend) Prefix() string { return "browser" }
+func (b *recBackend) Prefix() string {
+	if b.prefix != "" {
+		return b.prefix
+	}
+	return "browser"
+}
 
 func (b *recBackend) ValidTarget(t string) bool {
-	return strings.HasPrefix(t, "browser:") && strings.Contains(t, "/")
+	return strings.HasPrefix(t, b.Prefix()+":") && strings.Contains(t, "/")
 }
 
 func (b *recBackend) Fill(_ context.Context, r backend.FillRequest) backend.FillResult {
@@ -309,10 +315,10 @@ func TestEnvelopeRefusals(t *testing.T) {
 	if st := e.d.Status(); st.RefusedDevice != fp || st.LastError != "device_unpinned" {
 		t.Fatalf("status %+v", st)
 	}
-	if err := e.d.TrustDevice("AAAA BBBB CCCC DDDD"); !errors.Is(err, daemon.ErrUnknownDevice) {
+	if err := e.d.TrustDevice("AAAA BBBB CCCC DDDD", false); !errors.Is(err, daemon.ErrUnknownDevice) {
 		t.Fatalf("trusted an unseen device: %v", err)
 	}
-	if err := e.d.TrustDevice(strings.ToLower(strings.ReplaceAll(fp, " ", "-"))); err != nil {
+	if err := e.d.TrustDevice(strings.ToLower(strings.ReplaceAll(fp, " ", "-")), false); err != nil {
 		t.Fatal(err)
 	}
 	req3 := "lr_HHHHHHHHHHHHHHHHHHHHHH"
@@ -445,6 +451,9 @@ func TestNoLeak(t *testing.T) {
 	e := newEnv(t, store.NewMemory(state), pb)
 	r := e.pair(t)
 	e.start(t)
+	if err := e.d.BindTarget(fp.Target(), "Fix the build"); err != nil {
+		t.Fatal(err)
+	}
 	dev := vaulttest.NewDevice()
 	req := "lr_KKKKKKKKKKKKKKKKKKKKKK"
 	k := login(t, e, r.ID, req)
