@@ -1,0 +1,196 @@
+package contract
+
+// Tabs (docs/CONTRACT.md, "Tabs"): a module that declares Manifest.Tab gets a tab of its own in the hub's web app and
+// in the official iPhone app, before the hub's own tabs. The hub asks the module for a TabDocument for the person who
+// opens the tab (GET /hub/v1/tab) and renders it with its own components; a row's action goes back to the module
+// (POST /hub/v1/tab/action). The module describes, the hub draws: no HTML, no script, no images but emoji.
+//
+// This file holds the wire types and names only.
+
+// ScopeTab is the scope of GET /hub/v1/tab and POST /hub/v1/tab/action: clt hub, acc, sub, name and role of the
+// person who looks at the tab.
+const ScopeTab = "tab"
+
+// Paths a module with Manifest.Tab serves.
+const (
+	PathTab       = "/hub/v1/tab"
+	PathTabAction = "/hub/v1/tab/action"
+)
+
+// TabDocumentVersion is the only TabDocument.Version this contract knows.
+const TabDocumentVersion = 1
+
+// Limits of the tab. Text lengths count Unicode characters (code points); URL lengths bytes.
+const (
+	TabMaxTitle         = 20 // Tab.Title, per language
+	TabMaxDocumentBytes = 256 << 10
+	TabMaxSections      = 20
+	TabMaxRows          = 500 // over all sections
+	TabMaxActions       = 4   // per row
+	TabMaxDocActions    = 2   // TabDocument.Actions: the buttons of the whole screen
+	TabMaxIDLen         = 128 // section, row and action ids: ^[A-Za-z0-9._:-]{1,128}$
+	TabMaxText          = 200 // TabDocument.Title, TabSection.Title, TabRow.Title, TabEmpty.Title
+	TabMaxSubtitle      = 300 // TabRow.Subtitle, TabEmpty.Text
+	TabMaxFooter        = 500 // TabSection.Footer
+	TabMaxDetail        = 60  // TabRow.Detail
+	TabMaxBadge         = 24  // TabBadge.Text
+	TabMaxActionTitle   = 24  // TabAction.Title
+	TabMaxConfirm       = 200 // TabAction.Confirm
+	TabMaxToast         = 200 // TabActionResult.Toast
+	TabMaxURLBytes      = 2048
+	TabRefreshMin       = 15   // TabDocument.RefreshAfter bounds, seconds
+	TabRefreshMax       = 3600 //
+)
+
+// Tab is the manifest's tab: its label and its icon.
+type Tab struct {
+	// Title is language code ("en", "ru", "pt-BR") -> the tab's label, at most TabMaxTitle characters. "en" is
+	// required; the hub shows the person's language when present, else English.
+	Title map[string]string `yaml:"title" json:"title"`
+	// Icon names one of TabIcons. Tab bars draw symbols in the system's tint, so a module's colour icon.png does not
+	// fit there; the module's tile keeps its icon.png everywhere else.
+	Icon string `yaml:"icon" json:"icon"`
+}
+
+// TabIcon is how the web app (lucide) and the iPhone app (SF Symbols) draw a tab icon.
+type TabIcon struct {
+	SFSymbol string `json:"sf_symbol"`
+	Lucide   string `json:"lucide"`
+}
+
+// TabIcons are the icons a tab may name. The web app and the iPhone app each map every name, and their tests check
+// their maps against this one (docs/snippets/tab-icons.json, written from it).
+var TabIcons = map[string]TabIcon{
+	"airplane":   {SFSymbol: "airplane", Lucide: "Plane"},
+	"alarm":      {SFSymbol: "alarm", Lucide: "AlarmClock"},
+	"banknote":   {SFSymbol: "banknote", Lucide: "Banknote"},
+	"bell":       {SFSymbol: "bell", Lucide: "Bell"},
+	"bolt":       {SFSymbol: "bolt", Lucide: "Zap"},
+	"book":       {SFSymbol: "book", Lucide: "BookOpen"},
+	"calendar":   {SFSymbol: "calendar", Lucide: "Calendar"},
+	"car":        {SFSymbol: "car", Lucide: "Car"},
+	"cart":       {SFSymbol: "cart", Lucide: "ShoppingCart"},
+	"chart":      {SFSymbol: "chart.bar", Lucide: "ChartColumn"},
+	"checklist":  {SFSymbol: "checklist", Lucide: "ListChecks"},
+	"clock":      {SFSymbol: "clock", Lucide: "Clock"},
+	"creditcard": {SFSymbol: "creditcard", Lucide: "CreditCard"},
+	"doc":        {SFSymbol: "doc.text", Lucide: "FileText"},
+	"dumbbell":   {SFSymbol: "dumbbell", Lucide: "Dumbbell"},
+	"folder":     {SFSymbol: "folder", Lucide: "Folder"},
+	"fork":       {SFSymbol: "fork.knife", Lucide: "Utensils"},
+	"gear":       {SFSymbol: "gearshape", Lucide: "Settings"},
+	"heart":      {SFSymbol: "heart", Lucide: "Heart"},
+	"house":      {SFSymbol: "house", Lucide: "House"},
+	"leaf":       {SFSymbol: "leaf", Lucide: "Leaf"},
+	"list":       {SFSymbol: "list.bullet", Lucide: "List"},
+	"mail":       {SFSymbol: "envelope", Lucide: "Mail"},
+	"map":        {SFSymbol: "map", Lucide: "Map"},
+	"message":    {SFSymbol: "message", Lucide: "MessageSquare"},
+	"pawprint":   {SFSymbol: "pawprint", Lucide: "PawPrint"},
+	"people":     {SFSymbol: "person.2", Lucide: "Users"},
+	"person":     {SFSymbol: "person", Lucide: "User"},
+	"phone":      {SFSymbol: "phone", Lucide: "Phone"},
+	"photo":      {SFSymbol: "photo", Lucide: "Image"},
+	"pill":       {SFSymbol: "pills", Lucide: "Pill"},
+	"school":     {SFSymbol: "graduationcap", Lucide: "GraduationCap"},
+	"star":       {SFSymbol: "star", Lucide: "Star"},
+	"wallet":     {SFSymbol: "wallet.bifold", Lucide: "Wallet"},
+}
+
+// Tones of a TabBadge.
+const (
+	ToneNeutral = "neutral"
+	ToneAccent  = "accent"
+	ToneSuccess = "success"
+	ToneWarning = "warning"
+	ToneDanger  = "danger"
+)
+
+// Styles of a TabAction.
+const (
+	ActionDefault     = "default"
+	ActionDestructive = "destructive"
+)
+
+// TabDocument is the answer of GET /hub/v1/tab: what the tab shows to the person of the identity, in the language of
+// the request's Accept-Language (one tag, the language the person reads the hub in). Every text is plain text: the
+// hub never interprets markup in it. Unknown fields are ignored, so a module may send fields a newer hub knows.
+type TabDocument struct {
+	Version  int          `json:"version"`         // TabDocumentVersion
+	Title    string       `json:"title,omitempty"` // the page's large title; empty: the tab's label
+	Sections []TabSection `json:"sections"`
+	// Empty is shown when no section has a row; without it the hub shows its own empty state.
+	Empty *TabEmpty `json:"empty,omitempty"`
+	// RefreshAfter asks the hub's apps to load the tab again after this many seconds while it is on screen
+	// (TabRefreshMin..TabRefreshMax); 0: only when the person opens it or pulls to refresh.
+	RefreshAfter int `json:"refresh_after,omitempty"`
+	// Actions are the buttons of the whole screen (e.g. "Add"), drawn in its header; at most TabMaxDocActions. The hub
+	// posts one with an empty section and row (TabActionRequest). Hubs and apps that predate them show none.
+	Actions []TabAction `json:"actions,omitempty"`
+}
+
+// TabSection is a group of rows, drawn as a card of a grouped list.
+type TabSection struct {
+	ID     string   `json:"id"`
+	Title  string   `json:"title,omitempty"`
+	Footer string   `json:"footer,omitempty"`
+	Rows   []TabRow `json:"rows"`
+}
+
+// TabRow is one row of a section.
+type TabRow struct {
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Subtitle string    `json:"subtitle,omitempty"` // a second line, e.g. "every day at 9:00"
+	Detail   string    `json:"detail,omitempty"`   // short trailing text, e.g. "in 2 h"
+	Emoji    string    `json:"emoji,omitempty"`    // one emoji (one grapheme) before the title
+	Badge    *TabBadge `json:"badge,omitempty"`
+	// URL is https only: a tap opens it, after the hub has shown its host and the person confirmed.
+	URL string `json:"url,omitempty"`
+	// Actions are what the person can do with the row (swipe and menu in the app, a menu on the web).
+	Actions []TabAction `json:"actions,omitempty"`
+}
+
+// TabBadge is a short label in a tone, after the title.
+type TabBadge struct {
+	Text string `json:"text"`
+	Tone string `json:"tone,omitempty"` // a Tone*; empty: ToneNeutral
+}
+
+// TabAction is one action of a row or of the whole document. Confirm, when set, is asked first (an action sheet with
+// Style's button).
+type TabAction struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Style   string `json:"style,omitempty"` // ActionDefault (also when empty) or ActionDestructive
+	Confirm string `json:"confirm,omitempty"`
+	// Form names one of the manifest's Forms. The hub's apps open that form instead of posting the action, and submit
+	// it to POST /hub/v1/forms/{form} with this action's section, row and id. An action with a form has no Confirm.
+	// A client that predates forms posts the action instead: refuse it with a message such as "Update the app".
+	Form string `json:"form,omitempty"`
+}
+
+// TabEmpty is the empty state of the tab.
+type TabEmpty struct {
+	Title string `json:"title"`
+	Text  string `json:"text,omitempty"`
+}
+
+// TabActionRequest is the body of POST /hub/v1/tab/action: the person of the identity chose an action of a row of the
+// document they were shown, or, with Section and Row both empty, an action of the whole document
+// (TabDocument.Actions). The module checks that the row and the action still exist for that person.
+// ValidTabActionRequest is the shape the hub lets through.
+type TabActionRequest struct {
+	Section string `json:"section"`
+	Row     string `json:"row"`
+	Action  string `json:"action"`
+}
+
+// TabActionResult is the 200 answer of POST /hub/v1/tab/action and of POST /hub/v1/forms/{form}: the tab as it is now
+// (the hub shows it in place of the old one; absent: the hub loads the tab again) and an optional short
+// confirmation. A refusal of a tab action is a 4xx with
+// {"error":"<code>","message":"<a sentence for the person>"}; the hub shows the message.
+type TabActionResult struct {
+	Document *TabDocument `json:"document,omitempty"`
+	Toast    string       `json:"toast,omitempty"`
+}
