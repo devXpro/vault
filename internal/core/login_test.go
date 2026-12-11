@@ -79,8 +79,9 @@ func TestLoginEndToEnd(t *testing.T) {
 	if err := e.svc.Result(e.ctx, a, e.phone.approve(item, e.clock.now())); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.wait(a, id)["status"]; got != statusFilling {
-		t.Fatalf("status %s, want filling", got)
+	// The assistant sees waiting until the report: the start of a fill never shows (SR2 C1).
+	if got := e.wait(a, id)["status"]; got != statusWaiting {
+		t.Fatalf("status %s, want waiting", got)
 	}
 	ev = r.poll()
 	var envelope string
@@ -180,7 +181,7 @@ func TestEnumerationResistance(t *testing.T) {
 		}
 		ev := r.poll()
 		for i := range ev {
-			ev[i].Req, ev[i].NotAfter = "", 0
+			ev[i].Req, ev[i].NotAfter, ev[i].Target = "", 0, "" // the target is the assistant's own string
 		}
 		// Let it time out unanswered, so that the next one is not refused as busy.
 		e.clock.add(probeTimeout + time.Second)

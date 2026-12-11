@@ -16,9 +16,8 @@ const (
 
 var waitText = map[string]string{
 	statusWaiting:         "Waiting for the owner to approve on the phone (code %s). Call vault_wait again.",
-	statusFilling:         "Approved. The receiver is filling the login form. Call vault_wait again.",
-	statusDone:            "Logged in: the form was filled and sent. Check the page. Log out of the site when you are done.",
-	statusNeedsCode:       "The form was sent and the site now asks for a one-time code. Ask the owner for it. Log out of the site when you are done.",
+	statusDone:            "Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.",
+	statusNeedsCode:       "The form was sent and the site now asks for a one-time code, in the browser tab the receiver opened for the login (it is in your tab list). Ask the owner for the code. Log out of the site when you are done.",
 	statusRejected:        "The form was sent but the site still asks for the password. Nothing more was tried. Tell the owner.",
 	statusDenied:          "The owner declined. Do not ask again unless the owner tells you to.",
 	statusExpired:         "Nobody approved in time. Ask the owner whether to try again.",
@@ -64,6 +63,9 @@ func toolErr(code string, args ...any) *ToolError {
 		t = "Another login is already waiting on this tab or receiver. Wait for it with vault_wait first."
 	case errRateLimited:
 		t = "Too many login requests. Wait a few minutes and try again."
+		if len(args) > 0 && args[0] == "wait" {
+			t = "Too many vault_wait calls at once. Wait for the ones already running."
+		}
 	case errRequestUnknown:
 		t = "No such login request."
 	}

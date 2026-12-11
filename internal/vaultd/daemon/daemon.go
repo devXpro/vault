@@ -128,6 +128,7 @@ type Daemon struct {
 	targets   map[string]*sync.Mutex
 	wake      chan struct{}
 	fills     sync.WaitGroup
+	inst      string // this process's instance id (wire.Common.Inst), new at every start
 }
 
 // New is a daemon; Run starts it.
@@ -153,6 +154,7 @@ func New(cfg Config) *Daemon {
 		filling: map[string]bool{},
 		targets: map[string]*sync.Mutex{},
 		wake:    make(chan struct{}, 1),
+		inst:    wire.Nonce(),
 	}
 }
 
@@ -354,8 +356,7 @@ func (d *Daemon) Unpair(ctx context.Context) error {
 	if p != nil && client != nil {
 		if key, err := p.Key(); err == nil {
 			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err := client.Call(cctx, key, wire.OpUnpair, wire.Common{Rcv: p.Rcv, Cap: p.Cap, TS: d.now().Unix(),
-				N: wire.Nonce()}, nil)
+			err := client.Call(cctx, key, wire.OpUnpair, d.common(p), nil)
 			cancel()
 			if err != nil {
 				d.log.Warn("unpair not confirmed by vault; forgetting anyway", "error", api.Code(err))
@@ -490,7 +491,7 @@ func (d *Daemon) idle(ctx context.Context, wait time.Duration) {
 }
 
 func (d *Daemon) common(p *store.Pairing) wire.Common {
-	return wire.Common{Rcv: p.Rcv, Cap: p.Cap, TS: d.now().Unix(), N: wire.Nonce()}
+	return wire.Common{Rcv: p.Rcv, Cap: p.Cap, TS: d.now().Unix(), N: wire.Nonce(), Inst: d.inst}
 }
 
 func (d *Daemon) poll(ctx context.Context, p *store.Pairing, client *api.Client) (wire.PollAnswer, error) {

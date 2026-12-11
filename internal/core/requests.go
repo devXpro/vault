@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/devXpro/family-hub/pkg/contract"
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
@@ -271,6 +272,9 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 		Exp: expires.Unix() + int64(envelopeLife/time.Second)})
 	lang := st.language()
 	lines := []string{cut(tr(lang, "confirm.site", rec.Origins[0]), contract.ConfirmMaxLine), tr(lang, "confirm.receiver", rc.Name)}
+	if r.Label != "" {
+		lines = append(lines, cut(tr(lang, "confirm.agent", r.Label), contract.ConfirmMaxLine))
+	}
 	if rec.Hint != "" {
 		lines = append(lines, tr(lang, "confirm.login", rec.Hint))
 	}
@@ -313,8 +317,12 @@ func (s *Service) show(st *State, rec *Record, now time.Time) {
 	st.Outbox = append(st.Outbox, item)
 }
 
+// maxWaits is how many vault_wait calls of one person may be held at once (L4).
+const maxWaits = 4
+
 // Wait answers a request's status once it changes from the one it had when the call came, or after wait seconds
-// (PROTOCOL §6.3).
+// (PROTOCOL §6.3). It sleeps until the person's state changes, the request's own deadline passes or the call ends;
+// it never reloads the state on a clock.
 func (s *Service) Wait(ctx context.Context, c Caller, id string, wait *int) (ToolResult, error) {
 	w := 50
 	if wait != nil {
@@ -326,6 +334,11 @@ func (s *Service) Wait(ctx context.Context, c Caller, id string, wait *int) (Too
 	if !wire.RequestID.MatchString(id) {
 		return ToolResult{}, toolErr(errRequestUnknown)
 	}
+	release, ok := s.held.take("wait|"+personKey(c.Acc, c.Sub), maxWaits)
+	if !ok {
+		return ToolResult{}, toolErr(errRateLimited, "wait")
+	}
+	defer release()
 	deadline := s.now().Add(time.Duration(w) * time.Second)
 	first := ""
 	for {
@@ -338,15 +351,21 @@ func (s *Service) Wait(ctx context.Context, c Caller, id string, wait *int) (Too
 		if r == nil {
 			return ToolResult{}, toolErr(errRequestUnknown)
 		}
-		status := r.status()
+		status := r.toolStatus()
 		if first == "" {
 			first = status
 		}
-		left := deadline.Sub(s.now())
+		now := s.now()
+		left := deadline.Sub(now)
 		if status != first || !r.open() || left <= 0 {
 			return waitResult(&st, r), nil
 		}
-		tick := time.NewTimer(min(left, time.Second))
+		next := left
+		if r.Deadline > 0 {
+			// The request times out then: view applies it even before the sweep stores it.
+			next = min(next, max(time.Unix(r.Deadline, 0).Sub(now)+time.Second, time.Second))
+		}
+		tick := time.NewTimer(next)
 		select {
 		case <-ctx.Done():
 			tick.Stop()
@@ -359,7 +378,7 @@ func (s *Service) Wait(ctx context.Context, c Caller, id string, wait *int) (Too
 }
 
 func waitResult(st *State, r *Request) ToolResult {
-	status := r.status()
+	status := r.toolStatus()
 	var text string
 	switch status {
 	case statusWaiting:
@@ -556,6 +575,9 @@ func (s *Service) keyRound(st *State, rc *Receiver, k wire.Key, now time.Time) b
 		r.State, r.Round = stKeying, 2
 		r.KeyNA, r.Deadline = t+int64(keyLife/time.Second), t+int64(probeTimeout/time.Second)
 	case r.State == stKeying && k.Round == 2 && k.NotAfter >= t+int64(keyMinLife/time.Second):
+		if utf8.ValidString(k.Label) && wire.LabelSyntax.MatchString(k.Label) {
+			r.Label = k.Label
+		}
 		s.confirmLogin(st, r, rc, k.Pub, k.NotAfter, k.Sig, now)
 	default:
 		// A late key, a key of another round, or one that would expire before the phone uses it.
@@ -564,14 +586,22 @@ func (s *Service) keyRound(st *State, rc *Receiver, k wire.Key, now time.Time) b
 	return false
 }
 
+// pickAlert tells the person to pick a login. Only one pick at a time pushes urgently (L5): while another request
+// of the person waits for a pick, a new one is a quiet alert and the screen.
 func (s *Service) pickAlert(st *State, r *Request, rc *Receiver, now time.Time) {
+	urgent := true
+	for i := range st.Requests {
+		if o := &st.Requests[i]; o.ID != r.ID && o.State == stPicking {
+			urgent = false
+		}
+	}
 	asked := r.Alias
 	if asked == "" {
 		asked = r.Site
 	}
 	st.Outbox = append(st.Outbox, contract.OutboxItem{ID: pickID(r.ID), Account: st.acc, Person: st.person,
 		Kind: contract.NotifyAlert, Title: "Pick a login for " + rc.Name,
-		Body: fmt.Sprintf("Asked for “%s”. Code %s.", cut(asked, 64), r.Code), Urgent: true,
+		Body: fmt.Sprintf("Asked for “%s”. Code %s.", cut(asked, 64), r.Code), Urgent: urgent,
 		CreatedAt: now.UTC().Format(time.RFC3339), ExpiresAt: time.Unix(r.Deadline, 0).UTC().Format(time.RFC3339)})
 }
 
@@ -585,6 +615,9 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 	switch p.Outcome {
 	case wire.OutcomeDone, wire.OutcomeNeedsCode:
 		s.end(st, r, p.Outcome, "", t)
+		if p.Outcome == wire.OutcomeDone && p.Detail == "left_origin" {
+			r.Detail = p.Detail // the site moved to an origin the record does not name after the login: the screen says so
+		}
 		if rec := st.record(r.Record); rec != nil {
 			rec.Used = t
 			if !slices.Contains(rc.Known, rec.ID) {

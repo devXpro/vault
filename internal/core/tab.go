@@ -176,6 +176,9 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 			rcName = rc.Name
 		}
 		word := tr(lang, "status."+r.status())
+		if r.State == statusDone && r.Detail == "left_origin" {
+			word = tr(lang, "status.done_left")
+		}
 		if r.State == statusFailed && r.Fail != "" {
 			word += " (" + r.Fail + ")"
 		}

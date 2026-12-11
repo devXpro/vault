@@ -52,9 +52,12 @@ type Service struct {
 	waitMu  sync.Mutex
 	waiters map[string]chan struct{} // person key -> closed on the next change
 
-	presence presence
-	limits   limiter
-	nonces   nonces
+	presence  presence
+	held      counter
+	auth      authCache
+	instances instances
+	limits    limiter
+	nonces    nonces
 
 	pairMu       sync.Mutex
 	pairFailures []time.Time
@@ -76,6 +79,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	s.presence.m = map[string]*pres{}
 	s.limits.m = map[string][]time.Time{}
+	s.held.m = map[string]int{}
+	s.auth.m = map[string]authKey{}
+	s.instances.m = map[string]*instSeen{}
 	s.nonces.m = map[string]time.Time{}
 	return s, nil
 }
@@ -403,4 +409,112 @@ func (n *nonces) fresh(key string, now time.Time) bool {
 func (s *Service) freshCall(who string, ts int64, n string, now time.Time) bool {
 	d := now.Unix() - ts
 	return d <= wire.MaxSkew && d >= -wire.MaxSkew && wire.NonceSyntax.MatchString(n) && s.nonces.fresh(who+"|"+n, now)
+}
+
+// counter counts the calls held at once per key, in memory.
+type counter struct {
+	mu sync.Mutex
+	m  map[string]int
+}
+
+// take counts a call for key unless n are held already; release ends it.
+func (c *counter) take(key string, n int) (release func(), ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m[key] >= n {
+		return nil, false
+	}
+	c.m[key]++
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.m[key]--; c.m[key] <= 0 {
+			delete(c.m, key)
+		}
+	}, true
+}
+
+// authCache remembers, per receiver id, the identity key and capability hash of its last authenticated call, so that
+// a call with neither is refused before a store read (L4). It never lets a call through: the full check still runs.
+type authCache struct {
+	mu sync.Mutex
+	m  map[string]authKey
+}
+
+type authKey struct {
+	identity []byte
+	cap      string
+}
+
+const authCacheMax = 10000
+
+func (a *authCache) get(rcv string) (authKey, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	k, ok := a.m[rcv]
+	return k, ok
+}
+
+func (a *authCache) put(rcv string, identity []byte, capHash string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.m[rcv]; !ok && len(a.m) >= authCacheMax {
+		for k := range a.m {
+			delete(a.m, k) // any one: the cache only saves work
+			break
+		}
+	}
+	a.m[rcv] = authKey{identity: identity, cap: capHash}
+}
+
+// Instances of a receiver (PROTOCOL §8.9 rule 5): every vaultd process sends a random instance id, new at each start.
+// One process calls strictly in turn, and a restarted one never comes back to its old id, so an id that calls again
+// after another id called is a second copy running alongside.
+const (
+	instWindow   = 10 * time.Minute // how long an instance is remembered after its last call
+	maxInstances = 6                // distinct instances of one receiver within instWindow
+)
+
+const (
+	instOK = iota
+	instInterleaved
+	instTooMany
+)
+
+type instances struct {
+	mu sync.Mutex
+	m  map[string]*instSeen
+}
+
+type instSeen struct {
+	cur  string
+	seen map[string]time.Time // instance -> its last call
+}
+
+// see records a call of instance inst of receiver rcv.
+func (x *instances) see(rcv, inst string, now time.Time) int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	s := x.m[rcv]
+	if s == nil {
+		s = &instSeen{seen: map[string]time.Time{}}
+		x.m[rcv] = s
+	}
+	for k, t := range s.seen {
+		if now.Sub(t) >= instWindow {
+			delete(s.seen, k)
+		}
+	}
+	if inst == s.cur {
+		s.seen[inst] = now
+		return instOK
+	}
+	if _, ok := s.seen[inst]; ok {
+		return instInterleaved
+	}
+	if len(s.seen) >= maxInstances {
+		return instTooMany
+	}
+	s.cur, s.seen[inst] = inst, now
+	return instOK
 }

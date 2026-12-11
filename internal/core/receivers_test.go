@@ -72,9 +72,33 @@ func TestReceiverAuth(t *testing.T) {
 		t.Fatalf("an unknown op: %v", err)
 	}
 
-	// The right capability with another key's signature: two copies, the wire trips.
-	if apiCode(call(r.common(), other)) != wire.ErrDenied {
-		t.Fatal("a foreign signature was let in")
+	// The right capability with another key's signature: every hop sees the capability (L2), so it only alerts,
+	// once an hour.
+	for range 3 {
+		if apiCode(call(r.common(), other)) != wire.ErrDenied {
+			t.Fatal("a foreign signature was let in")
+		}
+	}
+	if rc := e.state(a).receiver(r.rcv); rc.Revoked != 0 {
+		t.Fatal("a capability without the key revoked the receiver")
+	}
+	alerts := 0
+	for _, it := range e.outbox() {
+		if strings.HasPrefix(it.ID, "vault:capsig:") {
+			alerts++
+		}
+	}
+	if alerts != 1 {
+		t.Fatalf("%d forged-call alerts, want 1", alerts)
+	}
+	// Two instances calling in turns: two copies, the wire trips (rule 5).
+	copyInst := *r
+	copyInst.inst = randomB64(16)
+	if call(copyInst.common(), r.identity) != nil {
+		t.Fatal("another instance's first call was refused")
+	}
+	if apiCode(call(r.common(), r.identity)) != wire.ErrDenied {
+		t.Fatal("the first instance came back and was let in")
 	}
 	st := e.state(a)
 	if rc := st.receiver(r.rcv); rc.Revoked == 0 || rc.Why != whyTripwire {

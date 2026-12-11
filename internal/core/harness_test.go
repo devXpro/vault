@@ -183,6 +183,8 @@ type receiver struct {
 	identity *ecdsa.PrivateKey
 	rcv, cap string
 	ticket   string
+	inst     string                      // the vaultd process id it calls with (wire.Common.Inst)
+	label    string                      // the name it gives targets in its keys (wire.Key.Label)
 	keys     map[string]*ecdh.PrivateKey // req/round -> short-lived key
 }
 
@@ -191,13 +193,15 @@ func (e *env) newReceiver() *receiver {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return &receiver{e: e, identity: k, keys: map[string]*ecdh.PrivateKey{}}
+	return &receiver{e: e, identity: k, inst: randomB64(16), keys: map[string]*ecdh.PrivateKey{}}
 }
 
 func (r *receiver) pub() string { return confirm.Encode(confirm.PublicKey(r.identity)) }
 
+func (r *receiver) fingerprint() string { return confirm.Fingerprint(confirm.PublicKey(r.identity)) }
+
 func (r *receiver) common() wire.Common {
-	return wire.Common{Rcv: r.rcv, Cap: r.cap, TS: r.e.clock.now().Unix(), N: wire.Nonce()}
+	return wire.Common{Rcv: r.rcv, Cap: r.cap, TS: r.e.clock.now().Unix(), N: wire.Nonce(), Inst: r.inst}
 }
 
 // call signs payload for op with the receiver's identity key and sends it.
@@ -259,7 +263,7 @@ func (r *receiver) publishKey(req string, round int, pub []byte, notAfter int64)
 		r.e.t.Fatal(err)
 	}
 	_, err = r.call(wire.OpKey, wire.Key{Common: r.common(), Req: req, Round: round, Kid: confirm.KID(pub),
-		Pub: confirm.Encode(pub), NotAfter: notAfter, Sig: confirm.Encode(sig)})
+		Pub: confirm.Encode(pub), NotAfter: notAfter, Sig: confirm.Encode(sig), Label: r.label})
 	return err
 }
 

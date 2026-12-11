@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ var opLimits = map[string]struct {
 	wire.OpKey:    {10, time.Minute},
 	wire.OpReport: {10, time.Minute},
 	wire.OpUnpair: {6, time.Minute},
-	wire.OpRepair: {20, 10 * time.Minute},
+	wire.OpRepair: {40, 10 * time.Minute},
 }
 
 const (
@@ -138,20 +139,28 @@ type authed struct {
 }
 
 // authenticate authorizes a call of a paired receiver (PROTOCOL §8.1): the capability's hash, the signature of the
-// receiver's current identity key, the time and the nonce. It trips the wire on a right capability with a wrong
-// signature, on a call of a generation a re-pair replaced, and on a call of a generation whose re-pair is pending.
+// receiver's current identity key, the time and the nonce. It trips the wire on a fresh call of a generation a re-pair
+// replaced, on a call of a generation whose re-pair is pending, and on two instances of one receiver calling in turns
+// (§8.9); a right capability with a wrong signature only alerts the person (L2: the capability is seen by every hop).
 func (s *Service) authenticate(ctx context.Context, op string, b wire.Body) (authed, error) {
 	raw, sig, err := wire.Open(b)
 	if err != nil {
 		return authed{}, apiInvalid
 	}
 	var c wire.Common
-	if json.Unmarshal(raw, &c) != nil {
+	if json.Unmarshal(raw, &c) != nil || c.Inst != "" && !wire.InstanceID.MatchString(c.Inst) {
 		return authed{}, apiInvalid
 	}
 	if !wire.ReceiverID.MatchString(c.Rcv) {
 		_ = wire.Verify(dummyKey, op, b.P, sig)
 		return authed{}, apiDenied
+	}
+	// The cheap path (L4): a known receiver's call with neither its capability nor its signature is refused before any
+	// store read or decrypt, as the full path would refuse it.
+	if k, ok := s.auth.get(c.Rcv); ok {
+		if !capMatches(c.Cap, k.cap) && wire.Verify(k.identity, op, b.P, sig) != nil {
+			return authed{}, apiDenied
+		}
 	}
 	doc, err := s.store.ByReceiver(ctx, c.Rcv)
 	if err != nil {
@@ -163,18 +172,22 @@ func (s *Service) authenticate(ctx context.Context, op string, b wire.Body) (aut
 	}
 	var refusal error
 	err = s.update(ctx, doc.Acc, doc.Person, func(st *State, now time.Time) error {
+		refusal = nil
 		rc := st.receiver(c.Rcv)
 		if rc == nil {
 			refusal = apiDenied
 			return errSkip
 		}
-		capOK := rc.Cap != "" && wire.Capability.MatchString(c.Cap) &&
-			subtle.ConstantTimeCompare([]byte(hashHex(c.Cap)), []byte(rc.Cap)) == 1
+		capOK := capMatches(c.Cap, rc.Cap)
 		id, _ := confirm.DecodeKey(rc.Identity)
 		sigOK := wire.Verify(id, op, b.P, sig) == nil
+		if capOK && sigOK {
+			s.auth.put(rc.ID, id, rc.Cap)
+		}
 		switch {
 		case rc.Revoked != 0:
-			if !capOK || !sigOK {
+			if !capOK || !sigOK || !s.freshCall(rc.ID, c.TS, c.N, now) {
+				// L1: an old body of a superseded generation, replayed, is only denied.
 				refusal = apiDenied
 				return errSkip
 			}
@@ -188,8 +201,10 @@ func (s *Service) authenticate(ctx context.Context, op string, b wire.Body) (aut
 			refusal = apiDenied
 			return errSkip
 		case !sigOK:
-			s.tripwire(st, rc, 2, now)
 			refusal = apiDenied
+			if !s.capAlert(st, rc, now) {
+				return errSkip
+			}
 			return nil
 		case !s.freshCall(rc.ID, c.TS, c.N, now):
 			refusal = apiDenied
@@ -198,6 +213,15 @@ func (s *Service) authenticate(ctx context.Context, op string, b wire.Body) (aut
 			s.tripwire(st, rc, 4, now)
 			refusal = apiDenied
 			return nil
+		}
+		switch s.instances.see(rc.ID, c.Inst, now) {
+		case instInterleaved:
+			s.tripwire(st, rc, 5, now)
+			refusal = apiDenied
+			return nil
+		case instTooMany:
+			refusal = apiLimited(instWindow / maxInstances)
+			return errSkip
 		}
 		changed := false
 		if rc.Issue {
@@ -223,14 +247,36 @@ func (s *Service) authenticate(ctx context.Context, op string, b wire.Body) (aut
 	if refusal != nil {
 		return authed{}, refusal
 	}
-	if l := opLimits[op]; !s.limits.allow(op+"|"+c.Rcv, l.n, l.window, s.now()) {
+	// Limits per instance (M2): a copy of the receiver spends its own budget, never the real one's.
+	if l := opLimits[op]; !s.limits.allow(op+"|"+c.Rcv+"|"+c.Inst, l.n, l.window, s.now()) {
 		return authed{}, apiLimited(l.window / time.Duration(l.n))
 	}
 	return authed{acc: doc.Acc, person: doc.Person, rcv: c.Rcv, raw: raw}, nil
 }
 
+// capMatches compares a capability with a stored hash in constant time.
+func capMatches(capability, hash string) bool {
+	return hash != "" && wire.Capability.MatchString(capability) &&
+		subtle.ConstantTimeCompare([]byte(hashHex(capability)), []byte(hash)) == 1
+}
+
+// capAlert tells the person, at most once an hour per receiver, that a call came with the receiver's capability but
+// not its signature. It reports whether it wrote an alert.
+func (s *Service) capAlert(st *State, rc *Receiver, now time.Time) bool {
+	s.log.Warn("a call with a receiver's capability and a wrong signature", "receiver", rc.ID)
+	if !s.limits.allow("capalert|"+rc.ID, 1, time.Hour, now) {
+		return false
+	}
+	st.Outbox = append(st.Outbox, contract.OutboxItem{ID: "vault:capsig:" + randomB64(16), Account: st.acc,
+		Person: st.person, Kind: contract.NotifyAlert, Title: fmt.Sprintf("Vault: a forged call for “%s”", rc.Name),
+		Body:      "Someone sent its secret without its key. Nothing was done. If it repeats, unpair and pair it again.",
+		CreatedAt: now.UTC().Format(time.RFC3339)})
+	return true
+}
+
 // poll holds the call until an event is ready for the receiver or wait seconds pass (PROTOCOL §8.5). A newer poll
-// of the same receiver, or its revocation, ends a held one at once with no events.
+// of the same receiver, or its revocation, ends a held one at once with no events. It sleeps until the person's state
+// changes or its next timeout is due; it never reloads the state on a clock (L4).
 func (s *Service) poll(ctx context.Context, a authed, wait int) (wire.PollAnswer, error) {
 	kick := s.presence.start(a.rcv)
 	defer func() { s.presence.end(a.rcv, s.now()) }()
@@ -238,13 +284,14 @@ func (s *Service) poll(ctx context.Context, a authed, wait int) (wire.PollAnswer
 	for {
 		ch := s.changed(a.acc, a.person)
 		var events []wire.Event
+		var due int64
 		err := s.update(ctx, a.acc, a.person, func(st *State, now time.Time) error {
 			rc := st.receiver(a.rcv)
 			if rc == nil || rc.Revoked != 0 {
 				events = []wire.Event{{Type: wire.EventRevoked}}
 				return errSkip
 			}
-			events = s.events(st, rc, now)
+			events, due = s.events(st, rc, now), st.due()
 			if len(events) == 0 {
 				return errSkip
 			}
@@ -260,7 +307,11 @@ func (s *Service) poll(ctx context.Context, a authed, wait int) (wire.PollAnswer
 			}
 			return wire.PollAnswer{Events: events}, nil
 		}
-		t := time.NewTimer(min(left, time.Second))
+		next := left
+		if due > 0 {
+			next = min(next, max(time.Unix(due, 0).Sub(s.now())+time.Second, time.Second))
+		}
+		t := time.NewTimer(next)
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -297,7 +348,8 @@ func (s *Service) events(st *State, rc *Receiver, now time.Time) []wire.Event {
 		switch r.State {
 		case stProbing, stKeying:
 			if _, ok := r.Keys[strconv.Itoa(r.Round)]; !ok {
-				out = append(out, wire.Event{Type: wire.EventKeyNeeded, Req: r.ID, Round: r.Round, NotAfter: r.KeyNA})
+				out = append(out, wire.Event{Type: wire.EventKeyNeeded, Req: r.ID, Round: r.Round, NotAfter: r.KeyNA,
+					Target: r.Target})
 			}
 		case stApproved, stFilling:
 			if r.Envelope != "" {
@@ -514,11 +566,15 @@ func (s *Service) repair(ctx context.Context, b wire.Body) (any, error) {
 	}
 	ticket := hashHex(p.Ticket)
 	deadline := now.Add(time.Duration(p.Wait) * time.Second)
+	asked := false // this call wrote a re-pair confirmation: it never writes another (M4)
 	for {
 		ch := s.changed(doc.Acc, doc.Person)
 		var ans wire.RepairAnswer
 		var refusal error
+		var due int64
+		askedNow := false
 		err := s.update(ctx, doc.Acc, doc.Person, func(st *State, now time.Time) error {
+			refusal, askedNow, due = nil, false, st.due()
 			rc := st.receiver(p.Old)
 			ticketOK := rc != nil && rc.Ticket != "" &&
 				subtle.ConstantTimeCompare([]byte(ticket), []byte(rc.Ticket)) == 1
@@ -543,18 +599,31 @@ func (s *Service) repair(ctx context.Context, b wire.Body) (any, error) {
 				return errSkip
 			}
 			ans = wire.RepairAnswer{Status: wire.RepairPending}
-			if rc.Repair != nil && rc.Repair.State == repairPending && rc.Repair.Pub == p.Pub {
+			if rc.Repair != nil && rc.Repair.State == repairPending && rc.Repair.Pub == p.Pub || asked {
+				// Ours is pending, or another key replaced ours: a held call does not ask again on a wake-up.
 				return errSkip
 			}
+			if !s.limits.allow("repairask|"+ticket, maxRepairAsks, limitWindow, now) {
+				refusal = apiLimited(limitWindow / maxRepairAsks)
+				return errSkip
+			}
+			replaced := ""
 			if rc.Repair != nil {
 				st.dropOutbox(rc.Repair.Item.ID)
+				if rc.Repair.State == repairPending {
+					if old, err := confirm.DecodeKey(rc.Repair.Pub); err == nil {
+						replaced = confirm.Fingerprint(old)
+					}
+				}
 			}
-			s.askRepair(st, rc, p.Pub, pub, now)
+			s.askRepair(st, rc, p.Pub, pub, replaced, now)
+			askedNow = true
 			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
+		asked = asked || askedNow
 		if refusal != nil {
 			return nil, refusal
 		}
@@ -562,7 +631,11 @@ func (s *Service) repair(ctx context.Context, b wire.Body) (any, error) {
 		if ans.Status == wire.RepairApproved || left <= 0 {
 			return ans, nil
 		}
-		t := time.NewTimer(min(left, time.Second))
+		next := left
+		if due > 0 {
+			next = min(next, max(time.Unix(due, 0).Sub(s.now())+time.Second, time.Second))
+		}
+		t := time.NewTimer(next)
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -574,19 +647,33 @@ func (s *Service) repair(ctx context.Context, b wire.Body) (any, error) {
 	}
 }
 
+// maxRepairAsks is how many re-pair confirmations one ticket may cause in limitWindow (M4).
+const maxRepairAsks = 3
+
 // askRepair writes the re-pair confirmation and ends the old generation's held polls: a copy of it that still runs
-// polls again and trips the wire.
-func (s *Service) askRepair(st *State, rc *Receiver, pubText string, pub []byte, now time.Time) {
+// polls again and trips the wire. replaced is the fingerprint of a pending re-pair this one replaces: the confirmation
+// names it, and an urgent alert tells the person that two holders of the ticket are asking.
+func (s *Service) askRepair(st *State, rc *Receiver, pubText string, pub []byte, replaced string, now time.Time) {
 	code, lang := newCode(st.openCodes()), st.language()
+	lines := []string{tr(lang, "confirm.repair_1"), tr(lang, "confirm.repair_2", confirm.Fingerprint(pub))}
+	if replaced != "" {
+		lines = append(lines, cut(tr(lang, "confirm.repair_replaced", replaced), contract.ConfirmMaxLine))
+	}
+	lines = append(lines, tr(lang, "confirm.repair_3"))
 	item := contract.OutboxItem{ID: "vault:rp:" + randomB64(16), Account: st.acc, Person: st.person,
-		Kind: contract.NotifyConfirm, Title: tr(lang, "confirm.repair_title", rc.Name),
-		Lines: []string{tr(lang, "confirm.repair_1"), tr(lang, "confirm.repair_2", confirm.Fingerprint(pub)),
-			tr(lang, "confirm.repair_3")},
+		Kind: contract.NotifyConfirm, Title: tr(lang, "confirm.repair_title", rc.Name), Lines: lines,
 		Code: code, Requires: contract.RequiresDevice, CreatedAt: now.UTC().Format(time.RFC3339),
 		ExpiresAt: now.Add(repairLife).UTC().Format(time.RFC3339)}
 	rc.Repair = &Repair{Pub: pubText, Item: &item, Code: code, Created: now.Unix(), Expires: now.Add(repairLife).Unix(),
 		State: repairPending}
 	st.Outbox = append(st.Outbox, item)
+	if replaced != "" {
+		st.Outbox = append(st.Outbox, contract.OutboxItem{ID: "vault:rpx:" + randomB64(16), Account: st.acc,
+			Person: st.person, Kind: contract.NotifyAlert, Title: fmt.Sprintf("Vault: two re-pairs of “%s”", rc.Name),
+			Body: "Two copies asked with different keys. Approve only the key its log shows, or deny.", Urgent: true,
+			CreatedAt: now.UTC().Format(time.RFC3339)})
+		s.log.Warn("a pending re-pair was replaced by another key", "receiver", rc.ID)
+	}
 	s.presence.kick(rc.ID)
 	s.log.Info("re-pair asked", "receiver", rc.ID)
 }

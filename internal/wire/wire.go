@@ -89,6 +89,9 @@ var (
 	DetailCode   = regexp.MustCompile(`^[a-z_]{1,32}$`)
 	Capability   = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 	NonceSyntax  = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+	InstanceID   = regexp.MustCompile(`^[A-Za-z0-9_-]{16,32}$`)
+	// LabelSyntax: 1 to 48 characters without quotes, angle brackets, control or bidirectional formatting characters.
+	LabelSyntax = regexp.MustCompile(`^[^\x00-\x1f\x7f-\x9f"<>\x{200e}\x{200f}\x{2028}-\x{202e}\x{2066}-\x{2069}\x{fffd}]{1,48}$`)
 )
 
 // Body is what every call POSTs: the payload's JSON bytes and the identity key's signature, both base64url.
@@ -103,6 +106,10 @@ type Common struct {
 	Cap string `json:"cap"`
 	TS  int64  `json:"ts"`
 	N   string `json:"n"`
+	// Inst is the random id of the vaultd process that makes the call (InstanceID syntax), new at every start. vault
+	// keeps limits per instance, so one copy of a receiver cannot spend another's, and two instances calling in turns
+	// trip the wire (§8.9 rule 5). Absent from a receiver older than it.
+	Inst string `json:"inst,omitempty"`
 }
 
 // Pair is the payload of pair, signed by the key in Pub.
@@ -141,6 +148,8 @@ type Event struct {
 	Round    int    `json:"round,omitempty"`
 	NotAfter int64  `json:"not_after,omitempty"`
 	Envelope string `json:"envelope,omitempty"`
+	// Target is the request's target in key_needed (the receiver may name it on the confirmation: Key.Label).
+	Target string `json:"target,omitempty"`
 }
 
 // PollAnswer is poll's answer.
@@ -158,6 +167,9 @@ type Key struct {
 	Pub      string `json:"pub"`
 	NotAfter int64  `json:"not_after"`
 	Sig      string `json:"sig"`
+	// Label names the target for the person (LabelSyntax), "" when the receiver knows no name for it: for a Paseo tab,
+	// the title of the agent the vault_target tool made the target for. vault shows it on the confirmation.
+	Label string `json:"label,omitempty"`
 }
 
 // Report is the payload of report.

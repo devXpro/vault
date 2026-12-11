@@ -99,13 +99,15 @@ type Request struct {
 	Code     string `json:"code"`
 	Receiver string `json:"receiver"`
 	Target   string `json:"target"`
+	Label    string `json:"label,omitempty"`  // the receiver's name for the target (wire.Key.Label), shown on the confirmation
 	Client   string `json:"client,omitempty"` // the identity's clt
 	Alias    string `json:"alias,omitempty"`  // the alias asked for ("recent" included), or
 	Site     string `json:"site,omitempty"`   // the origin of the site asked for
 	Pick     bool   `json:"pick,omitempty"`   // the person picks the record
 	Record   string `json:"record,omitempty"` // the record, once known
 	State    string `json:"state"`
-	Fail     string `json:"fail,omitempty"` // the code of a failed request
+	Fail     string `json:"fail,omitempty"`   // the code of a failed request
+	Detail   string `json:"detail,omitempty"` // the receiver's detail of a done fill the screen names ("left_origin")
 	Round    int    `json:"round"`
 	// KeyNA is the not_after vault asks for in the current round's key_needed.
 	KeyNA int64 `json:"key_na,omitempty"`
@@ -120,7 +122,8 @@ type Request struct {
 	Ended    int64                `json:"ended,omitempty"`
 }
 
-// Request states. The open ones come first; vault_wait shows them as statusWaiting or statusFilling.
+// Request states. The open ones come first; vault_wait shows them all as statusWaiting, the screen as statusWaiting
+// or statusFilling.
 const (
 	stProbing    = "probing"
 	stPicking    = "picking"
@@ -130,10 +133,10 @@ const (
 	stFilling    = "filling"
 )
 
-// Statuses an assistant sees (vault_wait). The terminal ones are also the request's final state.
+// Statuses of a request (statusFilling only on the screen). The terminal ones are also the request's final state.
 const (
 	statusWaiting         = "waiting"
-	statusFilling         = "filling"
+	statusFilling         = "filling" // the screen only: an assistant sees statusWaiting
 	statusDone            = "done"
 	statusNeedsCode       = "needs_code"
 	statusRejected        = "rejected"
@@ -166,13 +169,22 @@ func (r *Request) open() bool {
 	return false
 }
 
-// status is what vault_wait shows of the request.
+// status is what the person's screen shows of the request.
 func (r *Request) status() string {
 	switch r.State {
 	case stProbing, stPicking, stKeying, stConfirming:
 		return statusWaiting
 	case stApproved, stFilling:
 		return statusFilling
+	}
+	return r.State
+}
+
+// toolStatus is what vault_wait shows an assistant: an open request is waiting until the receiver's report, so that
+// the moment a fill starts never shows (SR2 C1: it would time a hook in the page).
+func (r *Request) toolStatus() string {
+	if r.open() {
+		return statusWaiting
 	}
 	return r.State
 }
