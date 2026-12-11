@@ -122,8 +122,17 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = fmt.Fprintln(stdout, "vaultd", version)
 		return 0
 	}
-	if err := fs.Parse(rest); err != nil {
-		return 2
+	// Flags may come before or after the positional arguments ("vaultd pair CODE --name mac").
+	var positional []string
+	for {
+		if err := fs.Parse(rest); err != nil {
+			return 2
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		positional = append(positional, fs.Arg(0))
+		rest = fs.Args()[1:]
 	}
 	if err := o.resolve(); err != nil {
 		_, _ = fmt.Fprintln(stderr, "vaultd:", err)
@@ -135,11 +144,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "run":
 		err = cmdRun(ctx, &o, log)
 	case "pair":
-		err = cmdPair(ctx, &o, fs.Args(), stdin, stdout, log)
+		err = cmdPair(ctx, &o, positional, stdin, stdout, log)
 	case "status":
 		err = cmdStatus(ctx, &o, stdout)
 	case "trust-device":
-		err = cmdSocket(ctx, &o, control.Request{Op: control.OpTrustDevice, Fingerprint: strings.Join(fs.Args(), " ")},
+		err = cmdSocket(ctx, &o, control.Request{Op: control.OpTrustDevice, Fingerprint: strings.Join(positional, " ")},
 			stdout)
 	case "unpair":
 		err = cmdUnpair(ctx, &o, control.OpUnpair, stdout, log)

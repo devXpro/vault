@@ -245,16 +245,23 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 // fresh loads the tab's URL again and waits for a text field on an allowed origin.
 func (f *fill) fresh(ctx context.Context, pageURL string) (backend.FillResult, bool) {
 	mark := map[string]any{"m": "__vdm" + randHex(8), "set": true}
+	marked := true
 	if _, err := f.eval(ctx, markJS, mark, ""); err != nil {
-		return fail(err, "mark"), false
+		if k := kindOf(err); k == "gone" || k == "unavailable" || k == "deadline" {
+			return fail(err, "mark"), false
+		}
+		marked = false // the page did not run it: no proof of a fresh document, so reload as well
 	}
 	if _, err := f.c.call(ctx, "browser_navigate", map[string]any{"browserId": f.browser, "url": pageURL}); err != nil {
 		return fail(err, "navigate"), false
 	}
 	mark["set"] = false
-	var state string
-	if raw, err := f.eval(ctx, markJS, mark, ""); err == nil {
-		_ = json.Unmarshal(raw, &state)
+	state := "same"
+	if marked {
+		state = ""
+		if raw, err := f.eval(ctx, markJS, mark, ""); err == nil {
+			_ = json.Unmarshal(raw, &state)
+		}
 	}
 	if state == "same" {
 		// Same URL with a fragment: the navigation kept the document. Reload it.

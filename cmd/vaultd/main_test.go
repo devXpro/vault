@@ -81,7 +81,7 @@ func TestRunMemoryMode(t *testing.T) {
 	// A second pairing over the socket is refused.
 	out.Reset()
 	errb.Reset()
-	if code := run(ctx, []string{"pair", "--dir", dir, "--hub", v.Hub, "--name", "x", "ABCDE12345"}, nil, &out,
+	if code := run(ctx, []string{"pair", "ABCDE12345", "--dir", dir, "--hub", v.Hub, "--name", "x"}, nil, &out,
 		&errb); code != 1 || !strings.Contains(errb.String(), "already paired") {
 		t.Fatalf("second pair: %d %q", code, errb.String())
 	}
