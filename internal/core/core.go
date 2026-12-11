@@ -201,6 +201,14 @@ func (s *Service) update(ctx context.Context, acc, person string, fn func(st *St
 	return store.ErrConflict
 }
 
+// language is the language of the confirmations written for the person away from a request.
+func (st *State) language() string {
+	if st.Lang == "" {
+		return "en"
+	}
+	return st.Lang
+}
+
 func (st *State) empty() bool {
 	return len(st.Records) == 0 && len(st.Receivers) == 0 && len(st.Requests) == 0 && st.Pairing == nil &&
 		len(st.Outbox) == 0 && st.Recent == ""

@@ -1,0 +1,73 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Languages are the languages of the Family Hub, in the codes the hub uses. Every person-facing text of the screen,
+// the forms and the confirmations exists in each of them (the catalogs in i18n_*.go). What an assistant reads (the
+// tool descriptions and the fixed tool answers, PROTOCOL §6) stays English.
+var Languages = []string{"en", "ru", "uk", "pl", "de", "fr", "es", "it", "nl", "pt-BR", "tr", "ar", "zh-Hans", "zh-Hant"}
+
+// catalog is language code → text key → text. A missing key falls back to English.
+var catalog = map[string]map[string]string{
+	"en": textsEN, "ru": textsRU, "uk": textsUK, "pl": textsPL, "de": textsDE, "fr": textsFR, "es": textsES,
+	"it": textsIT, "nl": textsNL, "pt-BR": textsPTBR, "tr": textsTR, "ar": textsAR, "zh-Hans": textsZHHans,
+	"zh-Hant": textsZHHant,
+}
+
+// normalize turns an Accept-Language value (the hub sends one tag, e.g. "pl", "pt-BR" or "zh-Hant-TW") into one of
+// Languages; English for anything else.
+func normalize(acceptLanguage string) string {
+	tag, _, _ := strings.Cut(strings.TrimSpace(acceptLanguage), ",")
+	tag, _, _ = strings.Cut(tag, ";")
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(tag)), "-")
+	switch parts[0] {
+	case "pt":
+		return "pt-BR"
+	case "zh":
+		for _, p := range parts[1:] {
+			switch p {
+			case "hant", "tw", "hk", "mo":
+				return "zh-Hant"
+			}
+		}
+		return "zh-Hans"
+	}
+	for _, l := range Languages {
+		if l == parts[0] {
+			return l
+		}
+	}
+	return "en"
+}
+
+type langKey struct{}
+
+// WithLanguage puts the language of an Accept-Language value on ctx: the screen, the forms and the confirmations
+// written under it speak that language.
+func WithLanguage(ctx context.Context, acceptLanguage string) context.Context {
+	return context.WithValue(ctx, langKey{}, normalize(acceptLanguage))
+}
+
+// languageOf is the language on ctx; English when there is none.
+func languageOf(ctx context.Context) string {
+	if l, ok := ctx.Value(langKey{}).(string); ok {
+		return l
+	}
+	return "en"
+}
+
+// tr is the text of key in lang, formatted with args; English when lang has no such key.
+func tr(lang, key string, args ...any) string {
+	t, ok := catalog[lang][key]
+	if !ok {
+		t = textsEN[key]
+	}
+	if len(args) == 0 {
+		return t
+	}
+	return fmt.Sprintf(t, args...)
+}

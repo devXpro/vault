@@ -47,15 +47,27 @@ func (s *Service) Tab(ctx context.Context, c Caller) (contract.TabDocument, erro
 	if err != nil {
 		return contract.TabDocument{}, err
 	}
-	return *s.document(&st, s.now()), nil
+	lang := languageOf(ctx)
+	if st.Lang != lang && !st.empty() {
+		// The confirmations written later, away from any request, speak the language the person reads the hub in.
+		_ = s.update(ctx, c.Acc, c.Sub, func(st *State, _ time.Time) error {
+			if st.Lang == lang {
+				return errSkip
+			}
+			st.Lang = lang
+			return nil
+		})
+	}
+	return *s.document(&st, s.now(), lang), nil
 }
 
-func (s *Service) document(st *State, now time.Time) *contract.TabDocument {
+func (s *Service) document(st *State, now time.Time, lang string) *contract.TabDocument {
 	t := now.Unix()
-	doc := &contract.TabDocument{Version: contract.TabDocumentVersion, Title: tabTitle, RefreshAfter: 300,
+	doc := &contract.TabDocument{Version: contract.TabDocumentVersion, Title: tr(lang, "tab.title"), RefreshAfter: 300,
 		Sections: []contract.TabSection{},
-		Actions:  []contract.TabAction{{ID: actAdd, Title: "Add", Form: formAdd}, {ID: actPair, Title: "Pair"}},
-		Empty:    &contract.TabEmpty{Title: tabEmptyTitle, Text: tabEmptyText}}
+		Actions: []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Form: formAdd},
+			{ID: actPair, Title: tr(lang, "act.pair")}},
+		Empty: &contract.TabEmpty{Title: tr(lang, "tab.empty.title"), Text: tr(lang, "tab.empty.text")}}
 	urgent := false
 	rows := 0
 	addSection := func(sec contract.TabSection) {
@@ -81,25 +93,25 @@ func (s *Service) document(st *State, now time.Time) *contract.TabDocument {
 			asked = r.Site
 		}
 		sec := contract.TabSection{ID: secPickPrefix + r.ID,
-			Title:  fmt.Sprintf("%s asks for “%s” · code %s", rc.Name, cut(asked, 64), r.Code),
-			Footer: fmt.Sprintf("Expires %s. Use opens the approval on your phone.", in(now, r.Deadline))}
+			Title:  tr(lang, "tab.pick_title", rc.Name, cut(asked, 64), r.Code),
+			Footer: tr(lang, "tab.pick_footer", in(now, r.Deadline, lang))}
 		for _, rec := range st.candidates(r) {
 			sec.Rows = append(sec.Rows, contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: hosts(rec.Origins),
 				Detail:  cut(rec.Hint, contract.TabMaxDetail),
-				Actions: []contract.TabAction{{ID: actPick, Title: "Use"}}})
+				Actions: []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use")}}})
 		}
-		sec.Rows = append(sec.Rows, contract.TabRow{ID: rowNone, Title: tabNoneOfThese,
-			Actions: []contract.TabAction{{ID: actDecline, Title: "Decline", Style: contract.ActionDestructive}}})
+		sec.Rows = append(sec.Rows, contract.TabRow{ID: rowNone, Title: tr(lang, "tab.none"),
+			Actions: []contract.TabAction{{ID: actDecline, Title: tr(lang, "act.decline"), Style: contract.ActionDestructive}}})
 		addSection(sec)
 	}
-	repairs := contract.TabSection{ID: secRepairs, Title: tabWaiting}
+	repairs := contract.TabSection{ID: secRepairs, Title: tr(lang, "tab.waiting")}
 	for _, rc := range st.Receivers {
 		if rc.Revoked == 0 && rc.Repair != nil && rc.Repair.State == repairPending {
 			urgent = true
 			pub, _ := confirm.DecodeKey(rc.Repair.Pub)
 			repairs.Rows = append(repairs.Rows, contract.TabRow{ID: "repair:" + rc.ID,
-				Title:    fmt.Sprintf("Receiver “%s” restarted", rc.Name),
-				Subtitle: fmt.Sprintf("New key %s. Approve on your phone (code %s).", confirm.Fingerprint(pub), rc.Repair.Code)})
+				Title:    tr(lang, "tab.repair_title", rc.Name),
+				Subtitle: tr(lang, "tab.repair_sub", confirm.Fingerprint(pub), rc.Repair.Code)})
 		}
 	}
 	addSection(repairs)
@@ -107,49 +119,49 @@ func (s *Service) document(st *State, now time.Time) *contract.TabDocument {
 	// Pairing.
 	if p := st.Pairing; p != nil {
 		urgent = true
-		footer := tabPairFooter
+		footer := tr(lang, "tab.pair_footer")
 		if s.pairingPaused(now) > 0 {
-			footer += " " + tabPairPaused
+			footer += " " + tr(lang, "tab.pair_paused")
 		}
-		addSection(contract.TabSection{ID: secPairing, Title: tabPairing, Footer: footer,
+		addSection(contract.TabSection{ID: secPairing, Title: tr(lang, "tab.pairing"), Footer: footer,
 			Rows: []contract.TabRow{{ID: rowCode, Title: p.Code[:5] + "-" + p.Code[5:],
-				Subtitle: fmt.Sprintf("Hub: %s · valid %s", s.hub, in(now, p.Expires)),
-				Actions:  []contract.TabAction{{ID: actCancel, Title: "Cancel"}}}}})
+				Subtitle: tr(lang, "tab.pair_sub", s.hub, in(now, p.Expires, lang)),
+				Actions:  []contract.TabAction{{ID: actCancel, Title: tr(lang, "act.cancel")}}}}})
 	}
 
 	// Receivers and recent requests are drawn before the logins are cut to fit the row limit.
-	receivers := contract.TabSection{ID: secReceivers, Title: tabReceivers}
+	receivers := contract.TabSection{ID: secReceivers, Title: tr(lang, "tab.receivers")}
 	for _, rc := range st.Receivers {
 		pub, _ := confirm.DecodeKey(rc.Identity)
 		row := contract.TabRow{ID: rc.ID, Title: rc.Name}
 		switch {
 		case rc.Revoked == 0:
-			seen := "never seen"
+			seen := tr(lang, "tab.never_seen")
 			if rc.Seen > 0 {
-				seen = "seen " + ago(now, rc.Seen)
+				seen = tr(lang, "tab.seen", ago(now, rc.Seen, lang))
 			}
-			row.Subtitle = fmt.Sprintf("Key %s · %s", confirm.Fingerprint(pub), seen)
+			row.Subtitle = tr(lang, "tab.receiver_sub", confirm.Fingerprint(pub), seen)
 			switch {
 			case !rc.Trusted:
-				row.Badge = &contract.TabBadge{Text: "not trusted yet", Tone: contract.ToneWarning}
+				row.Badge = &contract.TabBadge{Text: tr(lang, "tab.untrusted"), Tone: contract.ToneWarning}
 			case s.presence.online(rc.ID, now):
-				row.Badge = &contract.TabBadge{Text: "online", Tone: contract.ToneSuccess}
+				row.Badge = &contract.TabBadge{Text: tr(lang, "tab.online"), Tone: contract.ToneSuccess}
 			default:
-				row.Badge = &contract.TabBadge{Text: "offline", Tone: contract.ToneNeutral}
+				row.Badge = &contract.TabBadge{Text: tr(lang, "tab.offline"), Tone: contract.ToneNeutral}
 			}
 			row.Actions = []contract.TabAction{
-				{ID: actForget, Title: "Forget logins", Confirm: fmt.Sprintf(tabForgetQuestion, rc.Name)},
-				{ID: actRevoke, Title: "Revoke", Style: contract.ActionDestructive,
-					Confirm: fmt.Sprintf(tabRevokeQuestion, rc.Name)}}
+				{ID: actForget, Title: tr(lang, "act.forget"), Confirm: tr(lang, "tab.forget_q", rc.Name)},
+				{ID: actRevoke, Title: tr(lang, "act.revoke"), Style: contract.ActionDestructive,
+					Confirm: tr(lang, "tab.revoke_q", rc.Name)}}
 		case rc.Why == whyTripwire && t-rc.Revoked < int64(tripwireShown/time.Second):
-			row.Subtitle = tabTripwire
-			row.Badge = &contract.TabBadge{Text: "revoked", Tone: contract.ToneDanger}
+			row.Subtitle = tr(lang, "tab.tripwire")
+			row.Badge = &contract.TabBadge{Text: tr(lang, "tab.revoked"), Tone: contract.ToneDanger}
 		default:
 			continue
 		}
 		receivers.Rows = append(receivers.Rows, row)
 	}
-	requests := contract.TabSection{ID: secRequests, Title: tabRecent}
+	requests := contract.TabSection{ID: secRequests, Title: tr(lang, "tab.recent")}
 	recent := slices.Clone(st.Requests)
 	slices.SortStableFunc(recent, func(a, b Request) int { return cmp.Compare(b.Created, a.Created) })
 	for _, r := range recent[:min(len(recent), recentShown)] {
@@ -163,30 +175,31 @@ func (s *Service) document(st *State, now time.Time) *contract.TabDocument {
 		if rc := st.receiver(r.Receiver); rc != nil {
 			rcName = rc.Name
 		}
-		word := statusWord[r.status()]
+		word := tr(lang, "status."+r.status())
 		if r.State == statusFailed && r.Fail != "" {
 			word += " (" + r.Fail + ")"
 		}
 		requests.Rows = append(requests.Rows, contract.TabRow{ID: r.ID, Title: cut(name, 64) + " → " + rcName,
-			Subtitle: word, Detail: ago(now, r.Created)})
+			Subtitle: word, Detail: ago(now, r.Created, lang)})
 	}
 
-	logins := contract.TabSection{ID: secLogins, Title: tabLogins}
+	logins := contract.TabSection{ID: secLogins, Title: tr(lang, "tab.logins")}
 	room := contract.TabMaxRows - rows - len(receivers.Rows) - len(requests.Rows)
 	sorted := st.sortedRecords()
 	for _, rec := range sorted[:min(len(sorted), max(0, room))] {
 		row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: hosts(rec.Origins),
 			Detail: cut(rec.Hint, contract.TabMaxDetail),
-			Actions: []contract.TabAction{{ID: actUseNext, Title: "Use next"}, {ID: actShow, Title: "Show"},
-				{ID: actEdit, Title: "Edit", Form: formEdit},
-				{ID: actDelete, Title: "Delete", Style: contract.ActionDestructive, Confirm: tabDeleteQuestion}}}
+			Actions: []contract.TabAction{{ID: actUseNext, Title: tr(lang, "act.use_next")},
+				{ID: actShow, Title: tr(lang, "act.show")}, {ID: actEdit, Title: tr(lang, "act.edit"), Form: formEdit},
+				{ID: actDelete, Title: tr(lang, "act.delete"), Style: contract.ActionDestructive,
+					Confirm: tr(lang, "tab.delete_q")}}}
 		if rec.ID == st.Recent {
-			row.Badge = &contract.TabBadge{Text: "Recent", Tone: contract.ToneAccent}
+			row.Badge = &contract.TabBadge{Text: tr(lang, "tab.recent_badge"), Tone: contract.ToneAccent}
 		}
 		logins.Rows = append(logins.Rows, row)
 	}
 	if len(sorted) > len(logins.Rows) {
-		logins.Footer = fmt.Sprintf("Showing %d of %d logins.", len(logins.Rows), len(sorted))
+		logins.Footer = tr(lang, "tab.showing", len(logins.Rows), len(sorted))
 	}
 	addSection(logins)
 	addSection(receivers)
@@ -213,21 +226,23 @@ func hosts(origins []string) string {
 // now.
 func (s *Service) TabAction(ctx context.Context, c Caller, req contract.TabActionRequest) (contract.TabActionResult, error) {
 	var res contract.TabActionResult
+	lang := languageOf(ctx)
 	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
-		toast, err := s.action(st, req, now)
+		st.Lang = lang
+		toast, err := s.action(st, req, now, lang)
 		if err != nil {
 			return err
 		}
-		res = contract.TabActionResult{Document: s.document(st, now), Toast: toast}
+		res = contract.TabActionResult{Document: s.document(st, now, lang), Toast: toast}
 		return nil
 	})
 	if err != nil {
-		return contract.TabActionResult{}, err
+		return contract.TabActionResult{}, localize(err, lang)
 	}
 	return res, nil
 }
 
-func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time) (string, error) {
+func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, lang string) (string, error) {
 	t := now.Unix()
 	switch {
 	case q.Section == "" && q.Row == "":
@@ -235,13 +250,13 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time) 
 		case actPair:
 			code := newPairingCode()
 			st.Pairing = &Pairing{Code: code, Hash: hashHex(code), Expires: now.Add(pairingLife).Unix()}
-			return "Pairing code ready", nil
+			return tr(lang, "toast.pair_ready"), nil
 		case actAdd:
 			return "", refUpdateApp // a form action posted by a client that predates forms
 		}
 	case q.Section == secPairing && q.Row == rowCode && q.Action == actCancel && st.Pairing != nil:
 		st.Pairing = nil
-		return "Pairing cancelled", nil
+		return tr(lang, "toast.pair_cancel"), nil
 	case q.Section == secLogins:
 		rec := st.record(q.Row)
 		if rec == nil {
@@ -250,19 +265,19 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time) 
 		switch q.Action {
 		case actUseNext:
 			st.Recent = rec.ID
-			return fmt.Sprintf("%s is used next", rec.Alias), nil
+			return tr(lang, "toast.use_next", rec.Alias), nil
 		case actShow:
 			if len(st.Shows) >= maxShows {
-				return "", &Refusal{429, "rate_limited", "Too many requests to show a login. Try again in a few minutes.", ""}
+				return "", refShowLimit
 			}
 			st.Shows = append(st.Shows, t)
 			s.show(st, rec, now)
-			return "Approve on your phone to see it", nil
+			return tr(lang, "toast.show"), nil
 		case actEdit:
 			return "", refUpdateApp
 		case actDelete:
 			s.deleteRecord(st, rec.ID, t)
-			return "Login deleted", nil
+			return tr(lang, "toast.deleted"), nil
 		}
 	case q.Section == secReceivers:
 		rc := st.receiver(q.Row)
@@ -272,10 +287,10 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time) 
 		switch q.Action {
 		case actForget:
 			rc.Known = nil
-			return "Forgotten", nil
+			return tr(lang, "toast.forgotten"), nil
 		case actRevoke:
 			s.revoke(st, rc, whyPerson, t)
-			return "Revoked", nil
+			return tr(lang, "toast.revoked"), nil
 		}
 	case strings.HasPrefix(q.Section, secPickPrefix):
 		r := st.request(strings.TrimPrefix(q.Section, secPickPrefix))
@@ -285,14 +300,14 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time) 
 		switch {
 		case q.Row == rowNone && q.Action == actDecline:
 			s.end(st, r, statusDenied, "", t)
-			return "Declined", nil
+			return tr(lang, "toast.declined"), nil
 		case q.Action == actPick:
 			for _, rec := range st.candidates(r) {
 				if rec.ID == q.Row {
 					r.Record, r.State, r.Round = rec.ID, stKeying, 2
 					r.KeyNA, r.Deadline = t+int64(keyLife/time.Second), t+int64(probeTimeout/time.Second)
 					st.dropOutbox(pickID(r.ID))
-					return "Approve on your phone", nil
+					return tr(lang, "toast.pick"), nil
 				}
 			}
 		}

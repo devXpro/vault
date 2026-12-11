@@ -18,6 +18,8 @@ type State struct {
 	// Logins and Shows are the Unix seconds of the person's vault_login and reveal calls of the last 10 minutes.
 	Logins []int64 `json:"logins,omitempty"`
 	Shows  []int64 `json:"shows,omitempty"`
+	// Lang is the language the person last read the screen in: the confirmations written away from a request use it.
+	Lang string `json:"lang,omitempty"`
 
 	acc, person string // whose state it is (not stored)
 }

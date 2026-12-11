@@ -269,13 +269,14 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 	expires := now.Add(confirmLife)
 	ctxJSON, _ := json.Marshal(loginContext{V: 1, Req: r.ID, Rcv: rc.ID, Alias: rec.Alias, Target: r.Target,
 		Exp: expires.Unix() + int64(envelopeLife/time.Second)})
-	lines := []string{cut("Site: "+rec.Origins[0], contract.ConfirmMaxLine), "Receiver: " + rc.Name}
+	lang := st.language()
+	lines := []string{cut(tr(lang, "confirm.site", rec.Origins[0]), contract.ConfirmMaxLine), tr(lang, "confirm.receiver", rc.Name)}
 	if rec.Hint != "" {
-		lines = append(lines, "Login: "+rec.Hint)
+		lines = append(lines, tr(lang, "confirm.login", rec.Hint))
 	}
-	lines = append(lines, "Asked by: "+clientName(r.Client))
+	lines = append(lines, tr(lang, "confirm.asked", clientName(r.Client, lang)))
 	item := contract.OutboxItem{ID: confirmID(r.ID), Account: st.acc, Person: st.person, Kind: contract.NotifyConfirm,
-		Title: "Log in to " + rec.Alias + "?", Lines: lines, Code: r.Code, Requires: contract.RequiresDevice,
+		Title: tr(lang, "confirm.login_title", rec.Alias), Lines: lines, Code: r.Code, Requires: contract.RequiresDevice,
 		CreatedAt: now.UTC().Format(time.RFC3339), ExpiresAt: expires.UTC().Format(time.RFC3339),
 		Bundle: &contract.ConfirmBundle{Form: rec.Form, Value: rec.Bundle, Expect: map[string]string{"site": rec.Site},
 			Receiver: &contract.ConfirmReceiver{ID: rc.ID, Name: rc.Name, Identity: rc.Identity, Key: pub,
@@ -293,13 +294,14 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 
 // show writes a confirmation that shows a record on the phone that holds it, for 30 seconds (PROTOCOL §6.5).
 func (s *Service) show(st *State, rec *Record, now time.Time) {
-	lines := []string{cut("Site: "+rec.Origins[0], contract.ConfirmMaxLine)}
+	lang := st.language()
+	lines := []string{cut(tr(lang, "confirm.site", rec.Origins[0]), contract.ConfirmMaxLine)}
 	if rec.Hint != "" {
-		lines = append(lines, "Login: "+rec.Hint)
+		lines = append(lines, tr(lang, "confirm.login", rec.Hint))
 	}
-	lines = append(lines, "Shown on this phone for 30 seconds.")
+	lines = append(lines, tr(lang, "confirm.shown"))
 	item := contract.OutboxItem{ID: "vault:show:" + randomB64(16), Account: st.acc, Person: st.person,
-		Kind: contract.NotifyConfirm, Title: "Show " + rec.Alias + "?", Lines: lines, Code: newCode(nil),
+		Kind: contract.NotifyConfirm, Title: tr(lang, "confirm.show_title", rec.Alias), Lines: lines, Code: newCode(nil),
 		Requires: contract.RequiresDevice, CreatedAt: now.UTC().Format(time.RFC3339),
 		ExpiresAt: now.Add(confirmLife).UTC().Format(time.RFC3339),
 		Bundle: &contract.ConfirmBundle{Form: rec.Form, Value: rec.Bundle, Expect: map[string]string{"site": rec.Site},

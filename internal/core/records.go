@@ -103,13 +103,14 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 	if err != nil {
 		return contract.FormState{}, err
 	}
+	lang := languageOf(ctx)
 	rec, ref := st.opener(form, q)
 	if ref != nil {
-		return contract.FormState{}, ref
+		return contract.FormState{}, localize(ref, lang)
 	}
 	if form == formAdd {
 		if len(st.Records) >= maxRecords {
-			return contract.FormState{}, refTooMany
+			return contract.FormState{}, localize(refTooMany, lang)
 		}
 		return contract.FormState{}, nil
 	}
@@ -118,37 +119,39 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 		v["hint"] = rec.Hint
 	}
 	return contract.FormState{Values: v,
-		Notice: "Leave website, login and password empty to rename only. To change them, fill in all three."}, nil
+		Notice: tr(lang, "form.edit_notice")}, nil
 }
 
 // FormPost takes a submitted form (POST /hub/v1/forms/{form}). Records change only here, from the iPhone app (R5): the
 // hub lets a form with fields sealed to the device be sent from the app only.
 func (s *Service) FormPost(ctx context.Context, c Caller, form string, req contract.FormRequest) (contract.TabActionResult, error) {
 	var res contract.TabActionResult
+	lang := languageOf(ctx)
 	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
+		st.Lang = lang
 		rec, ref := st.opener(form, contract.TabActionRequest{Section: req.Section, Row: req.Row, Action: req.Action})
 		if ref != nil {
 			return ref
 		}
 		var err error
 		if form == formAdd {
-			res.Toast, err = st.add(req, now)
+			res.Toast, err = st.add(req, now, lang)
 		} else {
-			res.Toast, err = st.edit(rec, req, now)
+			res.Toast, err = st.edit(rec, req, now, lang)
 		}
 		if err != nil {
 			return err
 		}
-		res.Document = s.document(st, now)
+		res.Document = s.document(st, now, lang)
 		return nil
 	})
 	if err != nil {
-		return contract.TabActionResult{}, err
+		return contract.TabActionResult{}, localize(err, lang)
 	}
 	return res, nil
 }
 
-func (st *State) add(req contract.FormRequest, now time.Time) (string, error) {
+func (st *State) add(req contract.FormRequest, now time.Time, lang string) (string, error) {
 	if len(st.Records) >= maxRecords {
 		return "", refTooMany
 	}
@@ -173,12 +176,12 @@ func (st *State) add(req contract.FormRequest, now time.Time) (string, error) {
 		Bundle: req.Bundle, Device: confirm.BundleKID(req.Bundle), Created: t, Updated: t}
 	st.Records = append(st.Records, rec)
 	st.Recent = rec.ID
-	return "Login added", nil
+	return tr(lang, "toast.added"), nil
 }
 
 // edit renames a record, or, with a new site and new login and password, replaces its bundle too. A new bundle makes
 // every receiver forget the record: its first use asks the person to pick it again.
-func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time) (string, error) {
+func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time, lang string) (string, error) {
 	site := req.Values["site"]
 	replace := site != "" || req.Bundle != ""
 	origins := rec.Origins
@@ -216,7 +219,7 @@ func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time) (str
 			st.Receivers[i].Known = slices.DeleteFunc(st.Receivers[i].Known, func(id string) bool { return id == rec.ID })
 		}
 	}
-	return "Saved", nil
+	return tr(lang, "toast.saved"), nil
 }
 
 // deleteRecord removes a record, makes every receiver forget it, clears recent when it named it, and fails the open

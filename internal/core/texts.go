@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"time"
 	"unicode/utf8"
@@ -79,92 +80,73 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return r.Code }
 
-// Form and screen refusals (PROTOCOL §4.2).
+// Form and screen refusals (PROTOCOL §4.2). The sentence of each is in the catalogs under "ref."+code; the English one
+// is here, the others are put in by localize.
 var (
-	refAliasTaken   = &Refusal{422, "alias_taken", "Another login already has this name. Choose another.", "alias"}
-	refAliasInvalid = &Refusal{422, "alias_invalid", "Use lowercase letters, digits, dots and dashes.", "alias"}
-	refSiteInvalid  = &Refusal{422, "site_invalid", "Enter the website's address, e.g. https://example.com.", "site"}
-	refTooManySites = &Refusal{422, "too_many_sites", "At most five addresses.", "site"}
-	refHintInvalid  = &Refusal{422, "hint_invalid", "At most 40 characters, on one line.", "hint"}
-	refSiteRequired = &Refusal{422, "required", "Required.", "site"}
-	refPassRequired = &Refusal{422, "required", "Required.", "password"}
-	refTooMany      = &Refusal{422, "too_many_records", "You have 500 logins, the most a person can keep.", ""}
-	refGone         = &Refusal{404, "gone", "This is no longer there. Pull to refresh.", ""}
-	refUpdateApp    = &Refusal{400, "update_app", "Update the Family Hub app to do this.", ""}
+	refAliasTaken   = newRefusal(422, "alias_taken", "alias")
+	refAliasInvalid = newRefusal(422, "alias_invalid", "alias")
+	refSiteInvalid  = newRefusal(422, "site_invalid", "site")
+	refTooManySites = newRefusal(422, "too_many_sites", "site")
+	refHintInvalid  = newRefusal(422, "hint_invalid", "hint")
+	refSiteRequired = newRefusal(422, "required", "site")
+	refPassRequired = newRefusal(422, "required", "password")
+	refTooMany      = newRefusal(422, "too_many_records", "")
+	refGone         = newRefusal(404, "gone", "")
+	refUpdateApp    = newRefusal(400, "update_app", "")
+	refShowLimit    = newRefusal(429, "rate_limited", "")
 )
 
-// The screen's texts.
-const (
-	tabTitle          = "Vault"
-	tabEmptyTitle     = "No logins yet"
-	tabEmptyText      = "Add one from your iPhone with Add. Assistants can then log in to that site after you approve on your phone."
-	tabWaiting        = "Waiting for you"
-	tabPairing        = "Pairing"
-	tabLogins         = "Logins"
-	tabReceivers      = "Receivers"
-	tabRecent         = "Recent requests"
-	tabPairFooter     = "Type the code into vaultd pair or the Paseo plugin. It works once."
-	tabPairPaused     = "Pairing is paused for 15 minutes after many wrong codes."
-	tabTripwire       = "Two copies used it. Pair again if this was you."
-	tabNoneOfThese    = "None of these"
-	tabRevokeQuestion = "Revoke %s? It stops working until you pair it again."
-	tabForgetQuestion = "Forget the logins %s may use? It asks you to pick each login again."
-	tabDeleteQuestion = "Delete this login? Assistants can no longer use it."
-)
+func newRefusal(status int, code, field string) *Refusal {
+	return &Refusal{status, code, textsEN["ref."+code], field}
+}
 
-// statusWord is the outcome word of a request on the screen.
-var statusWord = map[string]string{
-	statusWaiting:         "waiting",
-	statusFilling:         "filling",
-	statusDone:            "logged in",
-	statusNeedsCode:       "asked for a code",
-	statusRejected:        "password refused",
-	statusDenied:          "declined",
-	statusExpired:         "expired",
-	statusWrongSite:       "wrong site",
-	statusNoLoginForm:     "no login form",
-	statusTargetGone:      "tab gone",
-	statusReceiverOffline: "receiver offline",
-	statusNoDevice:        "no phone",
-	statusFailed:          "failed",
+// localize puts the sentence of a refusal in lang; anything else is returned as it is.
+func localize(err error, lang string) error {
+	var ref *Refusal
+	if errors.As(err, &ref) {
+		c := *ref
+		c.Message = tr(lang, "ref."+ref.Code)
+		return &c
+	}
+	return err
 }
 
 // clientName is who asked, from the identity's clt.
-func clientName(clt string) string {
+func clientName(clt, lang string) string {
 	switch clt {
 	case "chatgpt":
 		return "ChatGPT"
 	case "claude":
 		return "Claude"
 	case "app":
-		return "an app"
+		return tr(lang, "client.app")
 	}
-	return "an assistant"
+	return tr(lang, "client.assistant")
 }
 
 // ago is a short relative time of t before now: "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago".
-func ago(now time.Time, t int64) string {
+func ago(now time.Time, t int64, lang string) string {
 	d := now.Sub(time.Unix(t, 0))
 	switch {
 	case d < time.Minute:
-		return "just now"
+		return tr(lang, "time.now")
 	case d < time.Hour:
-		return fmt.Sprintf("%d min ago", int(d/time.Minute))
+		return tr(lang, "time.min", int(d/time.Minute))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%d h ago", int(d/time.Hour))
+		return tr(lang, "time.hour", int(d/time.Hour))
 	case d < 48*time.Hour:
-		return "yesterday"
+		return tr(lang, "time.yesterday")
 	}
-	return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
+	return tr(lang, "time.days", int(d/(24*time.Hour)))
 }
 
 // in is a short time until t: "in 4 min", "in less than a minute".
-func in(now time.Time, t int64) string {
+func in(now time.Time, t int64, lang string) string {
 	d := time.Unix(t, 0).Sub(now)
 	if d < time.Minute {
-		return "in less than a minute"
+		return tr(lang, "time.in_less_min")
 	}
-	return fmt.Sprintf("in %d min", int((d+time.Minute-1)/time.Minute))
+	return tr(lang, "time.in_min", int((d+time.Minute-1)/time.Minute))
 }
 
 // cut shortens s to at most n characters, ending it with "…".

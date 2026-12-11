@@ -577,11 +577,12 @@ func (s *Service) repair(ctx context.Context, b wire.Body) (any, error) {
 // askRepair writes the re-pair confirmation and ends the old generation's held polls: a copy of it that still runs
 // polls again and trips the wire.
 func (s *Service) askRepair(st *State, rc *Receiver, pubText string, pub []byte, now time.Time) {
-	code := newCode(st.openCodes())
+	code, lang := newCode(st.openCodes()), st.language()
 	item := contract.OutboxItem{ID: "vault:rp:" + randomB64(16), Account: st.acc, Person: st.person,
-		Kind: contract.NotifyConfirm, Title: "Re-pair " + rc.Name + "?",
-		Lines: []string{"It restarted and has a new key.", "Key " + confirm.Fingerprint(pub), "Approve only if you expect this."},
-		Code:  code, Requires: contract.RequiresDevice, CreatedAt: now.UTC().Format(time.RFC3339),
+		Kind: contract.NotifyConfirm, Title: tr(lang, "confirm.repair_title", rc.Name),
+		Lines: []string{tr(lang, "confirm.repair_1"), tr(lang, "confirm.repair_2", confirm.Fingerprint(pub)),
+			tr(lang, "confirm.repair_3")},
+		Code: code, Requires: contract.RequiresDevice, CreatedAt: now.UTC().Format(time.RFC3339),
 		ExpiresAt: now.Add(repairLife).UTC().Format(time.RFC3339)}
 	rc.Repair = &Repair{Pub: pubText, Item: &item, Code: code, Created: now.Unix(), Expires: now.Add(repairLife).Unix(),
 		State: repairPending}

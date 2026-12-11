@@ -5,6 +5,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -149,8 +150,13 @@ func (s *server) result(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// withLanguage is the request's context with the language the hub sent in Accept-Language.
+func withLanguage(r *http.Request) context.Context {
+	return core.WithLanguage(r.Context(), r.Header.Get("Accept-Language"))
+}
+
 func (s *server) tab(w http.ResponseWriter, r *http.Request) {
-	doc, err := s.svc.Tab(r.Context(), caller(r))
+	doc, err := s.svc.Tab(withLanguage(r), caller(r))
 	if err != nil {
 		s.log.Error("a tab could not be made", "err", err)
 		writeJSON(w, http.StatusInternalServerError, hubError{Error: "internal", Message: "The screen could not be made."})
@@ -166,14 +172,14 @@ func (s *server) tabAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, hubError{Error: "invalid", Message: "The request is not a tab action."})
 		return
 	}
-	res, err := s.svc.TabAction(r.Context(), caller(r), req)
+	res, err := s.svc.TabAction(withLanguage(r), caller(r), req)
 	s.answer(w, res, err, "a tab action failed")
 }
 
 func (s *server) formGet(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	req := contract.TabActionRequest{Section: q.Get("section"), Row: q.Get("row"), Action: q.Get("action")}
-	st, err := s.svc.FormGet(r.Context(), caller(r), r.PathValue("form"), req)
+	st, err := s.svc.FormGet(withLanguage(r), caller(r), r.PathValue("form"), req)
 	s.answer(w, st, err, "a form could not be read")
 }
 
@@ -183,7 +189,7 @@ func (s *server) formPost(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, hubError{Error: "invalid", Message: "The request is not a form."})
 		return
 	}
-	res, err := s.svc.FormPost(r.Context(), caller(r), r.PathValue("form"), req)
+	res, err := s.svc.FormPost(withLanguage(r), caller(r), r.PathValue("form"), req)
 	s.answer(w, res, err, "a form could not be taken")
 }
 

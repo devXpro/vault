@@ -96,7 +96,7 @@ func TestReceiverAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(mustJSON(doc), tabTripwire) {
+	if !strings.Contains(mustJSON(doc), tr("en", "tab.tripwire")) {
 		t.Fatal("the screen does not show the tripwire")
 	}
 }
@@ -234,7 +234,7 @@ func TestPairing(t *testing.T) {
 		t.Fatalf("after many wrong codes: %v", err)
 	}
 	doc, _ = e.svc.Tab(e.ctx, a)
-	if !strings.Contains(mustJSON(doc), tabPairPaused) {
+	if !strings.Contains(mustJSON(doc), tr("en", "tab.pair_paused")) {
 		t.Fatal("the screen does not say pairing is paused")
 	}
 	e.clock.add(pairPause + time.Second)

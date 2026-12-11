@@ -15,6 +15,10 @@ linters:
   exclusions:
     presets:
       - std-error-handling
+    rules:
+      # The catalogs are translations: foreign words are not misspellings, and "password" in a text is not a credential.
+      - path: internal/core/i18n_.*\.go
+        linters: [misspell, gosec]
 formatters:
   enable:
     - gofmt
