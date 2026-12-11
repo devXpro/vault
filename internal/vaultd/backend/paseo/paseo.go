@@ -1,0 +1,668 @@
+// Package paseo is vaultd's fill backend for a Paseo browser tab (docs/PROTOCOL.md §9.6, "The Paseo backend"). It
+// drives the calling agent's own tab through the Paseo daemon's agent MCP endpoint on 127.0.0.1 with the method
+// proven in the spike: a fresh load of the page, a hidden file input added by a page function, an encrypted file in
+// the agent's workspace uploaded into it, and a page function that decrypts, fills and sends. No login value ever
+// travels in a tool argument; the file holds AES-GCM ciphertext whose key is only in the page function's text.
+package paseo
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	_ "embed" // the page functions
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/devXpro/vault/internal/vaultd/backend"
+	"github.com/devXpro/vault/internal/vaultd/origin"
+)
+
+// DefaultBase is the Paseo daemon's address.
+const DefaultBase = "http://127.0.0.1:6767"
+
+// DropDir is the directory in the agent's workspace that holds the encrypted file for the seconds of a hand-over.
+const DropDir = ".vaultd-drop"
+
+var (
+	//go:embed js/arm.js
+	armJS string
+	//go:embed js/read.js
+	readJS string
+	//go:embed js/probe.js
+	probeJS string
+	//go:embed js/clear.js
+	clearJS string
+	//go:embed js/mark.js
+	markJS string
+)
+
+// cfgSlot is where a page function's constants go.
+const cfgSlot = "__VAULTD_CFG__"
+
+// targetRe is "paseo:<agentId>/<browserId>".
+var targetRe = regexp.MustCompile(`^paseo:([A-Za-z0-9._:-]{1,96})/([A-Za-z0-9._:-]{1,96})$`)
+
+// lineRe is an element line of a snapshot with a ref: role, JSON name (optional), ref.
+var lineRe = regexp.MustCompile(`^\s*- ([a-z]+)(?: ("(?:[^"\\]|\\.)*"))? \[(?:[^\]]* )?ref=(@?[A-Za-z0-9_-]{1,32})\]$`)
+
+// Backend fills logins in Paseo browser tabs.
+type Backend struct {
+	base string
+	http *http.Client
+	log  *slog.Logger
+	seq  atomic.Int64
+
+	// Timings; New sets the protocol's, tests shorten them.
+	PageWait   time.Duration // the most to wait for a login field after the fresh load
+	Settle     time.Duration // the most to wait for the page after sending
+	Step       time.Duration // the interval of polls
+	UploadWait time.Duration // the most the drop file may exist
+}
+
+// New is a Paseo backend for the daemon at base, which must be a loopback http address.
+func New(base string, log *slog.Logger) (*Backend, error) {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || u.Path != "" && u.Path != "/" || u.User != nil {
+		return nil, errors.New("paseo: the address must be http://127.0.0.1:<port>")
+	}
+	ip := net.ParseIP(u.Hostname())
+	if u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return nil, errors.New("paseo: vaultd reaches Paseo only on the loopback address")
+	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Backend{
+		base: strings.TrimRight(base, "/"),
+		http: &http.Client{
+			Transport:     &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 2},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		log:        log,
+		PageWait:   10 * time.Second,
+		Settle:     5 * time.Second,
+		Step:       250 * time.Millisecond,
+		UploadWait: 3 * time.Second,
+	}, nil
+}
+
+// Prefix is "paseo".
+func (b *Backend) Prefix() string { return "paseo" }
+
+// ValidTarget checks the syntax "paseo:<agentId>/<browserId>".
+func (b *Backend) ValidTarget(target string) bool { return targetRe.MatchString(target) }
+
+// result is a fill's end.
+func result(o backend.Outcome, detail string) backend.FillResult {
+	return backend.FillResult{Outcome: o, Detail: detail}
+}
+
+// Fill fills and sends the login form of the target tab (§9.6 steps 1-9).
+func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.FillResult {
+	m := targetRe.FindStringSubmatch(req.Target)
+	if m == nil {
+		return result(backend.TargetGone, "bad_target")
+	}
+	if len(req.Origins) == 0 || len(req.Fields.Password) == 0 {
+		return result(backend.EnvelopeInvalid, "values")
+	}
+	deadline := req.Deadline
+	if latest := time.Now().Add(backend.MaxFill); deadline.IsZero() || deadline.After(latest) {
+		deadline = latest
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	f := &fill{b: b, c: &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq}, browser: m[2],
+		origins: req.Origins, fields: req.Fields}
+	res := f.run(ctx)
+	if ctx.Err() != nil && res.Outcome != backend.Done && res.Outcome != backend.NeedsCode {
+		res = result(backend.Timeout, "deadline")
+	}
+	if f.touched && res.Outcome != backend.Done && res.Outcome != backend.NeedsCode && res.Outcome != backend.Rejected {
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		f.clear(cctx)
+		ccancel()
+	}
+	b.log.Debug("paseo fill ended", "outcome", string(res.Outcome), "detail", res.Detail)
+	return res
+}
+
+// fill is one fill's state.
+type fill struct {
+	b       *Backend
+	c       *mcpClient
+	browser string
+	origins []string
+	fields  backend.Fields
+	cwd     string
+	touched bool // a value may have reached the page
+}
+
+// fail maps a tool call's error to an outcome.
+func fail(err error, step string) backend.FillResult {
+	switch kindOf(err) {
+	case "gone":
+		return result(backend.TargetGone, step)
+	case "deadline":
+		return result(backend.Timeout, step)
+	case "stale":
+		return result(backend.NoLoginForm, "stale_ref")
+	default:
+		return result(backend.BackendUnavailable, step)
+	}
+}
+
+type tab struct {
+	BrowserID   string `json:"browserId"`
+	WorkspaceID string `json:"workspaceId"`
+	URL         string `json:"url"`
+}
+
+type snapshot struct {
+	URL      string `json:"url"`
+	Snapshot string `json:"snapshot"`
+}
+
+func (f *fill) run(ctx context.Context) backend.FillResult {
+	// 1. Resolve: the tab is the agent's, on an allowed origin; the workspace comes from Paseo, never from vault.
+	tr, err := f.c.call(ctx, "browser_list_tabs", map[string]any{})
+	if err != nil {
+		return fail(err, "list_tabs")
+	}
+	var lt struct {
+		Tabs []tab `json:"tabs"`
+	}
+	if json.Unmarshal(tr.Result, &lt) != nil {
+		return result(backend.BackendUnavailable, "list_tabs")
+	}
+	var t *tab
+	for i := range lt.Tabs {
+		if lt.Tabs[i].BrowserID == f.browser {
+			t = &lt.Tabs[i]
+		}
+	}
+	if t == nil || t.WorkspaceID != "" && tr.Context.WorkspaceID != "" && t.WorkspaceID != tr.Context.WorkspaceID {
+		return result(backend.TargetGone, "no_tab")
+	}
+	if !origin.Allowed(t.URL, f.origins) {
+		return result(backend.WrongSite, "tab_origin")
+	}
+	if err := checkWorkspace(tr.Context.Cwd); err != nil {
+		return result(backend.BackendUnavailable, "workspace")
+	}
+	f.cwd = tr.Context.Cwd
+
+	// 2. A fresh page: load the tab's URL again (a GET), so no script injected before survives.
+	if r, ok := f.fresh(ctx, t.URL); !ok {
+		return r
+	}
+
+	// 3-8, at most two rounds (a login step, then a password step).
+	for round := 1; round <= 2; round++ {
+		st, r, ok := f.round(ctx, round)
+		if !ok {
+			return r
+		}
+		p := f.settle(ctx)
+		switch {
+		case !p.O && st.P:
+			return result(backend.Done, "left_origin")
+		case !p.O:
+			// Only the login went out, and the next step is on an origin the record does not name.
+			return result(backend.WrongSite, "next_step_origin")
+		case round == 1 && !st.P && p.Pw:
+			continue // the login step went through; the password step follows
+		case st.P && p.Pw:
+			f.clear(ctx)
+			return result(backend.Rejected, "")
+		case p.Otp:
+			return result(backend.NeedsCode, "")
+		case !st.P:
+			return result(backend.Done, "login_only")
+		default:
+			return result(backend.Done, "")
+		}
+	}
+	return result(backend.NoLoginForm, "rounds")
+}
+
+// fresh loads the tab's URL again and waits for a text field on an allowed origin.
+func (f *fill) fresh(ctx context.Context, pageURL string) (backend.FillResult, bool) {
+	mark := map[string]any{"m": "__vdm" + randHex(8), "set": true}
+	if _, err := f.eval(ctx, markJS, mark, ""); err != nil {
+		return fail(err, "mark"), false
+	}
+	if _, err := f.c.call(ctx, "browser_navigate", map[string]any{"browserId": f.browser, "url": pageURL}); err != nil {
+		return fail(err, "navigate"), false
+	}
+	mark["set"] = false
+	var state string
+	if raw, err := f.eval(ctx, markJS, mark, ""); err == nil {
+		_ = json.Unmarshal(raw, &state)
+	}
+	if state == "same" {
+		// Same URL with a fragment: the navigation kept the document. Reload it.
+		if _, err := f.c.call(ctx, "browser_reload", map[string]any{"browserId": f.browser}); err != nil {
+			return fail(err, "reload"), false
+		}
+		state = ""
+		if raw, err := f.eval(ctx, markJS, mark, ""); err == nil {
+			_ = json.Unmarshal(raw, &state)
+		}
+		if state == "same" {
+			return result(backend.NoLoginForm, "stale_page"), false
+		}
+	}
+	until := time.Now().Add(f.b.PageWait)
+	for {
+		s, err := f.snapshot(ctx)
+		if err != nil {
+			return fail(err, "snapshot"), false
+		}
+		if !origin.Allowed(s.URL, f.origins) {
+			return result(backend.WrongSite, "page_origin"), false
+		}
+		if len(textboxRefs(s.Snapshot)) > 0 {
+			return backend.FillResult{}, true
+		}
+		if time.Now().After(until) {
+			return result(backend.NoLoginForm, "no_textbox"), false
+		}
+		if !sleep(ctx, f.b.Step*2) {
+			return result(backend.Timeout, "page_wait"), false
+		}
+	}
+}
+
+// roundState is what the page function recorded.
+type roundState struct {
+	S string `json:"s"`
+	L bool   `json:"l"`
+	P bool   `json:"p"`
+}
+
+// round arms the page, hands the encrypted values over and reads what the page did.
+func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillResult, bool) {
+	var st roundState
+	s, err := f.snapshot(ctx)
+	if err != nil {
+		return st, fail(err, "snapshot"), false
+	}
+	if !origin.Allowed(s.URL, f.origins) {
+		return st, result(backend.WrongSite, "page_origin"), false
+	}
+	refs := textboxRefs(s.Snapshot)
+	if len(refs) == 0 {
+		return st, result(backend.NoLoginForm, "no_textbox"), false
+	}
+	if len(refs) > 3 {
+		refs = refs[:3]
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return st, result(backend.BackendUnavailable, "rand"), false
+	}
+	defer clear(key)
+	cfg := map[string]any{
+		"o": f.origins,
+		"k": base64.StdEncoding.EncodeToString(key),
+		"r": round,
+		"s": "__vd" + randHex(8),
+		"l": "vault-drop-" + randHex(6),
+	}
+	armed := false
+	for _, ref := range refs {
+		raw, err := f.eval(ctx, armJS, cfg, ref)
+		if err != nil {
+			if k := kindOf(err); k == "gone" || k == "unavailable" || k == "deadline" {
+				return st, fail(err, "arm"), false
+			}
+			continue
+		}
+		var ans string
+		_ = json.Unmarshal(raw, &ans)
+		if ans == "wrong_site" {
+			return st, result(backend.WrongSite, "arm"), false
+		}
+		if ans == "armed" {
+			armed = true
+			break
+		}
+	}
+	if !armed {
+		return st, result(backend.NoLoginForm, "no_fields"), false
+	}
+	s, err = f.snapshot(ctx)
+	if err != nil {
+		return st, fail(err, "snapshot"), false
+	}
+	drop := labelRef(s.Snapshot, cfg["l"].(string))
+	if drop == "" {
+		return st, result(backend.NoLoginForm, "no_drop"), false
+	}
+	if r, ok := f.handOver(ctx, key, drop, cfg); !ok {
+		return st, r, false
+	}
+	// 7. The page's result.
+	until := time.Now().Add(f.b.Settle)
+	for {
+		st = f.read(ctx, cfg, false)
+		switch st.S {
+		case "submitted":
+			return st, backend.FillResult{}, true
+		case "wrong_site":
+			return st, result(backend.WrongSite, "page"), false
+		case "no_fields":
+			return st, result(backend.NoLoginForm, "no_fields"), false
+		case "no_submit":
+			return st, result(backend.NoLoginForm, "no_submit"), false
+		case "error":
+			return st, result(backend.NoLoginForm, "page_error"), false
+		case "none":
+			// The slot is gone with the page: the form was sent and the browser left this origin's session.
+			st.P = true
+			return st, backend.FillResult{}, true
+		}
+		if time.Now().After(until) || !sleep(ctx, f.b.Step) {
+			return st, result(backend.Timeout, "page_result"), false
+		}
+	}
+}
+
+// handOver writes the encrypted file, uploads it into the drop input and deletes it once the page has read it.
+func (f *fill) handOver(ctx context.Context, key []byte, ref string, cfg map[string]any) (backend.FillResult, bool) {
+	dir, err := dropDir(f.cwd)
+	if err != nil {
+		return result(backend.BackendUnavailable, "drop_dir"), false
+	}
+	path, err := writeDrop(dir, key, f.fields)
+	if err != nil {
+		return result(backend.BackendUnavailable, "drop_file"), false
+	}
+	defer func() { _ = os.Remove(path) }()
+	f.touched = true
+	if _, err := f.c.call(ctx, "browser_upload", map[string]any{
+		"browserId": f.browser, "ref": ref, "filePaths": []string{path},
+	}); err != nil {
+		return fail(err, "upload"), false
+	}
+	until := time.Now().Add(f.b.UploadWait)
+	for time.Now().Before(until) {
+		if s := f.read(ctx, cfg, true).S; s != "armed" && s != "unknown" {
+			break
+		}
+		if !sleep(ctx, f.b.Step/2) {
+			break
+		}
+	}
+	return backend.FillResult{}, true
+}
+
+// probeState is what probe.js tells.
+type probeState struct {
+	O   bool `json:"o"`
+	Pw  bool `json:"pw"`
+	Otp bool `json:"otp"`
+}
+
+// settle waits for the page after sending: at least a second, then until two probes agree or Settle passes.
+func (f *fill) settle(ctx context.Context) probeState {
+	cfg := map[string]any{"o": f.origins}
+	sleep(ctx, min(time.Second, f.b.Settle))
+	until := time.Now().Add(f.b.Settle)
+	var last *probeState
+	for {
+		raw, err := f.eval(ctx, probeJS, cfg, "")
+		if err == nil {
+			var p probeState
+			if json.Unmarshal(raw, &p) == nil {
+				if last != nil && *last == p {
+					return p
+				}
+				last = &p
+			}
+		}
+		if time.Now().After(until) || !sleep(ctx, 2*f.b.Step) {
+			if last != nil {
+				return *last
+			}
+			return probeState{O: true}
+		}
+	}
+}
+
+// read reads the page's result slot ("none" when it has none, "unknown" when the page did not answer); peek leaves
+// a final state in place.
+func (f *fill) read(ctx context.Context, cfg map[string]any, peek bool) roundState {
+	raw, err := f.eval(ctx, readJS, map[string]any{"s": cfg["s"], "peek": peek}, "")
+	var st roundState
+	if err != nil || json.Unmarshal(raw, &st) != nil || st.S == "" {
+		return roundState{S: "unknown"}
+	}
+	return st
+}
+
+// clear empties the password fields of the page.
+func (f *fill) clear(ctx context.Context) {
+	if _, err := f.eval(ctx, clearJS, nil, ""); err != nil {
+		f.b.log.Debug("paseo clear failed", "kind", kindOf(err))
+	}
+}
+
+// eval runs a page function with its constants and returns its result as JSON.
+func (f *fill) eval(ctx context.Context, fn string, cfg map[string]any, ref string) (json.RawMessage, error) {
+	if cfg != nil {
+		c, err := json.Marshal(cfg)
+		if err != nil {
+			return nil, err
+		}
+		fn = strings.Replace(fn, cfgSlot, string(c), 1)
+	}
+	args := map[string]any{"browserId": f.browser, "function": fn}
+	if ref != "" {
+		args["ref"] = ref
+	}
+	tr, err := f.c.call(ctx, "browser_evaluate", args)
+	if err != nil {
+		return nil, err
+	}
+	var ev struct {
+		ResultJSON string `json:"resultJson"`
+	}
+	if json.Unmarshal(tr.Result, &ev) != nil {
+		return nil, &callError{kind: "tool", code: "no_result"}
+	}
+	return json.RawMessage(ev.ResultJSON), nil
+}
+
+func (f *fill) snapshot(ctx context.Context) (snapshot, error) {
+	var s snapshot
+	tr, err := f.c.call(ctx, "browser_snapshot", map[string]any{"browserId": f.browser})
+	if err != nil {
+		return s, err
+	}
+	if json.Unmarshal(tr.Result, &s) != nil {
+		return s, &callError{kind: "tool", code: "no_snapshot"}
+	}
+	return s, nil
+}
+
+// snapLine is one element line of a Paseo snapshot: `- <role> "<name>" [<attrs> ref=<ref>]`. Text lines
+// (`- text: "..."`) never match, so page text cannot pose as an element.
+type snapLine struct {
+	role, name, ref string
+}
+
+func parseLines(snap string) []snapLine {
+	var out []snapLine
+	for line := range strings.SplitSeq(snap, "\n") {
+		m := lineRe.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		var name string
+		if m[2] != "" && json.Unmarshal([]byte(m[2]), &name) != nil {
+			continue
+		}
+		out = append(out, snapLine{role: m[1], name: name, ref: m[3]})
+	}
+	return out
+}
+
+// textboxRefs are the refs of the snapshot's text boxes, in order.
+func textboxRefs(snap string) []string {
+	var out []string
+	for _, l := range parseLines(snap) {
+		if l.role == "textbox" {
+			out = append(out, l.ref)
+		}
+	}
+	return out
+}
+
+// labelRef is the ref of the last element named exactly label.
+func labelRef(snap, label string) string {
+	ref := ""
+	for _, l := range parseLines(snap) {
+		if l.name == label {
+			ref = l.ref
+		}
+	}
+	return ref
+}
+
+// checkWorkspace accepts the agent's workspace directory: an absolute path to a directory of this user.
+func checkWorkspace(cwd string) error {
+	if cwd == "" || !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
+		return errors.New("paseo: no workspace")
+	}
+	fi, err := os.Stat(cwd)
+	if err != nil || !fi.IsDir() {
+		return errors.New("paseo: no workspace")
+	}
+	return ownedByMe(fi)
+}
+
+func ownedByMe(fi fs.FileInfo) error {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Getuid() {
+		return errors.New("paseo: not owned by this user")
+	}
+	return nil
+}
+
+// dropDir creates <cwd>/.vaultd-drop (0700, a .gitignore of "*") or checks the existing one: a real directory of
+// this user, not a link.
+func dropDir(cwd string) (string, error) {
+	d := filepath.Join(cwd, DropDir)
+	if err := os.Mkdir(d, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	fi, err := os.Lstat(d)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
+		return "", errors.New("paseo: the drop directory is not a directory")
+	}
+	if err := ownedByMe(fi); err != nil {
+		return "", err
+	}
+	if fi.Mode().Perm() != 0o700 {
+		if err := os.Chmod(d, 0o700); err != nil { //nolint:gosec // G302: a directory, owner only
+			return "", err
+		}
+	}
+	gi, err := os.OpenFile(filepath.Join(d, ".gitignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: our own directory
+	switch {
+	case err == nil:
+		_, werr := gi.WriteString("*\n")
+		if cerr := gi.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			return "", werr
+		}
+	case !errors.Is(err, fs.ErrExist):
+		return "", err
+	}
+	return d, nil
+}
+
+// writeDrop writes {"iv","ct"}: AES-256-GCM under key of {"u": base64(login), "p": base64(password)}, into a new
+// file (O_EXCL, O_NOFOLLOW, 0600) with a random name. The plaintext buffer is overwritten before it returns.
+func writeDrop(dir string, key []byte, fields backend.Fields) (string, error) {
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(blk)
+	if err != nil {
+		return "", err
+	}
+	enc := base64.StdEncoding
+	plain := make([]byte, 0, 16+enc.EncodedLen(len(fields.Login))+enc.EncodedLen(len(fields.Password)))
+	plain = append(plain, `{"u":"`...)
+	plain = enc.AppendEncode(plain, fields.Login)
+	plain = append(plain, `","p":"`...)
+	plain = enc.AppendEncode(plain, fields.Password)
+	plain = append(plain, `"}`...)
+	defer clear(plain)
+	iv := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(iv); err != nil {
+		return "", err
+	}
+	ct := gcm.Seal(nil, iv, plain, nil)
+	body, err := json.Marshal(map[string]string{"iv": enc.EncodeToString(iv), "ct": enc.EncodeToString(ct)})
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, randHex(16)+".json")
+	fh, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: our own random name
+	if err != nil {
+		return "", err
+	}
+	_, werr := fh.Write(body)
+	if cerr := fh.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("paseo: write the drop file: %w", werr)
+	}
+	return path, nil
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// sleep waits d or until ctx ends; false when ctx ended.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
