@@ -20,6 +20,9 @@ type State struct {
 	Name     string   `json:"name"`
 	Rcv      string   `json:"rcv"`
 	Backends []string `json:"backends,omitempty"`
+	// Account is the Keychain account of the pairing's item (keychain mode); empty in a config written before it was
+	// kept: Account(hub, name) then.
+	Account string `json:"account,omitempty"`
 }
 
 // Files in a memory store's directory.

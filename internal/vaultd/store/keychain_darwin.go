@@ -14,7 +14,9 @@ package store
 // Developer ID tool cannot use the data protection keychain without an entitlement). Its access list names this
 // program as the only trusted application, so another program of the same user gets the system's prompt, not the
 // data. SecAccessCreate and SecTrustedApplicationCreateFromPath are deprecated but are the only API for that access
-// list on the file-based keychain.
+// list on the file-based keychain. vaultd never adopts an item it did not create (SR2 M3): a new pairing deletes any
+// item of its account and adds its own, then checks the access list; it never reads from or writes into an item whose
+// list lets any application decrypt without a prompt.
 
 static CFMutableDictionaryRef vk_query(const char *service, const char *account) {
 	CFMutableDictionaryRef q = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -63,32 +65,137 @@ static OSStatus vk_get(const char *service, const char *account, void **out, lon
 	return errSecSuccess;
 }
 
-static OSStatus vk_set(const char *service, const char *account, const void *data, long len) {
+// vk_me is this program's trusted-application data, to compare access lists with.
+static OSStatus vk_me(CFDataRef *out) {
+	*out = NULL;
+	SecTrustedApplicationRef me = NULL;
+	OSStatus st = SecTrustedApplicationCreateFromPath(NULL, &me);
+	if (st != errSecSuccess) return st;
+	st = SecTrustedApplicationCopyData(me, out);
+	CFRelease(me);
+	return st;
+}
+
+// vk_check checks the access list of the item: no entry that allows decrypting may let any application in without a
+// prompt (an application list of NULL). With strict, every such entry must name exactly this program. It answers
+// errSecNoAccessForItem when the list does not hold.
+static OSStatus vk_check(const char *service, const char *account, int strict) {
+	CFMutableDictionaryRef q = vk_query(service, account);
+	CFDictionarySetValue(q, kSecReturnRef, kCFBooleanTrue);
+	CFDictionarySetValue(q, kSecMatchLimit, kSecMatchLimitOne);
+	CFTypeRef item = NULL;
+	OSStatus st = SecItemCopyMatching(q, &item);
+	CFRelease(q);
+	if (st != errSecSuccess) return st;
+	SecAccessRef access = NULL;
+	st = SecKeychainItemCopyAccess((SecKeychainItemRef)item, &access);
+	CFRelease(item);
+	if (st != errSecSuccess) return st;
+	CFArrayRef acls = NULL;
+	st = SecAccessCopyACLList(access, &acls);
+	CFRelease(access);
+	if (st != errSecSuccess) return st;
+	CFDataRef me = NULL;
+	if (strict) {
+		st = vk_me(&me);
+		if (st != errSecSuccess) {
+			CFRelease(acls);
+			return st;
+		}
+	}
+	OSStatus verdict = errSecSuccess;
+	int decrypting = 0;
+	for (CFIndex i = 0; i < CFArrayGetCount(acls) && verdict == errSecSuccess; i++) {
+		SecACLRef acl = (SecACLRef)CFArrayGetValueAtIndex(acls, i);
+		CFArrayRef auths = SecACLCopyAuthorizations(acl);
+		Boolean decrypt = false;
+		if (auths != NULL) {
+			CFRange all = CFRangeMake(0, CFArrayGetCount(auths));
+			decrypt = CFArrayContainsValue(auths, all, kSecACLAuthorizationDecrypt) ||
+				CFArrayContainsValue(auths, all, kSecACLAuthorizationAny);
+			CFRelease(auths);
+		}
+		if (!decrypt) continue;
+		decrypting++;
+		CFArrayRef apps = NULL;
+		CFStringRef desc = NULL;
+		SecKeychainPromptSelector sel = 0;
+		OSStatus cs = SecACLCopyContents(acl, &apps, &desc, &sel);
+		if (desc != NULL) CFRelease(desc);
+		if (cs != errSecSuccess) {
+			verdict = cs;
+			break;
+		}
+		if (apps == NULL) {
+			verdict = errSecNoAccessForItem; // any application, no prompt
+			break;
+		}
+		if (strict) {
+			if (CFArrayGetCount(apps) != 1) {
+				verdict = errSecNoAccessForItem;
+			} else {
+				CFDataRef data = NULL;
+				SecTrustedApplicationRef app = (SecTrustedApplicationRef)CFArrayGetValueAtIndex(apps, 0);
+				if (SecTrustedApplicationCopyData(app, &data) != errSecSuccess || data == NULL || !CFEqual(data, me)) {
+					verdict = errSecNoAccessForItem;
+				}
+				if (data != NULL) CFRelease(data);
+			}
+		}
+		CFRelease(apps);
+	}
+	if (strict && decrypting == 0 && verdict == errSecSuccess) verdict = errSecNoAccessForItem;
+	if (me != NULL) CFRelease(me);
+	CFRelease(acls);
+	return verdict;
+}
+
+// vk_add deletes any item of the service and account (one planted before included), adds a new one whose access list
+// trusts this program only, and checks that list. A duplicate at the add means another program raced it in: an error.
+static OSStatus vk_add(const char *service, const char *account, const void *data, long len) {
+	CFMutableDictionaryRef dq = vk_query(service, account);
+	OSStatus st = SecItemDelete(dq);
+	CFRelease(dq);
+	if (st != errSecSuccess && st != errSecItemNotFound) return st;
+	SecTrustedApplicationRef me = NULL;
+	st = SecTrustedApplicationCreateFromPath(NULL, &me);
+	if (st != errSecSuccess) return st;
+	CFArrayRef apps = CFArrayCreate(NULL, (const void **)&me, 1, &kCFTypeArrayCallBacks);
+	SecAccessRef access = NULL;
+	st = SecAccessCreate(CFSTR("vaultd pairing"), apps, &access);
+	CFRelease(apps);
+	CFRelease(me);
+	if (st != errSecSuccess) return st;
+	CFDataRef d = CFDataCreate(NULL, data, (CFIndex)len);
+	CFMutableDictionaryRef q = vk_query(service, account);
+	CFDictionarySetValue(q, kSecValueData, d);
+	CFDictionarySetValue(q, kSecAttrAccess, access);
+	CFDictionarySetValue(q, kSecAttrLabel, CFSTR("vaultd pairing"));
+	st = SecItemAdd(q, NULL);
+	CFRelease(q);
+	CFRelease(d);
+	CFRelease(access);
+	if (st != errSecSuccess) return st;
+	st = vk_check(service, account, 1);
+	if (st != errSecSuccess) {
+		CFMutableDictionaryRef rq = vk_query(service, account);
+		SecItemDelete(rq);
+		CFRelease(rq);
+	}
+	return st;
+}
+
+// vk_update replaces the data of an existing item whose access list passes the lenient check.
+static OSStatus vk_update(const char *service, const char *account, const void *data, long len) {
+	OSStatus st = vk_check(service, account, 0);
+	if (st != errSecSuccess) return st;
 	CFDataRef d = CFDataCreate(NULL, data, (CFIndex)len);
 	CFMutableDictionaryRef q = vk_query(service, account);
 	CFMutableDictionaryRef upd = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
 		&kCFTypeDictionaryValueCallBacks);
 	CFDictionarySetValue(upd, kSecValueData, d);
-	OSStatus st = SecItemUpdate(q, upd);
+	st = SecItemUpdate(q, upd);
 	CFRelease(upd);
-	if (st == errSecItemNotFound) {
-		SecTrustedApplicationRef me = NULL;
-		st = SecTrustedApplicationCreateFromPath(NULL, &me);
-		if (st == errSecSuccess) {
-			CFArrayRef apps = CFArrayCreate(NULL, (const void **)&me, 1, &kCFTypeArrayCallBacks);
-			SecAccessRef access = NULL;
-			st = SecAccessCreate(CFSTR("vaultd pairing"), apps, &access);
-			CFRelease(apps);
-			CFRelease(me);
-			if (st == errSecSuccess) {
-				CFDictionarySetValue(q, kSecValueData, d);
-				CFDictionarySetValue(q, kSecAttrAccess, access);
-				CFDictionarySetValue(q, kSecAttrLabel, CFSTR("vaultd pairing"));
-				st = SecItemAdd(q, NULL);
-				CFRelease(access);
-			}
-		}
-	}
 	CFRelease(q);
 	CFRelease(d);
 	return st;
@@ -118,6 +225,9 @@ type keychainItems struct{}
 func NewKeychainItems() (Items, error) { return keychainItems{}, nil }
 
 func status(op string, st C.OSStatus) error {
+	if st == C.errSecNoAccessForItem {
+		return ErrForeignItem
+	}
 	if st == C.errSecItemNotFound {
 		return ErrNoItem
 	}
@@ -137,14 +247,41 @@ func (keychainItems) Get(service, account string) ([]byte, error) {
 	return C.GoBytes(out, C.int(n)), nil
 }
 
-func (keychainItems) Set(service, account string, data []byte) error {
+func (keychainItems) Create(service, account string, data []byte) error {
+	return write(true, service, account, data)
+}
+
+func (keychainItems) Update(service, account string, data []byte) error {
+	return write(false, service, account, data)
+}
+
+// write runs vk_add (create) or vk_update with C copies of its arguments; the data copy is overwritten before it is
+// freed.
+func write(create bool, service, account string, data []byte) error {
 	s, a := C.CString(service), C.CString(account)
 	defer C.free(unsafe.Pointer(s))
 	defer C.free(unsafe.Pointer(a))
 	buf := C.CBytes(data)
 	defer C.vk_free(buf, C.long(len(data)))
-	if st := C.vk_set(s, a, buf, C.long(len(data))); st != errSecSuccess {
-		return status("write", st)
+	var st C.OSStatus
+	op := "update"
+	if create {
+		st, op = C.vk_add(s, a, buf, C.long(len(data))), "create"
+	} else {
+		st = C.vk_update(s, a, buf, C.long(len(data)))
+	}
+	if st != errSecSuccess {
+		return status(op, st)
+	}
+	return nil
+}
+
+func (keychainItems) Check(service, account string) error {
+	s, a := C.CString(service), C.CString(account)
+	defer C.free(unsafe.Pointer(s))
+	defer C.free(unsafe.Pointer(a))
+	if st := C.vk_check(s, a, 0); st != errSecSuccess {
+		return status("check", st)
 	}
 	return nil
 }

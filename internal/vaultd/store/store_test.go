@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,11 +18,16 @@ import (
 	"github.com/devXpro/vault/internal/wire"
 )
 
-// fakeItems is an in-memory Items.
+// fakeItems is an in-memory Items. An item in foreign has an access list that lets any program read it (planted).
 type fakeItems struct {
-	mu sync.Mutex
-	m  map[string][]byte
+	mu      sync.Mutex
+	m       map[string][]byte
+	foreign map[string]bool
+	creates int
+	updates int
 }
+
+func newItems() *fakeItems { return &fakeItems{m: map[string][]byte{}, foreign: map[string]bool{}} }
 
 func (f *fakeItems) Get(s, a string) ([]byte, error) {
 	f.mu.Lock()
@@ -33,10 +39,35 @@ func (f *fakeItems) Get(s, a string) ([]byte, error) {
 	return append([]byte(nil), v...), nil
 }
 
-func (f *fakeItems) Set(s, a string, data []byte) error {
+func (f *fakeItems) Create(s, a string, data []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.creates++
 	f.m[s+"|"+a] = append([]byte(nil), data...)
+	delete(f.foreign, s+"|"+a)
+	return nil
+}
+
+func (f *fakeItems) Update(s, a string, data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updates++
+	if _, ok := f.m[s+"|"+a]; !ok {
+		return store.ErrNoItem
+	}
+	if f.foreign[s+"|"+a] {
+		return store.ErrForeignItem
+	}
+	f.m[s+"|"+a] = append([]byte(nil), data...)
+	return nil
+}
+
+func (f *fakeItems) Check(s, a string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.foreign[s+"|"+a] {
+		return store.ErrForeignItem
+	}
 	return nil
 }
 
@@ -47,6 +78,7 @@ func (f *fakeItems) Delete(s, a string) error {
 		return store.ErrNoItem
 	}
 	delete(f.m, s+"|"+a)
+	delete(f.foreign, s+"|"+a)
 	return nil
 }
 
@@ -66,7 +98,7 @@ func pairing(t *testing.T, persist bool) *store.Pairing {
 
 func TestKeychainStore(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "vaultd")
-	items := &fakeItems{m: map[string][]byte{}}
+	items := newItems()
 	ks := &store.Keychain{Dir: dir, Items: items}
 	if _, err := ks.Load(); !errors.Is(err, store.ErrNotPaired) {
 		t.Fatalf("empty store: %v", err)
@@ -76,8 +108,8 @@ func TestKeychainStore(t *testing.T) {
 	if err := ks.Save(p); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := items.m[store.Service+"|hub.example.com/mac"]; !ok {
-		t.Fatal("item not under service vaultd, account <hub host>/<name>")
+	if _, ok := items.m[store.Service+"|hub.example.com/mac/"+p.Rcv]; !ok {
+		t.Fatal("item not under service vaultd, account <hub host>/<name>/<receiver id>")
 	}
 	// The config on disk holds nothing secret.
 	cfg, err := os.ReadFile(filepath.Join(dir, "config.json")) //nolint:gosec // G304: test temp dir
@@ -125,7 +157,7 @@ func TestKeychainStore(t *testing.T) {
 }
 
 func TestKeychainNeedsIdentity(t *testing.T) {
-	ks := &store.Keychain{Dir: t.TempDir(), Items: &fakeItems{m: map[string][]byte{}}}
+	ks := &store.Keychain{Dir: t.TempDir(), Items: newItems()}
 	if err := ks.Save(pairing(t, false)); err == nil {
 		t.Fatal("saved a pairing without its key")
 	}
@@ -172,5 +204,62 @@ func TestMemoryStore(t *testing.T) {
 	}
 	if _, _, err := m.Previous(); !errors.Is(err, store.ErrNotPaired) {
 		t.Fatal("files left after delete")
+	}
+}
+
+// SR2 M3: a new pairing gets a new item under an account nobody can know before vault's answer, created afresh over
+// anything planted; an item another program may read is never loaded nor written.
+func TestKeychainNeverAdoptsAnItem(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "vaultd")
+	items := newItems()
+	p := pairing(t, true)
+	p.Mode = wire.ModeKeychain
+	acct := store.Service + "|" + store.AccountFor(p.Hub, p.Name, p.Rcv)
+	items.m[acct], items.foreign[acct] = []byte("planted"), true
+	items.m[store.Service+"|"+store.Account(p.Hub, p.Name)] = []byte("planted-old-name")
+	ks := &store.Keychain{Dir: dir, Items: items}
+	if err := ks.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if items.creates != 1 || items.updates != 0 || items.foreign[acct] {
+		t.Fatalf("creates %d updates %d foreign %t", items.creates, items.updates, items.foreign[acct])
+	}
+	// Later saves of the same pairing update its item.
+	if err := ks.Save(p); err != nil || items.updates != 1 {
+		t.Fatalf("update: %v %d", err, items.updates)
+	}
+	// An item whose access list changed to "any program" is refused on load and on write.
+	items.foreign[acct] = true
+	if err := ks.Save(p); !errors.Is(err, store.ErrForeignItem) {
+		t.Fatalf("wrote into a foreign item: %v", err)
+	}
+	if _, err := (&store.Keychain{Dir: dir, Items: items}).Load(); !errors.Is(err, store.ErrForeignItem) {
+		t.Fatalf("loaded a foreign item: %v", err)
+	}
+}
+
+// A config written before the account was kept names the item by hub and name; it still loads and updates in place.
+func TestKeychainLegacyAccount(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "vaultd")
+	items := newItems()
+	p := pairing(t, true)
+	p.Mode = wire.ModeKeychain
+	data, _ := json.Marshal(p)
+	legacy := store.Service + "|" + store.Account(p.Hub, p.Name)
+	items.m[legacy] = data
+	if err := store.EnsureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := json.Marshal(store.State{V: 1, Hub: p.Hub, Name: p.Name, Rcv: p.Rcv, Backends: p.Backends})
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), cfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ks := &store.Keychain{Dir: dir, Items: items}
+	got, err := ks.Load()
+	if err != nil || got.Rcv != p.Rcv {
+		t.Fatalf("legacy load: %v", err)
+	}
+	if err := ks.Save(got); err != nil || items.updates != 1 || items.creates != 0 {
+		t.Fatalf("legacy save: %v %d %d", err, items.updates, items.creates)
 	}
 }

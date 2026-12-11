@@ -12,7 +12,7 @@ import (
 	"github.com/devXpro/vault/internal/wire"
 )
 
-// Service is the Keychain item's service; its account is "<hub host>/<name>".
+// Service is the Keychain item's service; its account is "<hub host>/<name>/<receiver id>" (AccountFor).
 const Service = "vaultd"
 
 // configFile names which item holds the pairing. It is not secret: the hub, the name and the receiver id.
@@ -21,12 +21,22 @@ const configFile = "config.json"
 // ErrNoItem is an Items answer for a missing item.
 var ErrNoItem = errors.New("store: no such item")
 
+// ErrForeignItem is an Items answer for an item whose access list lets another program read it without the system's
+// prompt (SR2 M3): vaultd never writes its secrets into such an item and never loads them from one.
+var ErrForeignItem = errors.New("store: the Keychain item is readable by other programs")
+
 // Items is a store of secret items keyed by service and account: the macOS Keychain (NewKeychainItems), or a fake
 // in tests.
 type Items interface {
 	Get(service, account string) ([]byte, error)
-	// Set creates or replaces the item. A new item is readable only by this program without the system's prompt.
-	Set(service, account string, data []byte) error
+	// Create deletes any item of that service and account (one planted before included) and adds a new one whose
+	// access list trusts this program only, then checks that list; ErrForeignItem when it does not hold.
+	Create(service, account string, data []byte) error
+	// Update replaces the data of an existing item after checking that no program but the trusted ones may read it
+	// (Check); ErrNoItem when there is none.
+	Update(service, account string, data []byte) error
+	// Check reports ErrForeignItem when the item's access list lets any program read it without a prompt.
+	Check(service, account string) error
 	Delete(service, account string) error
 }
 
@@ -35,14 +45,16 @@ type Keychain struct {
 	Dir   string
 	Items Items
 
-	mu sync.Mutex
-	p  *Pairing
+	mu      sync.Mutex
+	p       *Pairing
+	account string // the account of p's item
 }
 
 // Mode is wire.ModeKeychain.
 func (k *Keychain) Mode() string { return wire.ModeKeychain }
 
-// Account is the Keychain account of a pairing: the hub's host and the receiver name.
+// Account is the Keychain account of a pairing made before the receiver id was part of it: the hub's host and the
+// receiver name.
 func Account(hub, name string) string {
 	host := hub
 	if u, err := url.Parse(hub); err == nil && u.Host != "" {
@@ -51,7 +63,11 @@ func Account(hub, name string) string {
 	return host + "/" + name
 }
 
-// Load reads the pairing from the Keychain item the config names.
+// AccountFor is the Keychain account of a pairing: the hub's host, the receiver name and the receiver id, which
+// nobody knows before vault's pair answer, so no item can be planted under it in advance.
+func AccountFor(hub, name, rcv string) string { return Account(hub, name) + "/" + rcv }
+
+// Load reads the pairing from the Keychain item the config names. An item another program may read is refused.
 func (k *Keychain) Load() (*Pairing, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -65,29 +81,37 @@ func (k *Keychain) Load() (*Pairing, error) {
 		}
 		return nil, err
 	}
-	data, err := k.Items.Get(Service, Account(st.Hub, st.Name))
+	account := st.Account
+	if account == "" {
+		account = Account(st.Hub, st.Name)
+	}
+	data, err := k.Items.Get(Service, account)
 	if err != nil {
 		if errors.Is(err, ErrNoItem) {
 			return nil, ErrNotPaired
 		}
 		return nil, err
 	}
+	defer clear(data)
+	if err := k.Items.Check(Service, account); err != nil {
+		return nil, err
+	}
 	var p Pairing
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil, errors.New("store: the Keychain item is not a pairing")
 	}
-	clear(data)
 	if p.Hub != st.Hub || p.Issuer != st.Issuer || p.Name != st.Name {
 		return nil, errors.New("store: the Keychain item belongs to another pairing")
 	}
 	if _, err := p.Key(); err != nil {
 		return nil, err
 	}
-	k.p = &p
+	k.p, k.account = &p, account
 	return k.p, nil
 }
 
-// Save writes the pairing into its Keychain item, then the config.
+// Save writes the pairing into its Keychain item, then the config. A new pairing (another receiver id than the one
+// loaded or saved last) gets a new item, created afresh with vaultd's own access list; a known one updates its item.
 func (k *Keychain) Save(p *Pairing) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -102,17 +126,25 @@ func (k *Keychain) Save(p *Pairing) error {
 		return err
 	}
 	defer clear(data)
-	if err := k.Items.Set(Service, Account(p.Hub, p.Name), data); err != nil {
+	account := k.account
+	if k.p == nil || k.p.Rcv != p.Rcv || account == "" {
+		account = AccountFor(p.Hub, p.Name, p.Rcv)
+		err = k.Items.Create(Service, account, data)
+	} else {
+		err = k.Items.Update(Service, account, data)
+	}
+	if err != nil {
 		return err
 	}
-	st, err := json.Marshal(State{V: 1, Hub: p.Hub, Issuer: p.Issuer, Name: p.Name, Rcv: p.Rcv, Backends: p.Backends})
+	st, err := json.Marshal(State{V: 1, Hub: p.Hub, Issuer: p.Issuer, Name: p.Name, Rcv: p.Rcv, Backends: p.Backends,
+		Account: account})
 	if err != nil {
 		return err
 	}
 	if err := writeFile(filepath.Join(k.Dir, configFile), st); err != nil {
 		return err
 	}
-	k.p = p
+	k.p, k.account = p, account
 	return nil
 }
 
@@ -120,7 +152,7 @@ func (k *Keychain) Save(p *Pairing) error {
 func (k *Keychain) Delete() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.p = nil
+	k.p, k.account = nil, ""
 	var st State
 	if err := readJSON(filepath.Join(k.Dir, configFile), &st); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -128,8 +160,12 @@ func (k *Keychain) Delete() error {
 		}
 		return err
 	}
+	account := st.Account
+	if account == "" {
+		account = Account(st.Hub, st.Name)
+	}
 	var errs []error
-	if err := k.Items.Delete(Service, Account(st.Hub, st.Name)); err != nil && !errors.Is(err, ErrNoItem) {
+	if err := k.Items.Delete(Service, account); err != nil && !errors.Is(err, ErrNoItem) {
 		errs = append(errs, err)
 	}
 	if err := os.Remove(filepath.Join(k.Dir, configFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
