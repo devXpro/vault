@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=<family-hub checkout>/pkg/contract/schema.json
+# The Family Hub manifest (family-hub docs/CONTRACT.md); the protocol is docs/PROTOCOL.md. Check it with
+#   go -C <family-hub checkout> run ./cmd/hubctl module check <this directory>
+contract: 1
+id: vault
+name: Vault
+description: >-
+  Lets your assistants log in to websites after you approve on your iPhone. They never see the login or the password.
+version: "0.1.0"
+http:
+  port: 8080
+  health: /healthz
+  mcp: /mcp
+  # The public sub-path only (/api/public/v1/<op>): the receivers (vaultd) call it. Nothing else is served under /api.
+  api: /api
+tools:
+  - name: vault_aliases
+    title: List login names
+    description: Your receivers, or the login names a receiver may use. Never shows a login or a password.
+    access: read
+  - name: vault_login
+    title: Log in on a receiver
+    description: >-
+      Asks your iPhone to approve a login, then your receiver fills the site's form. The assistant never sees the
+      login or the password, and logs out when done.
+    access: write
+  - name: vault_wait
+    title: Wait for a login
+    description: Waits for the outcome of a login request.
+    access: read
+  - name: vault_reveal
+    title: Show a login on the phone
+    description: Shows a login on your iPhone only, after Face ID. The assistant never sees it.
+    access: write
+storage:
+  database: mongo
+person_delete: true
+# alert: a pick ("which login?") and a revoked receiver; confirm: every login, show and re-pair, approved with Face ID.
+notify: [alert, confirm]
+tab:
+  title: {en: Vault}
+  icon: wallet
+# Records are added and changed from the iPhone app only: the login and the password are sealed to the phone
+# (seal: device), and the website is bound into that seal (docs/PROTOCOL.md §4.2).
+forms:
+  add:
+    title: {en: Add a login}
+    description:
+      en: >-
+        The login and the password are sealed on this iPhone: the hub and the vault never see them. Every use asks you
+        here with Face ID.
+    submit: {en: Add}
+    fields:
+      - {key: site, label: {en: Website}, type: text, required: true, autocomplete: url}
+      - {key: login, label: {en: Login}, type: sealed, seal: device, required: true, autocomplete: username}
+      - {key: password, label: {en: Password}, type: sealed, seal: device, required: true, autocomplete: current-password}
+      - {key: alias, label: {en: Short name}, type: text}
+      - {key: hint, label: {en: Hint shown on your phone}, type: text}
+  edit:
+    title: {en: Change login}
+    description:
+      en: >-
+        Leave website, login and password empty to rename only. To change them, fill in all three: the old ones cannot
+        be kept, the vault cannot read them.
+    fields:
+      - {key: site, label: {en: Website}, type: text, autocomplete: url}
+      - {key: login, label: {en: Login}, type: sealed, seal: device, autocomplete: username}
+      - {key: password, label: {en: Password}, type: sealed, seal: device, autocomplete: current-password}
+      - {key: alias, label: {en: Short name}, type: text}
+      - {key: hint, label: {en: Hint shown on your phone}, type: text}
+limits:
+  memory: 256m
+  cpus: 0.5
+  pids: 128
