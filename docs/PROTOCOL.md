@@ -28,7 +28,7 @@ Contents: [1 parties](#1-parties-and-one-login-end-to-end) · [2 layout](#2-repo
 | `vault` | records (metadata + a bundle sealed to the phone), receivers (public keys, capability hashes), requests | anything that opens a bundle or an envelope |
 | Phone (Family Hub app) | the Secure Enclave keys, pinned receiver identity keys | — (it is the root of trust) |
 | `vaultd` | its identity key, its capability, a short-lived key per login, the opened values for the seconds of one fill | records at rest |
-| Browser tab | the values while the form is filled and sent, then the site's session | — |
+| Browser tab (`vaultd`'s own, for the fill) | the values while the form is filled and sent, then the site's session (the agent's tab shares it after a reload) | — |
 
 ```
 agent ──1 vault_login(alias|site, receiver, target)──▶ hub /mcp/vault ──▶ vault           ◀─ {request_id, code}
@@ -36,7 +36,7 @@ vault ──2 key_needed (long poll answer)────────────�
 vaultd ─3 short-lived key, signed by its identity key ──▶ hub /api/vault/public/v1/key ──▶ vault
 vault ──4 confirm item with a bundle (outbox)──▶ hub ──push──▶ phone: Face ID, verify, re-seal
 phone ──5 decision + envelope──▶ hub ──POST /hub/v1/notify/result──▶ vault (stores the envelope, cannot open it)
-vault ──6 envelope (long poll answer)──▶ vaultd: open, check, fill, send, wipe
+vault ──6 envelope (long poll answer)──▶ vaultd: open, check, fill in its own tab, send, empty, wipe, reload the agent's tab
 vaultd ─7 report {outcome}──▶ vault
 agent ──8 vault_wait(request_id)──▶ "Logged in … Log out of the site when you are done."
 ```
@@ -74,7 +74,8 @@ vault/
 │       ├── vaulttest/                # a fake vault for vaultd's tests
 │       └── backend/
 │           ├── backend.go            # the Backend interface
-│           ├── paseo/                # the Paseo tab backend + the page functions js/*.js (embedded)
+│           ├── paseo/                # the Paseo tab backend + the page functions js/*.js (embedded);
+│           │                         #   pagetest/ runs them in a headless Chromium (make pagetest)
 │           └── browsermodule/        # stage 4: interface stub only
 ├── deploy/launchd/vaultd.plist       # LaunchAgent template
 ├── paseo-plugin/                     # TypeScript, thin (§10)
@@ -328,8 +329,9 @@ Input:
 
 Exactly one of `alias` (alias syntax, or `recent`) and `site` (at most 2048 bytes). `receiver` names a receiver of the
 person; `target` has the target syntax (§3). For a Paseo tab the agent calls the Paseo tool `vault_target(browserId)`
-(§10) and passes the `target` it returns; the tool description says so, with the hand-built string
-`paseo:<agent id>/<browser id>` as the fallback for an agent that has no such tool.
+(§10) and passes the `target` it returns; the tool description says so. `vaultd` fills a Paseo target only when the
+agent it names made it with `vault_target` in the last 30 minutes (§9.6, SR2 L6): a hand-built string ends as
+`target_gone` (detail `unbound`).
 
 Order of checks (each failure is an error of §6.6, and none looks at records): shape → receiver exists and is not
 revoked (`receiver_unknown`) → the receiver is online (`receiver_offline`, §8.5) → the target's backend prefix is one
@@ -351,7 +353,9 @@ the phone).
 ### 6.3 `vault_wait`
 
 Input: `{"request_id": string, "wait"?: integer 0–55, default 50}`. Holds the call until the request's status
-changes from the one the caller last saw or `wait` seconds pass, then answers the current status.
+changes from the one the caller last saw or `wait` seconds pass, then answers the current status. It sleeps until the
+person's state changes or the request's own deadline passes (no reload on a clock); at most 4 calls of one person are
+held at once, a fifth gets `rate_limited` (L4).
 
 ```json
 {"request_id": "lr_x9…", "status": "done", "alias": "bank.example", "message": "Logged in: …"}
@@ -362,15 +366,14 @@ changes from the one the caller last saw or `wait` seconds pass, then answers th
 | `status` | Text |
 |---|---|
 | `waiting` | `Waiting for the owner to approve on the phone (code 4821). Call vault_wait again.` |
-| `filling` | `Approved. The receiver is filling the login form. Call vault_wait again.` |
-| `done` | `Logged in: the form was filled and sent. Check the page. Log out of the site when you are done.` |
-| `needs_code` | `The form was sent and the site now asks for a one-time code. Ask the owner for it. Log out of the site when you are done.` |
+| `done` | `Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.` |
+| `needs_code` | `The form was sent and the site now asks for a one-time code, in the browser tab the receiver opened for the login (it is in your tab list). Ask the owner for the code. Log out of the site when you are done.` |
 | `rejected` | `The form was sent but the site still asks for the password. Nothing more was tried. Tell the owner.` |
 | `denied` | `The owner declined. Do not ask again unless the owner tells you to.` |
 | `expired` | `Nobody approved in time. Ask the owner whether to try again.` |
 | `wrong_site` | `The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.` |
 | `no_login_form` | `No login form was found, so nothing was filled. Open the site's login page itself (not a pop-up) in that tab and try again.` |
-| `target_gone` | `The tab is gone, so nothing was filled. Open the login page again and call vault_login with the new target.` |
+| `target_gone` | `The tab is gone, or its target was not made with vault_target in the last 30 minutes, so nothing was filled. Get the target from vault_target again and call vault_login with it.` |
 | `receiver_offline` | `The receiver did not answer, so nothing was filled. Ask the owner to check that it is running.` |
 | `no_device` | `No phone of the owner can approve logins. The owner needs the current Family Hub app on an iPhone with approvals on.` |
 | `failed` | `The login could not be completed (<code>). Nothing more was tried. Tell the owner.` |
@@ -405,7 +408,7 @@ same answer, nothing sent). The screen's row action **Show** does the same for t
 | `receiver_offline` | `Receiver “<receiver>” is offline. Ask the owner to start it, then try again.` |
 | `target_invalid` | `That target is not one receiver “<receiver>” can use. Get the target from the Paseo tool vault_target.` |
 | `busy` | `Another login is already waiting on this tab or receiver. Wait for it with vault_wait first.` |
-| `rate_limited` | `Too many login requests. Wait a few minutes and try again.` |
+| `rate_limited` | `Too many login requests. Wait a few minutes and try again.` (`vault_login`); `Too many vault_wait calls at once. Wait for the ones already running.` (`vault_wait`, §6.3) |
 | `request_unknown` | `No such login request.` |
 
 ## 7. Login requests
@@ -435,7 +438,8 @@ receiver answers each round once with a new key and echoes `round` in `key` (§8
 | `approved` | 60 s without the envelope being taken | `receiver_offline` |
 | `filling` | 60 s without a report | `failed` (`no_report`) |
 
-`vault_wait` shows `probing`, `picking`, `keying` and `confirming` as `waiting`, `approved` and `filling` as `filling`.
+`vault_wait` shows every open state as `waiting`: the moment a fill starts never shows to an assistant (SR2 C1; earlier
+versions showed `approved` and `filling` as `filling`). The person's screen still shows `filling`.
 A request ends at its own deadline (not at the next sweep) and is kept 24 h after that.
 
 ### 7.2 Direct
@@ -447,9 +451,12 @@ A request ends at its own deadline (not at the next sweep) and is kept 24 h afte
    with `confirm.CheckItem` before it is written:
    - `id` `vault:<request id>`; `kind` `confirm`; `requires` `device`; `expires_at` now + 2 min; `code` the request's
      code (4 digits);
-   - `title` `Log in to <alias>?`; `lines` `Site: <first origin>`, `Receiver: <name>`, `Login: <hint>` (when set),
+   - `title` `Log in to <alias>?`; `lines` `Site: <first origin>`, `Receiver: <name>`, `Agent: <label>` (when the
+     round-2 key carried a `label`, §8.6), `Login: <hint>` (when set),
      `Asked by: Claude|ChatGPT|an app|an assistant` (from the identity's client);
-   - `bundle`: `form` the form that produced the record's bundle (`add` or `edit`); `value` the record's bundle;
+   - `bundle`: `form` the form that produced the record's bundle (`add` or `edit`); `value` the record's bundle, byte
+     for byte as the form brought it (vault never opens or re-encodes a bundle, so whatever the phone put in it, its
+     FX-M1 signature included, reaches the phone unchanged);
      `expect` `{"site": "<the site text exactly as the form sent it>"}` (H4: the phone compares the bound text
      byte for byte); `receiver` `{id, name, identity, key, key_exp, key_nonce, key_sig}` (the §3 key statement, with
      `key_nonce` = the request id); `context` (below).
@@ -477,7 +484,9 @@ field (§9.5). vault's JSON is ASCII by construction (aliases, ids and targets a
 
 **Other confirmations.** *Show* (`vault:show:<random>`): the record's bundle with `bundle.show` 30 (H8) and the site as
 `expect`; nothing returns. *Re-pair* (`vault:rp:<random>`): no bundle, 5 min, lines show the new key's fingerprint
-(§8.7). **Alerts**: a pick (`vault:pick:<request id>`, urgent), a tripwire (`vault:trip:<receiver id>`, urgent) and a
+(§8.7). **Alerts**: a pick (`vault:pick:<request id>`, urgent unless another pick of the person is waiting, L5), a
+tripwire (`vault:trip:<receiver id>`, urgent), a replaced re-pair (`vault:rpx:<random>`, urgent, §8.7), a forged call
+(`vault:capsig:<random>`, at most one an hour per receiver, §8.9) and a
 `vault:noshow:<random>` for a reveal of an alias that does not exist.
 
 ### 7.3 Pick
@@ -485,9 +494,10 @@ field (§9.5). vault's JSON is ASCII by construction (aliases, ids and targets a
 For an alias or site the receiver does not know (including one that does not exist, and `recent` when the recent record
 is not known to the receiver):
 
-1. vault sends an urgent `alert` to the person (`id` `vault:pick:<request id>`, no `url`, so a tap opens the vault
+1. vault sends an `alert` to the person (`id` `vault:pick:<request id>`, no `url`, so a tap opens the vault
    screen): title `Pick a login for <receiver>`, body `Asked for “<requested>”. Code <code>.` `requested` is the
-   alias, or the site's origin, cleaned and cut to 64 characters.
+   alias, or the site's origin, cleaned and cut to 64 characters. It is urgent (it pushes) only when no other
+   request of the person is waiting for a pick; otherwise it waits quietly with the screen (L5).
 2. The screen shows the pick (§5, "Waiting for you"). Candidates: the record the alias names (for `recent`: the
    recent record) when it exists, then exact site matches, then loose matches, then the most recently used records,
    without repeats, at most 20 in all. The person may also add a record first (form `add`) and then pick it.
@@ -527,10 +537,14 @@ Payload fields common to every op but `pair` and `repair`:
 | `cap` | the capability |
 | `ts` | Unix seconds; accepted within ±120 s of vault's clock |
 | `n` | 16 random bytes, base64url; a `(rcv, n)` seen in the last 5 minutes is refused |
+| `inst` | optional: the random id of the `vaultd` process (16 to 32 base64url characters), new at every start. Limits are kept per `(rcv, inst)` and two instances calling in turns trip the wire (§8.9 rule 5). A receiver that sends none counts as the instance `""`. |
 
 vault authorizes a call when: `rcv` names a receiver of this vault that is not revoked; SHA-256(`cap`) equals the
 stored hash (constant-time); the signature verifies with the **current** identity key of that receiver; `ts` and `n`
-pass. An unknown receiver runs a dummy verification so that the answer's timing is the same. Otherwise:
+pass. An unknown receiver runs a dummy verification so that the answer's timing is the same. A known receiver's call
+whose capability and signature are both wrong is refused before any store read, against the identity key and
+capability hash of its last authenticated call kept in memory (L4); everything else takes the full check. A call of a
+revoked generation must pass `ts` and `n` too before anything else happens (L1). Otherwise:
 
 | Answer | When |
 |---|---|
@@ -550,7 +564,7 @@ minute while idle (one held poll every ~25 s) and 2–3 more per login.
 |---|---|---|
 | `pair` | `code` (normalised, 10 characters), `name`, `pub` (identity key, X9.63), `backends` (e.g. `["paseo"]`), `mode` (`keychain` or `memory`), `ts`, `n` — no `rcv`/`cap`; signed by the key in `pub` | `{"rcv","cap","name","fingerprint","ticket"?,"hub"}` |
 | `poll` | `wait` (0–25 s) | `{"events":[…]}` |
-| `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement) | `{}` |
+| `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6) | `{}` |
 | `report` | `req`, `outcome`, `detail`? (§9.7) | `{}` |
 | `repair` | `old` (the previous receiver id), `ticket`, `name`, `pub` (the new identity key), `wait` (0–25), `ts`, `n` — signed by the new key | `{"status":"pending"}` / `{"status":"approved","rcv","cap","ticket","fingerprint"}` / `403 denied` |
 | `unpair` | — | `{}` (the receiver is revoked) |
@@ -589,7 +603,10 @@ minutes after many wrong codes." With 50-bit codes this is a denial-of-service g
 
 The capability names the receiver generation and is the bearer half of every call; the identity signature is the
 possession half. Neither alone authorizes anything. It never expires; it ends with a revoke or a re-pair. It is never
-logged by vault or `vaultd`, never shown, and travels only inside signed bodies (never in a URL).
+logged by vault or `vaultd`, never shown, and travels only inside signed bodies (never in a URL), in clear inside them:
+the hub and Cloudflare in front of it see it. With the capability alone nobody can make a call, and since this version
+a call with the capability and a wrong signature only alerts the person (§8.9 rule 2, retired as a revocation; L2).
+Sending `HMAC(cap, op‖p)` instead is a later protocol change.
 
 ### 8.5 The long poll and online state
 
@@ -597,21 +614,23 @@ logged by vault or `vaultd`, never shown, and travels only inside signed bodies 
 90 s). A receiver is **online** while a poll is held, and for 40 s after one ended; this state is in memory, so after a
 module restart receivers count as offline until their next poll (seconds). A newer poll of the same receiver answers
 the older one at once with no events. A poll writes the person's document only when it hands out events or once a
-minute (the receiver's last-seen time). `vaultd` takes five empty answers in a row that each came back in under a
+minute (the receiver's last-seen time). A held poll sleeps until the person's state changes or its next timeout is
+due; it never reloads the state on a clock (L4). `vaultd` takes five empty answers in a row that each came back in under a
 second as another copy polling (`last_error: poll_superseded`, a warning in its log, a 30 s wait).
 
 Events, oldest first, at most 20 per answer:
 
 ```json
 {"events": [
-  {"type": "key_needed", "req": "lr_x9…", "round": 2, "not_after": 1765480300},
+  {"type": "key_needed", "req": "lr_x9…", "round": 2, "not_after": 1765480300, "target": "paseo:ag_123/tab_456"},
   {"type": "envelope", "req": "lr_x9…", "envelope": "<C2 envelope, base64url>"},
   {"type": "cancel", "req": "lr_x9…", "round": 1},
   {"type": "revoked"}
 ]}
 ```
 
-- `key_needed` repeats in every answer until a key for that request arrives or the request ends.
+- `key_needed` repeats in every answer until a key for that request arrives or the request ends. `target` is the
+  request's target (since this version), so that the receiver can name it in its key (§8.6).
 - `envelope` repeats until vault gets a `report` for that request or the request leaves `approved`/`filling`; vault
   sets `filling` when it first hands the envelope out. The envelope is deleted on the report or at expiry, whichever
   comes first; vault never keeps one longer.
@@ -630,6 +649,11 @@ the 2-minute confirm (`not_after` at least now + 150 s), otherwise it is cancell
 §8.9 for a second one. Only the key of the latest round is used. `vaultd` makes one key per (request, round); a
 repeated `key_needed` gets the same key again (no faster than every 3 s), also after a network failure.
 
+`label` (optional) names the target for the person: 1 to 48 characters without quotes, angle brackets, control or
+bidirectional formatting characters (`wire.LabelSyntax`). `vaultd` sends the title of the Paseo agent that made the
+target with `vault_target` (§10); vault keeps a valid label of the round-2 key on the request and shows it on the
+confirmation as `Agent: <label>`, and drops an invalid one.
+
 ### 8.7 Re-pairing after a restart (memory mode)
 
 A `vaultd` in memory mode (the server) keeps nothing useful on disk: only the **re-pair ticket** and the non-secret
@@ -639,10 +663,14 @@ with no waiting period.
 1. `vaultd` calls `repair` with the old receiver id, the ticket and the new public key, signed by the new key.
 2. vault checks the ticket's hash against that receiver and that it is not revoked. It does **not** look at whether the
    old generation is online: it creates the pending re-pair, ends the old generation's held poll, and answers
-   `pending`. A second `repair` with a different new key while one is pending replaces the pending one (its confirm
-   leaves the outbox if it was not taken yet); the person approves the fingerprint they expect.
+   `pending`. A held `repair` call asks the person at most once: it waits for the result and never writes another
+   confirmation on its own wake-ups (M4). A second `repair` with a different new key while one is pending replaces the
+   pending one (its confirm leaves the outbox if it was not taken yet): the new confirmation names the replaced key
+   (`It replaced a request with key <fingerprint>: two copies may be running.`) and an urgent alert says two copies
+   asked. One ticket causes at most 3 re-pair confirmations in 10 minutes (then `429`).
 3. vault writes a `confirm` without a bundle (H7) to the person: title `Re-pair <name>?`, lines `It restarted and has a
-   new key.`, `Key <fingerprint>`, `Approve only if you expect this.`, `requires: device`, 5 minutes. The screen shows
+   new key.`, `Key <fingerprint>` (the newest key), the replaced key's line when there is one, `Approve only if you
+   expect this.`, `requires: device`, 5 minutes. The screen shows
    it under "Waiting for you". `vaultd` keeps calling `repair` (long poll, `wait` 25).
 4. Approved (checked with `confirm.VerifyAnswer`) → vault creates a **new receiver generation**: a new receiver id (so
    the phone's TOFU sees a new receiver and asks to trust its key at first use, H6), carrying over the name, backends
@@ -666,9 +694,11 @@ days** so that the next call with the right capability and the right signature i
 answered `denied`, like an unknown receiver); the receiver record is deleted 30 days after the revocation. The phone
 keeps its pin of that receiver id until the person uses "Forget" in the app; a new pairing is a new id anyway.
 
-vault's own limits per receiver: `poll` 30 a minute (a login makes four or five quick polls, because events come back at
-once; a held poll ends every 25 s), `key` and `report` 10 a minute, `unpair` 6 a minute, `repair` 20 per 10 minutes
-(counted per old receiver id).
+vault's own limits per receiver and `vaultd` instance (`inst`, §8.1; M2: a copy spends only its own): `poll` 30 a
+minute (a login makes four or five quick polls, because events come back at
+once; a held poll ends every 25 s), `key` and `report` 10 a minute, `unpair` 6 a minute; at most 6 instances of one
+receiver within 10 minutes (a seventh is answered `429` until older ones age out). `repair` 40 per 10 minutes
+(counted per old receiver id), and at most 3 re-pair confirmations per ticket in 10 minutes (§8.7).
 
 ### 8.9 Tripwire
 
@@ -677,12 +707,19 @@ sends the person an urgent alert, `Vault revoked “<name>”: two copies of it 
 you.`, when:
 
 1. a second `key` for the same request and round carries a **different** short-lived key (a repeat of the same key is fine);
-2. a call with a correct capability carries a signature that fails with the current identity key;
-3. a call arrives, with the right capability and signature, from a **superseded** generation (an old one after a
+2. (retired: a call with a correct capability and a wrong signature only alerts the person, `vault:capsig:<random>`,
+   at most once an hour per receiver, and is denied. Every hop sees the capability, L2, so it proved no copy and let
+   anyone on the path revoke the receiver.)
+3. a **fresh** call arrives (`ts` and `n` pass), with the right capability and signature, from a **superseded**
+   generation (an old one after a
    re-pair): the new generation is revoked and the old one is answered `revoked`;
 4. the **old generation makes an authenticated call while its re-pair is pending**: both copies are provably alive.
    (This replaces the first draft's "a `repair` arrives while the current generation is online", which would have
    tripped on every quick restart: a held poll counts as online for 40 s.)
+5. **two instances call in turns**: an instance id (`inst`, §8.1) that calls again after another instance of the same
+   receiver called, within 10 minutes. One `vaultd` calls strictly in turn from one instance, and a restarted one
+   never comes back to its old id, so this is a second copy running alongside (M2). A copy that spent its own limits
+   cannot hide this: the real receiver's next call trips it.
 
 The request in flight ends as `failed` (`receiver_revoked`) and its envelope, if any, is deleted. The alert and the
 `revoked` badge stay on the screen for 7 days.
@@ -699,27 +736,37 @@ The request in flight ends as `failed` (`receiver_revoked`) and its envelope, if
 `hub` is the address typed at pairing (it only reaches the hub); `issuer` is what the pair answer named, the string
 statements and envelopes are bound to (§3).
 
-The Keychain item (service `vaultd`, account `<hub host>/<name>`) is created through Security.framework (cgo) with
-an access list whose only trusted application is the `vaultd` binary, so another program of the same user gets the
-system's prompt, not the data. `vaultd` MUST be signed with a stable identity (Developer ID) so that an update keeps
-access; an ad-hoc build asks again after every update. Hardening for later: a Secure Enclave identity key (needs a
-signed, entitled build).
+The Keychain item (service `vaultd`, account `<hub host>/<name>/<receiver id>`; `config.json` names it, and a config
+from before names `<hub host>/<name>`) is created through Security.framework (cgo) with an access list whose only
+trusted application is the `vaultd` binary, so another program of the same user gets the system's prompt, not the
+data. `vaultd` never adopts an item (SR2 M3): a new pairing deletes whatever sits under its account (nobody knows the
+receiver id before vault's answer) and adds its own item, then checks that its access list names `vaultd` alone; it
+refuses to load or update an item whose access list lets any application decrypt without a prompt. `vaultd` MUST be
+signed with a stable identity (Developer ID) and the hardened runtime (`make sign`) so that an update keeps access
+and nothing gets into the one program the item trusts (THREATS 4.19); an ad-hoc build asks again after every update.
+Hardening for later: a Secure Enclave identity key (needs a signed, entitled build).
 
 Nothing else of `vaultd` is written to disk: no envelopes, no short-lived keys, no values, no logs with values.
 
 ### 9.2 Command line
 
-- `vaultd pair --hub https://hub.example.com --name mac [--mode keychain|memory] [--backend paseo] [CODE]`: the code is
+- `vaultd pair --hub https://hub.example.com --name mac [--mode keychain|memory] [--backend paseo]
+  [--device <fingerprint>]... [CODE]`: the code is
   an optional argument (flags may come before or after it); without it the code is read from the terminal. A code in
   argv shows in `ps` and the shell history, but it is single use and lives 10 minutes. Pairs, stores, prints the key
   fingerprint to compare with the phone's trust step. When a daemon runs, the pairing goes through its control socket.
+  `--device` (up to 4) names the phones that approve logins by the fingerprint their app shows: the first envelope then
+  pins its device only when it is one of them (§9.5, L3).
 - `vaultd run [--backend paseo] [--paseo http://127.0.0.1:6767]`: the daemon. In memory mode: `--state <dir>` for the
   ticket file; the first start reads `VAULTD_HUB`, `VAULTD_NAME` and `VAULTD_PAIR_CODE` from the environment (removed
   at once; stage 4: a sealed setup field of the browser module); later starts re-pair, without any wait.
 - `vaultd status`: asks the running daemon over the control socket; prints state, name, hub, fingerprint, online,
-  the pinned device fingerprints, a refused device fingerprint (§9.5) and the last error code.
-- `vaultd trust-device <fingerprint>`: pins a device key that an envelope was refused for (§9.5 step 3). Only a
-  fingerprint `vaultd` has seen and refused is accepted; spacing, dashes and case do not matter.
+  the pinned device fingerprints (those pinned on first use and not confirmed marked), the expected ones, a refused
+  device fingerprint (§9.5) with a warning when other devices are pinned, and the last error code.
+- `vaultd trust-device [--replace] <fingerprint>`: pins the device key an envelope was refused for (§9.5 step 3), next
+  to the pinned ones, or, with `--replace`, in place of them all; or confirms a device pinned on first use. Only a
+  fingerprint `vaultd` has seen is accepted; spacing, dashes and case do not matter.
+- `vaultd forget-device <fingerprint>`: removes a pinned device; with none left, the next envelope pins again.
 - `vaultd unpair`: calls `unpair`, deletes the Keychain item or the state files. `vaultd forget` does that without
   telling vault (vault keeps the receiver until it is revoked on the screen).
 
@@ -728,9 +775,11 @@ Control socket (for the plugin and `vaultd status`): a Unix socket `~/Library/Ap
 
 | Request | Answer |
 |---|---|
-| `{"op":"status"}` | `{"state","mode","name","hub","fingerprint","online","device_fingerprints","refused_device","last_error","version","recent"}`; `refused_device` is the fingerprint of a device key an envelope was refused for (§9.5); `recent` the last 10 fills (request id, outcome, time) |
-| `{"op":"pair","hub","name","code"}` | the status after pairing, or `{"error":"<code>"}` (`name_taken`, `denied`, `rate_limited`, `unreachable`, `already_paired`, `invalid`, `fingerprint_mismatch`, `store`) |
-| `{"op":"trust_device","fingerprint"}` | the status, or `{"error":"unknown_device"}` |
+| `{"op":"status"}` | `{"state","mode","name","hub","fingerprint","online","device_fingerprints","unconfirmed_devices","expected_devices"?,"refused_device","pins_suspect"?,"last_error","version","recent"}`; `unconfirmed_devices` are pinned on first use and not confirmed, `expected_devices` the phones named at pairing while none is pinned, `pins_suspect` says a device was refused while others are pinned; `refused_device` is the fingerprint of a device key an envelope was refused for (§9.5); `recent` the last 10 fills (request id, outcome, time) |
+| `{"op":"pair","hub","name","code","devices"?}` | the status after pairing, or `{"error":"<code>"}` (`name_taken`, `denied`, `rate_limited`, `unreachable`, `already_paired`, `invalid`, `fingerprint_mismatch`, `store`) |
+| `{"op":"trust_device","fingerprint","replace"?}` | the status, or `{"error":"unknown_device"}` |
+| `{"op":"forget_device","fingerprint"}` | the status, or `{"error":"unknown_device"}` |
+| `{"op":"target","target","label"}` | the status, or `{"error":"invalid"}`: records that the Paseo agent the target names made it with `vault_target`, for 30 minutes, with the agent's title as `label` (§9.6, §10) |
 | `{"op":"unpair"}` | the status |
 | `{"op":"forget"}` | the status; local only |
 
@@ -768,13 +817,16 @@ report, never the fill. `cancel`: destroy the key. A key past its `not_after` is
    info binds hub, module, receiver id, key id and the confirm item id, so an envelope made for another request,
    receiver, hub or key does not open. Destroy the private key immediately after, whatever the result.
 3. Check the device signature inside the envelope (H11; `OpenEnvelope` verifies it against `device_pub`). The first
-   envelope after pairing pins the device signing key (TOFU on the receiver's side; its fingerprint shows in
-   `vaultd status`); later envelopes MUST be signed by a pinned key, else `envelope_invalid` (detail
-   `device_unpinned`) and nothing is filled. `vaultd` then remembers (in memory) the fingerprint of the refused device
-   key and shows it in `vaultd status` and the plugin: a person whose records live on a second iPhone compares it with
-   the fingerprint that phone's app shows and runs `vaultd trust-device <fingerprint>` (or the plugin's button), which
-   adds it to the pinned set. The pinned set is kept with the pairing (Keychain item; memory mode: lost on restart,
-   pinned again by the first envelope after the re-pair).
+   envelope after pairing pins the device signing key: only a phone named at pairing (`--device`, the plugin's Phone
+   fingerprint) when there is one, else whatever device signed it (TOFU on the receiver's side, shown as **unconfirmed**
+   in `vaultd status` and the plugin until the person confirms its fingerprint against the app). Later envelopes MUST
+   be signed by a pinned key, else `envelope_invalid` (detail `device_unpinned`) and nothing is filled. `vaultd` then
+   remembers (in memory) the fingerprint of the refused device key and shows it in `vaultd status` and the plugin,
+   marked suspect when other devices are pinned (the first pin may have been a forged envelope, L3): the person
+   compares it with the fingerprint the phone's app shows and runs `vaultd trust-device [--replace] <fingerprint>` (or
+   the plugin's Replace or Add, after typing its first four characters); Replace keeps only that device. A pinned
+   device can be forgotten (`forget-device`). The pinned set is kept with the pairing (Keychain item; memory mode: lost
+   on restart, pinned again by the first envelope after the re-pair).
 4. Parse the context (§7.2): `v` is 1; `req` is the request this key was made for; `rcv` is our id; `exp` is in the
    future; `target`'s prefix is a backend we run and the backend accepts its syntax. The target is taken **only** from
    this signed context, never from an event or from vault's text.
@@ -802,6 +854,7 @@ type Fields struct {
 type FillRequest struct {
 	Target   string    // the full target string, e.g. "paseo:ag_123/tab_456"
 	Origins  []string  // allowed origins, from the opened bundle (never from vault's text)
+	URL      string    // the record's login page (origin.LoginURL of the bound site), "" when it names none
 	Fields   Fields    // owned by the caller, wiped by the caller after Fill returns
 	Deadline time.Time // at most 30 s ahead
 }
@@ -823,66 +876,90 @@ page's origin, are in `Origins`, checked inside the page at the moment of fillin
 
 #### The Paseo backend (Mac)
 
-It drives the calling agent's own tab through the Paseo daemon's agent MCP endpoint
-(`http://127.0.0.1:6767/mcp/agents?callerAgentId=<agentId>`, Streamable HTTP, `browser_*` tools), the method proven
-in the spike: a hidden file input, a `0600` file, `browser_upload`, a page script that fills and sends. No value ever
-travels in a tool argument; the page gets them from the file.
+It works through the Paseo daemon's agent MCP endpoint (`http://127.0.0.1:6767/mcp/agents?callerAgentId=<agentId>`,
+Streamable HTTP, `browser_*` tools) as the agent the target names, with the method proven in the spike: a hidden file
+input, a `0600` file, `browser_upload`, a page script that fills and sends. No value ever travels in a tool argument;
+the page gets them from the file. **It never fills in the agent's own tab** (SR2 C1): it opens a tab of its own for the
+fill, which no window of the agent's pages holds a reference to, and reloads the agent's tab afterwards.
 
-Target: `paseo:<agentId>/<browserId>` (`^paseo:([A-Za-z0-9._:-]{1,96})/([A-Za-z0-9._:-]{1,96})$`). The page code is
-five small functions embedded from `internal/vaultd/backend/paseo/js/` (`mark`, `arm`, `read`, `probe`, `clear`).
-Steps:
+Target: `paseo:<agentId>/<browserId>` (`^paseo:([A-Za-z0-9._:-]{1,96})/([A-Za-z0-9._:-]{1,96})$`). Before the backend
+runs, `vaultd` checks that the agent made this target with the plugin's `vault_target` in the last 30 minutes (control
+op `target`, §9.2); otherwise `target_gone`, detail `unbound` (SR2 L6). The page code is four small functions embedded
+from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Steps:
 
 1. **Resolve.** `browser_list_tabs` as `callerAgentId=<agentId>`: the `browserId` MUST be among the agent's tabs and in
    the workspace Paseo reports for that caller (else `target_gone`); its URL's origin MUST be in `Origins` (else
-   `wrong_site`). This is the **only** check that a tab belongs to the agent: the plugin's `vault_target` tool cannot
-   make it (§10). The agent's workspace directory comes from the same answer, never from the target or from vault; it
-   must be an existing directory that is not a symlink.
-2. **Fresh page.** A marker is set in the page, then `browser_navigate` to the tab's current URL (a GET); the marker
-   must be gone afterwards, which proves a new document (a same-document navigation, e.g. a fragment URL, falls back to
-   `browser_reload`; a page that still carries the marker is `no_login_form`, detail `stale_page`). This drops any script
-   injected into the page before (by a page or by a misled agent). Wait for a text field (snapshot, at most 10 s);
-   re-check the top origin on every snapshot.
+   `wrong_site`, detail `tab_origin`). The agent's workspace directory comes from the same answer, never from the
+   target or from vault; it must be an existing directory of this user.
+2. **vaultd's tab.** `browser_new_tab` as the agent, at the record's login page when its site text names one with a
+   path (`origin.LoginURL`: the first part, e.g. `https://bank.example/login`), else at the agent tab's URL. A tab
+   created by automation has no `opener`; no script of the agent's pages ever ran in it and none can reach it (a popup
+   the agent opened keeps `opener` across a reload of the agent's own tab, which is why earlier versions' "fresh page"
+   did not drop such traps). A new tab answered with the agent's own id, in another workspace, or refused
+   (`browser_host_ambiguous` when several browser hosts are connected, `browser_denied`) is `backend_unavailable`,
+   detail `new_tab`: there is no fallback to the agent's tab. Wait for a text field on an allowed origin (snapshot, at
+   most 10 s; a tab that stays elsewhere is `wrong_site`, detail `page_origin`). Every later step works in this tab.
 3. **Find the fields.** `browser_snapshot` is used only to find element refs (the first text boxes; a file input has role
    `textbox` too). Snapshot lines are parsed strictly (`- <role> "<json name>" [… ref=@eN]`), so page text cannot pose
    as an element. None → `no_login_form`.
 4. **Arm.** `browser_evaluate` with `ref` = that field and the function `arm.js` into which `vaultd` writes the allowed
-   origins, a fresh 256-bit AES-GCM key (base64), the round (`1` or `2`), a random slot name and a random label
-   `vault-drop-<hex>` (so a page cannot plant a decoy input). The function, in the field's document: checks
-   `document.location.origin` and `top.location.origin` (refuses when the top is unreadable) against the origins →
-   else returns `wrong_site`; adds an off-screen file input (a 2 px box, opacity 1: elements with opacity 0 or no box get no
-   ref in Paseo's snapshots) with that label; registers a one-shot `change` handler; returns `armed`.
+   origins, a fresh 256-bit AES-GCM key (base64), the round (`1` or `2`), a random slot name, a random label
+   `vault-drop-<hex>` (so a page cannot plant a decoy input) and a random mark attribute `data-vd-<hex>` (one per
+   fill). The function, in the field's document: checks `document.location.origin` and `top.location.origin` (refuses
+   when the top is unreadable) against the origins → else returns `wrong_site`; takes the builtins it will use
+   (`crypto.subtle.importKey`/`decrypt`, `JSON.parse`, `TextDecoder`, `atob`, `URL`, `Event`, `dispatchEvent`,
+   `addEventListener`, the input value setter and getter, the form and button `action`/`method` getters,
+   `requestSubmit`, `click`) and refuses with `tampered` (`backend_unavailable`, detail `page_builtins`) when one of
+   them is not native code; adds an off-screen file input (a 2 px box, opacity 1: elements with opacity 0 or no box get
+   no ref in Paseo's snapshots) with that label; registers a one-shot `change` handler; returns `armed`. In the page's
+   main world (the only one Paseo's tools reach) a script that ran before can still hide a replacement from that check;
+   THREATS 4.2 says what that leaves.
 5. **Hand over.** `browser_snapshot` → the ref of the input labelled with the random label. Write the file
    `<workspace>/.vaultd-drop/<16 random bytes hex>.json` (directory `0700` holding a `.gitignore` with `*`; file opened
    `O_CREAT|O_EXCL`, `0600`) with `{"iv": base64, "ct": base64}`: AES-256-GCM of `{"u": login, "p": password}` under
    the round's key. `browser_upload` it; the page reports that it has read it and the file is deleted at once (at most
    3 s), in a `finally` either way. The file alone is useless (no key); the key alone (in the function text that passed
    through Paseo) is useless (no file).
-6. **In the page** (the `change` handler): reads and removes the input; checks the origins again; decrypts with
-   WebCrypto; **gives every field it fills an `aria-label` (`Login`, `Password`) first**, because Paseo's snapshots name
-   an input without a label, placeholder or title by its value (THREATS 4.2); picks the fields: password = the first
-   visible, enabled `input[type=password]`; login = `autocomplete~=username`, else `type=email`, else the visible text
-   input before the password field in the same form (a password-less first step: the visible `username`/`email`/text
-   input); sets them through the native value setter and fires `input` and `change`; sends with
-   `form.requestSubmit()`, else a click on the form's first visible submit button; on a page with no `<form>`, the
-   nearest ancestor's submit control or its single visible button (a heuristic that can pick the wrong button; the
-   origin checks still hold); with nothing to click, clears what it set and records `no_submit`. It records its result
-   in the random slot (kept in `sessionStorage`, so it survives a navigation of the same origin) and drops its
-   references.
-7. **Read the result** with `browser_evaluate` (`read.js`: `submitted`, `no_submit`, `wrong_site`, `no_fields`, …).
+6. **In the page** (the `change` handler): reads and removes the input; checks the origins again; decrypts with the
+   builtins it took; **gives every field it fills an `aria-label` (`Login`, `Password`) and the mark attribute first**,
+   because Paseo's snapshots name an input without a label, placeholder or title by its value (THREATS 4.2); picks the
+   fields: password = the first visible, enabled `input[type=password]`; login = `autocomplete~=username`, else
+   `type=email`, else the visible text input before the password field in the same form (a password-less first step:
+   the visible `username`/`email`/text input); sets them through the native value setter and fires `input` and
+   `change`. **Before sending a form** it checks where it goes: the submit button's `formaction` when it sets one, else
+   the form's `action`, read through the prototypes' getters (a field named `action` cannot stand in); not on the
+   origins → it empties what it set and records `wrong_site` with detail `form_action`. It then adds a one-shot `submit`
+   listener on the window (it runs after the page's own handlers) and sends with `form.requestSubmit(button)`: when the
+   page does not take the submission over itself (`preventDefault`, an SPA that posts with `fetch`), the listener checks
+   again at that moment and stops it (`preventDefault`, values emptied) unless it goes to an allowed origin **by POST**
+   (`wrong_site`/`form_action`, or `no_login_form` with detail `form_method` for a GET, which would put the password in
+   the URL). A page with no `<form>`: a click on the nearest ancestor's submit control or its single visible button (a
+   heuristic that can pick the wrong button; the origin checks still hold, but where the page's script sends the values
+   cannot be checked). With nothing to click it empties what it set and records `no_submit`. It records its result (a
+   state word, two flags and a detail code) in the random slot (kept in `sessionStorage`, so it survives a navigation of
+   the same origin) and drops its references.
+7. **Read the result** with `browser_evaluate` (`read.js`: `submitted`, `no_submit`, `wrong_site`, `no_fields`, … and the
+   detail).
 8. **Settle** (at most 5 s), then classify with `probe.js`, which returns booleans (the top origin is allowed; a visible
    password field; a one-time-code field) instead of snapshot text, because snapshots do not show input types:
-   - the login only went out and a password field is now visible on an allowed origin → round 2 (steps 4–8 with a new
-     key and file; at most two rounds);
+   - the login only went out and a password field is now visible on an allowed origin → round 2 (steps 4–8 in the same
+     tab with a new key, file and slot; at most two rounds);
    - the login only went out and the next step is on an origin the record does not name → `wrong_site` (detail
      `next_step_origin`), not `done`;
-   - a password field still there after the password was sent → clear it (`clear.js` empties password fields) and
-     `rejected`;
+   - the password went out and the top left the record's origins → `done` with detail `left_origin`, which the
+     person's screen shows ("logged in, then another site");
+   - a password field still there after the password was sent → `rejected`;
    - a one-time-code field (`autocomplete=one-time-code`, or a single short numeric input) → `needs_code`;
    - otherwise `done`.
-9. On any failure after a value may have reached the page: clear the fields it set before returning.
+9. **After every outcome** (SR2 H1), once a value may have reached the page: `clear.js` empties, in `vaultd`'s tab and
+   its same-origin frames, every field carrying the fill's mark (copies made with `cloneNode` carry it too), every
+   `input[type=password]` (hidden and disabled ones included) and every hidden input whose name, id or autocomplete says
+   password. Then `browser_close_tab` closes `vaultd`'s tab, except after `needs_code`, when the code step stays open
+   there (emptied) for the agent; after `done`, `browser_reload` reloads the agent's tab, which shares the profile's
+   cookies and shows the logged-in site.
 
 `vaultd` reaches only a loopback address. When Paseo is not running, or its tools answer errors, the outcome is
-`backend_unavailable`, with no fallback. When the Paseo daemon gets a password (deferred, R2), `vaultd`
+`backend_unavailable`, with no fallback. When the Paseo daemon gets a password (THREATS 4.19, R2), `vaultd`
 needs a bearer token for this endpoint (§13).
 
 Cross-origin login iframes are invisible to the Paseo browser: they end as `no_login_form` (stage 4's server browser
@@ -903,13 +980,13 @@ origin.
 
 | `outcome` | Meaning | vault status |
 |---|---|---|
-| `done` | filled, sent, no password field left | `done` |
+| `done` | filled, sent, no password field left (detail `left_origin`: the site then moved to an origin the record does not name; `login_only`: a form with a login field only) | `done` (the screen says "logged in, then another site" for `left_origin`) |
 | `needs_code` | sent; the site asks for a one-time code | `needs_code` |
-| `rejected` | sent; a password field is still there (cleared) | `rejected` |
-| `wrong_site` | a page or frame origin is not in the record's origins, or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | `wrong_site` |
-| `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or the page could not be proven fresh (`stale_page`) | `no_login_form` |
-| `target_gone` | the tab or agent does not exist | `target_gone` |
-| `backend_unavailable` | Paseo (or the browser module) did not answer | `failed` |
+| `rejected` | sent; a password field is still there (every filled field is emptied after every outcome, §9.6 step 9) | `rejected` |
+| `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | `wrong_site` |
+| `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`) | `no_login_form` |
+| `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | `target_gone` |
+| `backend_unavailable` | Paseo (or the browser module) did not answer, could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | `failed` |
 | `timeout` | the 30 s deadline passed | `failed` |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values | `failed` |
 
@@ -922,23 +999,27 @@ under the same rule. vault logs the same way (request ids, receiver ids, outcome
 
 ## 10. Paseo plugin
 
-`paseo-plugin/` is a Paseo plugin (TypeScript, `@getpaseo/plugin`), installed like any other (its README says how). It
-holds no secret, never sees a value, never talks to the hub.
+`paseo-plugin/` is a Paseo plugin (TypeScript, `@getpaseo/plugin`), installed like any other, from a reviewed tag or
+commit (its README says how; never the default branch, L7). It holds no secret, never sees a value, never talks to
+the hub.
 
 1. **Settings screen** (Settings, Plugins, Vault): shows `vaultd`'s status from the control socket (`status`): name,
-   hub, key fingerprint, online, the pinned device fingerprints, the last error, recent fills. A refused device
-   fingerprint shows with the advice "Compare it with the fingerprint in the iPhone app" and a "Trust this device"
-   button (`trust_device`). When not paired: fields Hub, Name, Code and a "Pair" button → `pair` over the socket.
-   "Unpair" → `unpair`. "vaultd is not running" when the socket is missing. The code is passed straight through,
-   never stored or logged.
+   hub, key fingerprint, online, the last error, recent fills, and the phone keys. A trusted device has **Forget**
+   (`forget_device`); a device pinned on first use and not confirmed has **Confirm** (`trust_device` with its
+   fingerprint); a refused device shows with "Compare it with the fingerprint in the iPhone app", a warning when other
+   devices are pinned (the pinned key may not be the person's phone), an input for its first four characters and two
+   actions, **Replace** (`trust_device` with `replace`) and **Add** (`trust_device`), which do nothing unless those
+   characters match (L3). When not paired: fields Hub, Name, Code, an optional Phone fingerprint, and a "Pair" button →
+   `pair` over the socket. "Unpair" → `unpair`. "vaultd is not running" when the socket is missing. The code is passed
+   straight through, never stored or logged.
 2. **`vault_target(browserId)`**, an agent tool every Paseo agent gets when it opens (an `agent.open.before` hook adds
    it; it never throws, because a throwing hook would fail the open of every agent). It returns
    `{"target": "paseo:<agentId>/<browserId>"}`, where `agentId` is the **calling** agent's own id as Paseo reports it,
-   never an argument. **The tool only composes the string.** It does not check that the tab exists or belongs to the
-   agent's workspace, because the Paseo plugin API has no browser or tab listing. That check is `vaultd`'s (§9.6 step 1):
-   it lists the caller's tabs, and a tab that is not the agent's, or is gone, ends as `target_gone`, so a wrong target
-   fails safe. `vault_login`'s tool description tells the agent to call `vault_target` and pass its answer, and to
-   build `paseo:<agent id>/<browser id>` by hand only when it has no such tool.
+   never an argument, and tells `vaultd` (control op `target`) that this agent made it, with the agent's title (or its
+   provider) cleaned to the label syntax of §8.6. `vaultd` fills a Paseo target only after that, for 30 minutes, and
+   names the agent on the confirmation (L6). When `vaultd` is not running or refuses, the tool answers an error and no
+   target. It does not check that the tab exists or belongs to the agent's workspace, because the Paseo plugin API has
+   no browser or tab listing; `vaultd` does (§9.6 step 1), so a wrong target fails safe with `target_gone`.
 3. It shows recent fills (request id, outcome, time) read from `vaultd status`; nothing else.
 
 The plugin does not proxy vault's MCP tools: an agent reaches `vault_*` the way it reaches any hub module, through its
@@ -1010,12 +1091,25 @@ As delivered by C1/C2 (the contract wins over the table above where they differ)
 Everything above is covered by tests against fakes and by `internal/interop` (the real `vaultd` against the real
 module). What only the live system can show, to be checked by the coordinator (see also VAULTD.md):
 
-1. A real fill in a Paseo tab: the tab is the caller's (`browser_list_tabs` answers its workspace and URL), the drop
-   file appears under `.vaultd-drop/` for well under a second, `browser_upload` accepts the absolute path, the page
-   is proven fresh after `browser_navigate`, and the snapshot shows the drop input with a ref. A one-step login, a
-   two-step login, a wrong password, a page on another origin, a closed tab, Paseo stopped.
-2. Leak checks live: an agent snapshot right after a fill, the log file, the agent's workspace (THREATS 4.2).
-3. A long `vault_wait` (up to 55 s) through the agent's connector: the assistant's tool timeout.
-4. The Keychain item's access list with a signed and with an unsigned build (VAULTD.md).
-5. The plugin on a real Paseo (installing from the repository subfolder, the hook on open agents).
-6. When the Paseo daemon gets a password (deferred): how `vaultd` gets a token for the agent MCP endpoint.
+1. A real fill in a Paseo tab: the target tab is the caller's (`browser_list_tabs` answers its workspace and URL);
+   `browser_new_tab` as the agent opens `vaultd`'s tab in the same workspace and **shares the cookie partition** with
+   the agent's tab (after the fill and the reload, the agent's tab is logged in); with several browser hosts connected
+   `browser_new_tab` answers `browser_host_ambiguous` (then the fill fails closed); the drop file appears under
+   `.vaultd-drop/` for well under a second, `browser_upload` accepts the absolute path, and the snapshot shows the drop
+   input with a ref. A one-step login, a two-step login, a wrong password, an OTP step (the tab stays open, emptied), a
+   page on another origin, a closed tab, Paseo stopped.
+2. Leak checks live: an agent snapshot right after a fill, `browser_evaluate` reading every input of `vaultd`'s tab
+   after `needs_code` and of the agent's tab after `done` (all empty), the log file, the agent's workspace (THREATS 4.2).
+3. SR2 C1 live: `window.open(location.href, …, 'width=300')` from `browser_evaluate` with a watcher in the popup, then a
+   fill: nothing captured. Whether `vaultd`'s calls through `/mcp/agents` show in the agent's timeline, or in Paseo's
+   daemon log with the page function's text (it holds the drop file's key) or the file path. Whether Paseo refuses a
+   foreign `Host`/`Origin` on `/mcp/agents` (DNS rebinding).
+4. H1 live on a fake SPA that hides its form after a `fetch` login, and on an OTP step in the same document
+   (`make pagetest` covers both in a headless Chromium).
+5. A long `vault_wait` (up to 55 s) through the agent's connector: the assistant's tool timeout.
+6. The Keychain item's access list with a signed (`make sign`) and with an unsigned build (VAULTD.md), and
+   `VAULTD_KEYCHAIN_TEST=1 go test ./internal/vaultd/store -run TestKeychainItems` (a planted `security
+   add-generic-password -A` item is refused, then replaced).
+7. The plugin on a real Paseo (installing from a tag with `--ref`, the hook on open agents, `vault_target` binding a
+   target and the agent's title reaching the phone's confirmation).
+8. When the Paseo daemon gets a password (THREATS 4.19): how `vaultd` gets a token for the agent MCP endpoint.

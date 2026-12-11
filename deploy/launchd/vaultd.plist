@@ -2,7 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   vaultd as a LaunchAgent of the owner's macOS user (keychain mode). A template: replace __VAULTD__ with the absolute
-  path of the vaultd binary and __HOME__ with the user's home directory, then
+  path of the vaultd binary (built and signed with `make sign`: with the hardened runtime, an
+  EnvironmentVariables entry such as DYLD_INSERT_LIBRARIES added here cannot load code into it) and __HOME__ with the
+  user's home directory, then
 
     cp vaultd.plist ~/Library/LaunchAgents/com.example.vaultd.plist
     mkdir -p ~/Library/Logs/vaultd

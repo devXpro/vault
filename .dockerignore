@@ -3,3 +3,5 @@ paseo-plugin
 deploy
 docs
 **/testdata
+**/node_modules
+bin

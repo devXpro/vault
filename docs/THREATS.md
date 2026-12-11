@@ -3,7 +3,7 @@
 What the vault module, `vaultd` and the Paseo plugin protect, against whom, and what they do not. The wire details
 are in [PROTOCOL.md](PROTOCOL.md) (cited as §n). The hub's own threat model (its doors, the identity token, the
 deployer, device keys, confirmations) is the family-hub `docs/SECURITY.md`; this file relies on it and does not repeat
-it.
+it. Ids like C1, H1, M2 or L3 name the findings of the SR2 security review that the text answers.
 
 ## 1. Goal and assumptions
 
@@ -14,12 +14,23 @@ it.
 3. nothing on a Mac or a server can open a stored login without that iPhone;
 4. a login goes only to the site it was saved for.
 
+**What goal 1 means for Paseo agents.** Goal 1 holds against a model that can only use browser tools and vault's
+tools: it is misled by pages, careless with what it reads, or told to try. It does **not** hold against an agent that
+runs code on the Mac. Paseo's coding agents (Claude Code, Codex and the like) have a shell: an injected one can start
+a program that drives the Paseo endpoint, edits `vaultd`'s LaunchAgent or talks to its control socket, and such a
+program takes the login and password of **every login the person approves for that agent** (4.19). vault protects
+against accidental exposure (a model reading a field, a transcript, a snapshot, a log, a file) and against **any use
+without the person's approval**; it cannot protect the one login the person approves from a malicious program running
+as the person. Approve logins for agents with a shell only for tasks you started yourself.
+
 **Assumptions.**
 
 - The person's iPhone runs the genuine Family Hub app, and its Secure Enclave keys require Face ID with the current
   biometry set (C2). The phone is the root of trust.
 - TLS to the hub is sound; the person reads what the phone shows before approving.
-- `vaultd`'s binary is the one the person installed (signed with a stable identity).
+- `vaultd`'s binary is the one the person installed, signed with a Developer ID identity and the hardened runtime
+  (`make sign`, VAULTD.md): no debugger attaches and no `DYLD_INSERT_LIBRARIES` loads into it. An unsigned or ad-hoc
+  build gives up that protection (4.19).
 - At the moment of a fill, the Mac (or the server) and the browser are not compromised. Outside that moment they may
   be: §4 says what an attacker then gets.
 
@@ -31,15 +42,15 @@ uses, when, from which receiver); availability (being able to log in at all).
 | Part | Sees | Never sees |
 |---|---|---|
 | Assistant (the model and its client) | the aliases of logins already used with a receiver, receiver names and online state, request ids, codes, outcome words, the page after login | a login or password value; whether an alias it does not know exists; capabilities, tickets, keys |
-| Paseo plugin | `vaultd`'s status (names, fingerprints, error codes), the pairing code while passing it on | values, capabilities, keys, envelopes |
-| Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's encrypted traffic metadata (it forwards it) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd` |
+| Paseo plugin | `vaultd`'s status (names, fingerprints, error codes), the pairing code while passing it on, the targets its `vault_target` tool makes and the agents' titles | values, capabilities, keys, envelopes |
+| Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's bodies as it forwards them, with each receiver's capability in clear (4.6) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd` |
 | Push relay, Apple | sealed push payloads (hub docs/PUSH.md) | anything of vault |
 | `vault` module | aliases, sites, hints, which receiver used which login when, receiver public keys and fingerprints, capability and ticket **hashes**, bundles and envelopes as ciphertext | values; capabilities; tickets; any private key |
-| `vaultd` | its identity key and capability; the values of **one** login for the seconds of its fill; the tab's URL; the pinned device keys | records at rest; any other login |
-| Paseo daemon | the fill script's text (origins and a one-time file key, no values), the path of the drop file, the tab | the values (they travel in the file) |
+| `vaultd` | its identity key and capability; the values of **one** login for the seconds of its fill; the record's login page and the agent tab's URL; the pinned device keys; the targets agents made with `vault_target` | records at rest; any other login |
+| Paseo daemon | the fill script's text (origins and a one-time file key, no values), the path of the drop file, the tab `vaultd` opens for the fill | the values (they travel in the file) |
 | Browser and the login page | the values while the form is filled and sent; then the session | other logins |
 | Phone | everything of the person's own records (after Face ID) | — |
-| Other programs of the owner's macOS user | the Keychain item only through the system's prompt; the drop file for well under a second, encrypted | the file key (it is in a Paseo call, not on disk) |
+| Other programs of the owner's macOS user | the Keychain item only through the system's prompt (an item another program could read is never used, 4.6); the drop file for well under a second, encrypted | the file key (it is in a Paseo call, not on disk) |
 
 ## 3. During a login and between logins
 
@@ -72,14 +83,39 @@ person's approval meaningful: a login for a task the person did not ask for shou
 
 ### 4.2 A misled agent trying to read the values from the tab
 
-The agent can run JavaScript in its own tab (`browser_evaluate`) and read files in its workspace.
+The agent can run JavaScript in its own tab (`browser_evaluate`, in the page's main world), open windows from it, and
+read files in its workspace.
 
-- **Traps set in advance** (a script that listens to input events or wraps the value setter): `vaultd` starts each fill
-  by loading the tab's URL afresh, which drops every script injected before (§9.6 step 2). Setting a new trap between
-  that load and the fill needs timing the model cannot observe; an agent with a shell running a tight loop against the
-  Paseo endpoint is a compromised Mac session (§4.10), not a model.
-- **Reading the fields afterwards**: the page script sends the form at once; a password field still present after
-  sending is cleared (`rejected`); on any failure the fields set are cleared.
+- **The fill never happens in the agent's tab.** `vaultd` opens a tab of its own for each fill (`browser_new_tab` as
+  the agent, at the record's login page when the record names one, else the agent tab's page), fills and settles
+  there, empties what it filled, closes it and reloads the agent's tab, which shares the browser profile's cookies and
+  so shows the logged-in site (§9.6). A tab created by automation has no `opener`, and no window of the agent's pages
+  holds a reference to it, so a script the agent planted earlier (a listener, a wrapped value setter, a popup watching
+  `window.opener`, SR2 C1) cannot reach the fill. Earlier versions reloaded the agent's own tab instead; that does
+  **not** drop such traps (a same-origin popup keeps `opener` across the reload).
+- **Where the form goes.** Before it sends, and again in a `submit` listener on the window that runs after the page's
+  own handlers, the page function checks the form's destination (the submitter's `formaction`, else the form's
+  `action`, read through the prototypes' getters so that a field named `action` cannot stand in) and refuses
+  (`wrong_site`, detail `form_action`) unless it is on the record's origins; a submission the page does not take over
+  itself must be a POST (`no_login_form`, detail `form_method`: a GET would put the password in the URL). A
+  submission the page handles in its own script (`fetch`) goes where that script sends it: the site's own code, not
+  checkable from outside. A site that moves to another origin after the password went out is reported as `done` with
+  the detail `left_origin`, which the person's screen shows ("logged in, then another site").
+- **Page builtins.** The page function takes the builtins it uses (`crypto.subtle`, `JSON.parse`, `TextDecoder`,
+  `atob`, the value setter, `dispatchEvent`, the form getters, `requestSubmit`) when it is armed, before any value
+  exists in the page, and refuses (`backend_unavailable`, detail `page_builtins`) if one of them is not native code.
+  What is and is not possible in the main world: a script that ran in the page before can replace anything there,
+  including `Function.prototype.toString` that the check relies on, so the check catches naive replacements only. In
+  `vaultd`'s own tab the scripts that ran before are the site's own (and whatever the site loads from its storage);
+  the site receives the password anyway. An isolated world (a browser extension, or Playwright's utility world) is the
+  structural answer; Paseo's tools offer only the main world, so it waits for the stage-4 server browser.
+- **What stays in the page afterwards.** After **every** outcome (`done`, `needs_code`, `rejected` and every failure
+  after the hand-over) `vaultd` empties, in its tab and its same-origin frames, every field it filled (a random
+  attribute marks them, and copies a page makes with `cloneNode` carry it), every password input (hidden and disabled
+  ones included) and every hidden input whose name says it holds a password (SR2 H1). Then it closes the tab, except
+  for `needs_code`: the code step stays open there, emptied, for the agent.
+- **Timing.** `vault_wait` shows `waiting` until the receiver reports: the moment a fill starts is never visible to an
+  assistant, so it cannot time a hook to it.
 - **The drop file**: it lives in the agent's workspace (Paseo's rule for uploads), `0600`, under a `.gitignore` of `*`,
   and holds AES-GCM ciphertext; its key is only in the fill script sent to Paseo. It is deleted as soon as the page
   reports that it has read it (at most 3 s, and in a `finally` either way). A concurrent `git add -A` or backup would
@@ -90,15 +126,19 @@ The agent can run JavaScript in its own tab (`browser_evaluate`) and read files 
   its accessible name, password inputs included (`nameFor()` in Paseo's browser-automation snapshot script). A filled,
   unlabelled password field would then appear as `textbox "<password>"` in any agent's snapshot. What `vaultd` does:
   its page function gives **every field it fills** an `aria-label` (`Login`, `Password`) before it sets the value, so
-  those fields show a label and not their value; password fields still present after the send are cleared; the fill and
-  the send happen in one page event. **Residual risk:** fields that the site itself owns or fills (a copy of the
-  password the page script writes into another field, a confirmation field) are not under `vaultd`'s control; if one of
-  them has no label, placeholder or title, a snapshot taken before the form is submitted could show its value, until
-  the page navigates away. The window is the time between the fill and the send. Proposed upstream fix: Paseo should
-  never use a password input's value as its name. The live leak check (PROTOCOL §13) looks at a snapshot taken right
-  after a fill.
+  those fields show a label and not their value, and every filled field is emptied after the fill. **Residual risk:**
+  fields that the site itself owns or fills (a copy of the password the page script writes into another field) are
+  emptied only when `vaultd` can tell them (a mark, a password type, a password-like name); one without a label,
+  placeholder or title could show in a snapshot of `vaultd`'s tab taken before the clear. Proposed upstream fix: Paseo
+  should never use a password input's value as its name. The live leak check (PROTOCOL §13) looks at a snapshot taken
+  right after a fill.
 
-Not covered: the login name may appear on the logged-in page, and the model then sees it.
+Residuals: `vaultd`'s tab is in the agent's workspace, so an agent that lists its tabs and evaluates in that one
+**while** the fill runs reaches it; the model cannot time that (above), a program in a loop can (4.19). Site-level
+persistence an agent could plant in the origin (a service worker of the site serving a cached page, storage values the
+site renders as markup, a reflected XSS in a URL) runs in `vaultd`'s tab too; the record's own login page, used when the
+record names one, keeps the agent's URL out of it. The login name may appear on the logged-in page, and the model then
+sees it.
 
 ### 4.3 Approval fatigue
 
@@ -110,7 +150,11 @@ Every use asks the phone (R4), so people learn to tap "Approve".
   assistant chose.
 - First use of a login with a receiver needs an explicit pick on the screen, then the approval (§7.3); a new receiver
   needs the separate trust step with its fingerprint (H6).
-- Limits: 3 open requests and 20 requests in 10 minutes per person; one per tab.
+- Limits: 3 open requests and 20 requests in 10 minutes per person; one per tab. Only one pick alert at a time pushes
+  urgently; while it waits, further picks arrive quietly and on the screen (L5). The alerts quote what the assistant
+  asked for (an alias or a site, at most 64 characters): text an assistant chose, shown as a quotation.
+- The confirmation names the agent the tab belongs to ("Agent: <title>", from the Paseo plugin's `vault_target`),
+  so a login aimed at another agent's tab shows (L6).
 - A denial makes the agent's answer say "Do not ask again unless the owner tells you to."
 
 Residual: a person who approves without reading can approve a login an injected agent asked for. The harm stays
@@ -136,12 +180,21 @@ vault holds metadata and ciphertext. It can:
   that key for, and destroys the key after one use.
 - **seal an envelope of its own** to a receiver's short-lived public key (it is public) with values it chose, to log the
   agent into an account it controls on the site the agent visits. `vaultd` refuses an envelope not signed by a pinned
-  device key (H11, §9.5). The first envelope after pairing pins the device key (trust on first use); a lying vault
-  that forges exactly that one is detected at the next real envelope (`envelope_invalid`, the refused fingerprint shown
-  in `vaultd status`).
-- **change the target** in the context to another tab of the same Paseo: `vaultd` checks that the tab belongs to the
-  named agent (in the workspace Paseo reports for that agent) and is on the record's origin; the harm is a login in
-  another tab of the same person.
+  device key (H11, §9.5). The first envelope after pairing pins its device key, unless the person named their phone's
+  fingerprint at pairing (`vaultd pair --device`, the plugin's "Phone fingerprint"): then only that phone is pinned.
+  Without it, a device pinned on first use shows as **unconfirmed** in `vaultd status` and the plugin until the person
+  confirms it against the app; a lying vault that forged that first envelope is detected at the next real one
+  (`envelope_invalid`, the refused fingerprint shown, the pins marked suspect), and "Replace" keeps only the real phone
+  (L3).
+- **seal a bundle of its own** from the phone's public agree key (SR2 M1): the phone opens it and re-seals values the
+  module chose, behind a normal-looking approval, and the device pin does not help (the real phone signs). The fix is
+  the hub's authenticated bundles (a phone-local signature checked before opening, family-hub FX-M1); vault stores and
+  forwards bundles byte for byte, so the signature reaches the phone unchanged. Until it ships, the pin is no defence
+  against values the module chose.
+- **change the target** in the context to another tab of the same Paseo: `vaultd` fills a Paseo target only when that
+  agent made it with `vault_target` in the last 30 minutes, checks that the tab is the agent's (in the workspace Paseo
+  reports for it) and on the record's origin, and the confirmation names the agent; the harm is a login in another tab
+  of the same person.
 
 It cannot open a bundle or an envelope, so it cannot get a password.
 
@@ -161,26 +214,33 @@ Everything of 4.4, plus:
 
 | Stolen | Gives |
 |---|---|
-| capability alone (e.g. from a logged request body) | nothing: every call also needs the identity key's signature; a correct capability with a wrong signature trips the wire (§8.9) and revokes the receiver |
+| capability alone (every hop sees it: the hub and Cloudflare forward bodies that carry it in clear, L2) | nothing: every call also needs the identity key's signature. A correct capability with a wrong signature is denied and alerts the person once an hour ("a forged call"); it no longer revokes the receiver, since anyone on the path could otherwise revoke it at will |
 | identity key alone | nothing: every call also needs the capability |
-| both (the Keychain item read on a compromised Mac session) | the attacker can poll and publish keys, and receives envelopes **only for logins the person approves to that receiver**. If the real `vaultd` runs too, the second key for one request trips the wire (§8.9) and revokes the receiver. The person revokes the receiver on the vault screen. |
-| the re-pair ticket (memory mode) | only a request to the person's phone to re-pair, at a moment they did not expect; if the real receiver calls vault while that re-pair is pending it trips the wire; a denied or expired re-pair revokes the receiver (§8.7) |
-| the hash of a revoked receiver's capability (kept 30 days, §8.8) | nothing: it is SHA-256 of 256 random bits, and it only lets vault answer `revoked` to a call that has the capability and the signature |
+| both (the Keychain item read on a compromised Mac session, or a backup of it) | the attacker can poll and publish keys, and receives envelopes **only for logins the person approves to that receiver**. Its calls spend its own limits, never the real `vaultd`'s (they are kept per `vaultd` process), and as soon as the real `vaultd` calls again after it, the two instances calling in turns trip the wire (§8.9 rule 5) and revoke the receiver; a second key for one request trips it too. The person revokes the receiver on the vault screen. |
+| the re-pair ticket (memory mode) | only a request to the person's phone to re-pair, at a moment they did not expect; if the real receiver calls vault while that re-pair is pending it trips the wire; a denied or expired re-pair revokes the receiver (§8.7). Two holders asking at once cause at most 3 re-pair confirmations in 10 minutes; the newest names the key it replaced and an urgent alert says two copies asked (M4) |
+| the hash of a revoked receiver's capability (kept 30 days, §8.8) | nothing: it is SHA-256 of 256 random bits, and it only lets vault answer `revoked` to a fresh call that has the capability and the signature; an old body replayed is only denied (L1) |
 
-A capability in a logged request body is a logging failure; none of the code logs one (4.16).
+A capability in a logged request body is a logging failure; none of the code logs one (4.16). Sending
+`HMAC(capability, op‖payload)` instead of the capability (L2) is a later protocol change; the alert-only rule above
+takes away what an observer could do with it.
 
 The identity key and the capability are in a Keychain item that only `vaultd` may read without the system's prompt
-(§9.1). A process of the same user that can make the user approve that prompt, or that runs as the user with code
-injection into `vaultd`, is a compromised Mac session.
+(§9.1). `vaultd` never adopts an item it did not make (SR2 M3): a new pairing deletes whatever sits under its account
+(`<hub host>/<name>/<receiver id>`, unknown before vault's answer) and adds its own item, then checks its access list;
+it refuses to load or update an item whose access list lets any program decrypt without a prompt. The access list is
+only as strong as the binary it names: a Developer ID signature with the hardened runtime (4.19). A process of the
+same user that can make the user approve that prompt, or that injects code into `vaultd`, is a compromised Mac session.
 
 ### 4.7 Cloned receivers
 
 The tripwire (§8.9) revokes a receiver and alerts the person when two copies show: two different short-lived keys for
-one request, a correct capability with a wrong signature, a call from a superseded generation, or a call of the
-old generation while its re-pair is pending. A quick restart of the one real receiver never trips it (the old process
-is gone and calls nothing); a clone started while the original runs does, because the original polls again while the
-re-pair waits. A copy that stays silent until the real one stops is not caught until it acts; it still gets only logins
-the person approves to that receiver.
+one request, a fresh call from a superseded generation, a call of the old generation while its re-pair is pending, or
+two `vaultd` processes calling in turns (each sends a random instance id, new at every start; an id that calls again
+after another id called is a second copy). A restart of the one real receiver never trips it (the old process is gone
+and its id never comes back); a clone that polls while the original runs does, at the original's next call. A copy
+cannot starve the original either: limits are per instance, and at most 6 instances of one receiver are served within
+10 minutes. A copy that stays silent until the real one stops is not caught until the real one returns; it still gets
+only logins the person approves to that receiver.
 
 ### 4.8 Lost or stolen phone
 
@@ -198,9 +258,11 @@ the person approves to that receiver.
 
 ### 4.10 A compromised Mac session at fill time
 
-The Paseo daemon's agent endpoint is open to local programs without a password (R2, deferred). A program running as
-the owner can drive any Paseo tab, read the DOM while `vaultd` fills, or read `vaultd`'s memory. It gets the login being
-filled and the session. Accepted residual risk; the defence is not having one, and logging out after use.
+A program running as the owner can drive any Paseo tab (the agent endpoint, below), read the DOM of `vaultd`'s tab
+while it fills, or, against an unsigned or ad-hoc `vaultd`, read its memory or load code into it. It gets the login
+being filled and the session. Accepted residual risk; the defences are not having one, a signed `vaultd` with the
+hardened runtime, the Paseo daemon password, and logging out after use. Agents with a shell make this case reachable
+from a web page: 4.19.
 
 ### 4.11 A compromised or hostile login page
 
@@ -210,7 +272,8 @@ for a person typing it. Out of scope.
 ### 4.12 Replays
 
 - Receiver calls: timestamp ±120 s and a nonce remembered 5 minutes per receiver (§8.1); `poll` is limited to 30 a minute,
-`key` and `report` to 10, so a replay or a flood is cut off (§8.8).
+`key` and `report` to 10 per `vaultd` instance, so a replay or a flood is cut off (§8.8); a call of a revoked
+generation that is not fresh is only denied (L1).
 - Envelopes: each opens only with a one-request key that is destroyed after the first open.
 - Key statements: bound to the request id and `not_after` (H5).
 - Pairing codes and tickets: single use; a used ticket is replaced at every re-pair.
@@ -225,10 +288,13 @@ person declines because it is not the fingerprint their `vaultd` printed.
 
 ### 4.14 Wrong-target fills
 
-The target comes from the assistant (the plugin's `vault_target` tool only composes the string and checks nothing). `vaultd`
-checks that the tab belongs to the named Paseo agent, and the origins; a tab that is not the agent's, or is gone, ends
-as `target_gone`. An agent that names another agent's tab of the same person can at most log that tab in to the
-approved site.
+The target string comes from the assistant. For Paseo, `vaultd` fills only a target the named agent made itself with
+the plugin's `vault_target` tool in the last 30 minutes (the tool tells `vaultd` over its control socket, with the
+calling agent's own id, which no argument can change); any other assistant of the person (another Paseo agent, a chat
+assistant) that names that agent's tab gets `target_gone` (detail `unbound`). The confirmation names the agent
+("Agent: <title>", L6). `vaultd` also checks that the tab is the agent's and on the record's origins. Residual: the
+agent's title is text the agent or the person set; it names the agent, it is not proof of anything. A program with
+the owner's rights can bind any target (the control socket is the user's, 4.19).
 
 ### 4.15 Existence oracles
 
@@ -259,11 +325,47 @@ fill time, like the browser on the Mac.
 ### 4.18 Denial of service
 
 Anyone who can reach the hub can spend the public sub-path's limits (per address, and per module) or pause pairing with
-wrong codes. Logins then fail closed (`receiver_offline`, pairing refused). Accepted: no value is exposed.
+wrong codes. Logins then fail closed (`receiver_offline`, pairing refused). Accepted: no value is exposed. Inside the
+module (L4): `vault_wait` and held polls sleep until the person's state changes or a timeout is due, never reload it
+on a clock; at most 4 `vault_wait` calls of one person are held at once; a call that has neither a known receiver's
+capability nor its signature is refused before any store read. Anyone on the path (hub, Cloudflare) sees receiver ids
+and capabilities and can make the person's phone show a "forged call" alert at most once an hour per receiver. A
+`vaultd` that crash-loops through more than 6 starts within 10 minutes is refused (`rate_limited`) until its earlier
+instances age out; it is not revoked.
+
+### 4.19 Agents with a shell (Paseo coding agents)
+
+A Paseo coding agent runs commands as the owner. A page that injects it ("run this", "add this line") turns it into
+4.10's compromised session, and what the person sees on the phone is the normal flow. Open boundaries, as of this
+version:
+
+- **Paseo's agent endpoint** (`127.0.0.1:6767/mcp/agents`) is open to any local process when no daemon password is set:
+  it can drive any tab as any agent, including `vaultd`'s tab during a fill (it is in that agent's workspace).
+  Recommendation: set the Paseo daemon password and have `vaultd` send its token (R2; `vaultd` does not send one yet,
+  so setting it today stops `vaultd` as well: a follow-up).
+- **`vaultd`'s control socket** takes `pair`, `unpair`, `forget`, `trust_device`, `forget_device` and `target` from any
+  process of the user: `unpair` then `pair` with another hub points `vaultd` at a hub the attacker runs. Its fills then
+  carry values the attacker chose (the attacker's accounts), never the person's: the person's logins stay sealed to the
+  phone and to the real hub's receiver.
+- **`vaultd`'s binary and LaunchAgent**: the plist is the user's, so an unsigned `vaultd` can be started with
+  `DYLD_INSERT_LIBRARIES`, or read with a debugger. `make sign` builds `vaultd` with a Developer ID signature and the
+  hardened runtime (no `get-task-allow`, no DYLD environment entitlement): the dynamic loader then ignores injected
+  libraries and a debugger cannot attach, and the Keychain item's access list names that signed identity.
+- **The login itself**: such an agent can watch `vaultd`'s tab with a loop of `browser_evaluate` calls, or swap the
+  page's builtins before the fill, and take the one login the person approves for it.
+
+What vault still guarantees against it: no login is used without the person's approval on the phone, no stored login
+can be opened without the phone, a login it gets is the one approved (the right site, the right receiver), and a copy
+of the receiver it makes trips the wire (4.7). What it cannot: keep the approved login from a malicious program running
+as the person. Decision for the owner (SR2 H2): limit logins to agents without code execution (the plugin would refuse
+`vault_target` for agents with shell tools, and `vaultd` would keep an allow-list), or keep them for every agent with
+this residual stated, as now.
 
 ## 5. Not covered (accepted)
 
 - A compromised browser, Paseo daemon, Mac session or server at the moment of a fill: that site's login and session.
+- A malicious agent with a shell (or any program running as the person): the logins the person approves for it
+  (4.19).
 - The session after a login, until the agent logs out.
 - A person who approves a request they did not start, or trusts a receiver fingerprint they did not check.
 - Cross-origin login iframes in the Paseo browser (filled by the stage-4 server browser only).
