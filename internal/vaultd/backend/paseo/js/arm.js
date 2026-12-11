@@ -185,14 +185,16 @@
         // The last word before the browser sends: a listener on the window runs after the page's own submit
         // handlers. A submission the page does not take over itself must still go to an allowed origin, by POST.
         const last = (e) => {
-          if (e.target !== sub.form || e.defaultPrevented) return;
+          if (e.target !== sub.form) return; // another form of the page: keep listening for ours
+          win.EventTarget.prototype.removeEventListener.call(win, 'submit', last);
+          if (e.defaultPrevented) return;
           const now = destination(sub.form, e.submitter || btn);
           if (now.ok && !now.get) return;
           e.preventDefault();
           wipe();
           put(now.ok ? 'no_submit' : 'wrong_site', { d: now.ok ? 'form_method' : 'form_action', l, p });
         };
-        B.listen.call(win, 'submit', last, { once: true });
+        B.listen.call(win, 'submit', last);
         put('submitted', { l, p });
         try {
           B.requestSubmit.call(sub.form, btn || undefined);
