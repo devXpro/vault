@@ -58,7 +58,7 @@ func toolErr(code string, args ...any) *ToolError {
 	case errReceiverOffline:
 		t = fmt.Sprintf("Receiver “%s” is offline. Ask the owner to start it, then try again.", args...)
 	case errTargetInvalid:
-		t = fmt.Sprintf("That target is not one receiver “%s” can use. Get the target from the vault target helper.", args...)
+		t = fmt.Sprintf("That target is not one receiver “%s” can use. Get the target from the Paseo tool vault_target.", args...)
 	case errBusy:
 		t = "Another login is already waiting on this tab or receiver. Wait for it with vault_wait first."
 	case errRateLimited:
