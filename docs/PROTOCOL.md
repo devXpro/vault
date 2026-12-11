@@ -123,7 +123,7 @@ Crypto (C2's, `pkg/contract/confirm`; none of it is reimplemented here):
 | Fingerprint | `confirm.Fingerprint(pub)`: SHA-256(65-byte key)[:10] in RFC 4648 base32 (A–Z, 2–7), shown `XXXX XXXX XXXX XXXX`. `vaultd`, vault's screen and the phone's trust step all call this one function; `vaultd` refuses a `pair` or `repair` answer whose fingerprint is not its key's. |
 | Key statement | `confirm.ReceiverKeyStatement(hub, "vault", rcv, pub, not_after, req)` = Tuple(`fh-receiver-key/v1`, hub, module, receiver id, the key (65 raw bytes), `not_after` in decimal, nonce), signed by the identity key. The nonce is the **request id**; the round is not in the statement (two rounds differ by the key itself). vault checks it with `confirm.Verify` before using the key and puts exactly the same fields in the confirm item's `bundle.receiver` (`id`, `name`, `identity`, `key`, `key_exp` = `not_after`, `key_nonce` = request id, `key_sig`); the phone runs `confirm.CheckReceiverKey`. The phone accepts a statement only when it has not expired and expires at most 1 h ahead. |
 | `hub` | The hub's public URL, `$HUB_ISSUER`, no trailing slash. Bound into every statement, bundle and envelope. vault tells `vaultd` the exact string in the pair answer (`hub`, §8.2); `vaultd` keeps it as the pairing's `issuer` and uses it for everything it signs or checks. The address typed at pairing is only used to reach the hub. |
-| Bundle | `dsealed.v1.<kid>.<b64url ct>`, at most 3072 characters. Plaintext `{"v":1,"values":{…},"bound":{…}}` (≤ 2048 bytes), padded to a multiple of 256. `values` holds every device-sealed field with a value (`login`, `password`); `bound` holds **every text field of the submission** (`site`, `alias`, `hint`), authenticated. Bound to hub, module, account, person, **form** and kid, so a bundle of one form or person cannot be used for another. |
+| Bundle | `dsealed.v2.<kid>.<b64url ct>.<b64url sig>`, at most 3072 characters. Plaintext `{"v":1,"values":{…},"bound":{…}}` (≤ 2048 bytes), padded to a multiple of 256. `values` holds every device-sealed field with a value (`login`, `password`); `bound` holds **every text field of the submission** (`site`, `alias`, `hint`), authenticated. Bound to hub, module, account, person, **form** and kid, so a bundle of one form or person cannot be used for another. `sig` (family-hub FX-M1) is made by the phone's own **bundle key** (never registered, never leaves the phone) over `confirm.BundleStatement` (the binding and the SHA-256 of the ciphertext): the phone opens only bundles it signed itself, so nobody who holds its public agree key (the hub, a module) can make it re-seal values of their own. The signature does not bind which record a bundle is stored under: vault binds that through `expect` (`site` and `alias`, §7.2). vault keeps the string byte for byte. |
 | Envelope | `fhenv.v1.<kid of the short-lived key>.<b64url ct>`, at most 6144 characters; plaintext JSON ≤ 4096 bytes. HPKE info binds hub, module, receiver id, kid and the confirm item id (`vault:<request id>`). The plaintext carries `values`, `bound`, `context`, `confirm`, `request`, `approved_at`, the device's signing key `device_pub` and its signature over all of it (H11). `confirm.OpenEnvelope` verifies the signature. |
 | Decision | The phone signs `Tuple(fh-confirm-decision/v1, request hash, state, reason, device key, decided_at ms, SHA-256(envelope))`; vault checks an approval with `confirm.VerifyAnswer`. Denials may be unsigned. |
 
@@ -141,6 +141,7 @@ Details of the envelope and the decision are in family-hub's `docs/CONTRACT.md` 
 | `origins` | vault (derived) | 1–5 origins |
 | `hint` | vault (encrypted at rest) | optional, at most 40 characters, typed by the person, e.g. `a•••@mail` or `work`. Shown on the screen and in the confirmation, **never** in an MCP answer |
 | `bundle` | vault, opaque | the device-sealed bundle of one form submission (§3): `login`, `password` sealed, `site`, `alias` and `hint` bound in (H1). The record also stores which form (`add` or `edit`) produced it: the confirm names that form. |
+| `bound` | vault (encrypted at rest) | the `alias` text the bundle carries bound in, exactly as the form sent it with the bundle. A rename keeps the bundle and so this text; every confirmation of the record expects it (§7.2). Empty only for a record saved before aliases were bound (its confirmations expect the site only) |
 | `device` | vault (not shown) | `confirm.BundleKID(bundle)`: the kid of the device key the bundle is sealed to (H9); only that device can approve |
 | `created_at`, `updated_at`, `last_used_at` | vault | |
 
@@ -179,7 +180,7 @@ Form `add` ("Add a login"), opened from the screen's document action "Add":
 | `site` | Website | text, bound into the bundle (H1), at most 512 bytes | `url` | yes |
 | `login` | Login | sealed to the device | `username` | yes |
 | `password` | Password | sealed to the device | `current-password` | yes |
-| `alias` | Short name | text, bound | — | no; default §4.3 |
+| `alias` | Short name | text, bound; every confirmation expects it (§7.2) | — | yes |
 | `hint` | Hint shown on your phone | text, bound, at most 40 characters | — | no |
 
 Form `edit` ("Change login"), opened from a record row's "Edit" action: the same fields for that record (H3: a form
@@ -188,7 +189,8 @@ opened from a row knows the row), none of them required. `alias` and `hint` are 
 - `site`, `login` and `password` all empty: only `alias` and `hint` change (a rename); the bundle stays.
 - Any of the three given: all three are required (`required` on the empty ones), and a new bundle replaces the old one
   (AutoFill makes `login` and `password` one tap). There is no way to keep a secret value without entering it: the
-  module cannot read the old bundle to merge it.
+  module cannot read the old bundle to merge it. The new bundle needs an `alias` to carry, as on `add` (it is
+  prefilled; cleared, the form is refused `required` on `alias`).
 
 The module cannot open a bundle, so it checks that a valid bundle is present (`confirm.ValidBundle`) and leaves it to
 the app to enforce `required` on the sealed fields; a password-only bundle is therefore possible and `vaultd` handles it
@@ -202,9 +204,20 @@ unreachable through the form.
 Field errors (C1's field-level refusal): `alias` `alias_taken` "Another login already has this name. Choose
 another.", `alias` `alias_invalid` "Use lowercase letters, digits, dots and dashes.", `site` `site_invalid` "Enter
 the website's address, e.g. https://example.com.", `site` `too_many_sites` "At most five addresses.", `login` /
-`password` `required` "Required.", form-level `too_many_records` "You have 500 logins, the most a person can keep."
-Editing with a new `login`/`password`/`site` removes the record from every receiver's `known` (the next use is picked
-again); a rename keeps it known. Absent `alias`/`hint` keep the old value; an empty `alias` means the default.
+`password` / `alias` `required` "Required.", form-level `too_many_records` "You have 500 logins, the most a person
+can keep." An `alias` with control or format characters (around the name too, e.g. a newline) is `alias_invalid`: the
+text travels as an `expect` value. Editing with a new `login`/`password`/`site` removes the record from every
+receiver's `known` (the next use is picked again); a rename keeps it known. In a rename, absent `alias`/`hint` keep the
+old value and an empty `alias` means the default (§4.3).
+
+**Why the alias is required (SR1/SR2 M1, FX-M1's follow-up).** The phone's bundle signature proves that a bundle is one
+the phone sealed, for this hub, module, account, person and form, but not which of the person's records it was saved
+as: whoever hands vault a bundle (the hub, at the form's POST) could hand over another authentic bundle of the same
+person and form. Every confirmation therefore expects the record's `site` **and** `alias` text, and the phone refuses a
+bundle that does not carry both bound (`mismatch`). That works only if every bundle carries an alias that no other
+bundle of the person carries: the app binds only text fields the person sent, so the alias is required whenever a
+bundle is saved, and an alias that a record's bundle carries stays taken (`alias_taken`) after a rename until that
+bundle is replaced or deleted.
 
 Delete: a row action "Delete" (destructive, with the question "Delete this login? Assistants can no longer use
 it."). It deletes the record, removes it from every receiver's `known`, and clears `recent` if it pointed there.
@@ -212,10 +225,12 @@ Open requests for it end as `failed` (`record_gone`).
 
 ### 4.3 Alias rules
 
-- Default: the **registrable domain** (eTLD+1, `golang.org/x/net/publicsuffix.EffectiveTLDPlusOne`) of the first
-  origin's host, lower-case, punycode for IDN. For an IP address or `localhost` the host itself (`127.0.0.1`).
-- Unique per person among their records. When the default is taken, the person MUST type one (`alias_taken` on the
-  `alias` field, the form stays open with the other values intact where C1 allows).
+- Typed by the person whenever a bundle is saved (§4.2). Default, only for a rename with the alias emptied: the
+  **registrable domain** (eTLD+1, `golang.org/x/net/publicsuffix.EffectiveTLDPlusOne`) of the first origin's host,
+  lower-case, punycode for IDN. For an IP address or `localhost` the host itself (`127.0.0.1`).
+- Unique per person among their records' aliases **and the aliases their bundles carry** (`bound`, §4.1); otherwise
+  `alias_taken` on the `alias` field (the form stays open with the other values intact where C1 allows). The alias is
+  stored trimmed of spaces; `bound` keeps the text as sent.
 - The syntax of §3; `recent` is refused (`alias_invalid`).
 - An alias is renamed only through `edit`. Receivers know records by id, so a rename keeps them known.
 
@@ -380,13 +395,33 @@ held at once, a fifth gets `rate_limited` (L4).
 
 `<code>` in `failed` is one of the fixed codes of §9.7 (`backend_unavailable`, `timeout`, `envelope_invalid`,
 `record_gone`, `receiver_revoked`, `no_report`, `internal`), or one of the phone's failure reasons (`mismatch`,
-`receiver_changed`, `receiver_key`, `open`, `too_large`, see §7.2 step 4). A `request_id` that is unknown, malformed, of another
+`receiver_changed`, `receiver_key`, `open`, `too_large`, see §7.2 step 4). `failed` with code
+`too_many_confirmations` (the person's confirmation budget, §6.4) has its own text: `The owner's phone already got the
+most approval requests the Family Hub sends in 10 minutes. Nothing was sent to the phone. Wait a few minutes and try
+again.` A `request_id` that is unknown, malformed, of another
 person, or older than 24 h: error `request_unknown`. Terminal statuses are kept 24 h.
 
 ### 6.4 Limits
 
 Per person: at most 3 open requests; at most 20 `vault_login` calls in 10 minutes; one open request per target.
 Per receiver: at most 2 open requests. A pick or confirm in flight counts as open.
+
+**Confirmation budget.** The hub takes at most 6 confirmations per person and module in 10 minutes
+(`contract.ConfirmMaxPer10Min`, family-hub FX-H) and refuses the next `rate_limited`. vault writes at most that many
+for a person (logins, reveals and re-pairs together) and counts each for 11 minutes, a minute more than the hub, for
+the time it waits in the outbox and for the two clocks. With the budget spent:
+
+- `vault_login` answers `rate_limited` with the wait: `The owner's phone already got the most approval requests the
+  Family Hub sends in 10 minutes. Try again in <n> min.`;
+- a request whose confirmation comes due (direct, or after a pick) ends `failed`/`too_many_confirmations` and nothing
+  is written;
+- `vault_reveal` sends nothing (the same answer as always), and the screen's **Show** is refused `rate_limited`;
+- a re-pair call gets `429` with `Retry-After` until the budget has room (§8.7); `vaultd` waits that long.
+
+The hub may still refuse (it counts at the moment it takes an item, and vault's budget is lost with its state): a
+login's confirmation refused `rate_limited` ends `failed`/`too_many_confirmations` as well. The hub's other limit, 5
+confirmations open at once per person and module, is reached only by 3 open logins with 2 reveals and a re-pair inside
+the same 2 minutes; it ends the same way.
 
 ### 6.5 `vault_reveal`
 
@@ -396,8 +431,9 @@ not see it.`
 
 When the record exists: vault writes a `confirm` with the **show** request (H8) for the record's bundle: the phone,
 after Face ID, shows the opened `login` and `password` for 30 seconds and returns nothing to anyone. When it does not:
-an ordinary alert to the person, `No login named “bank.example” to show.` Rate: 5 per person in 10 minutes (then the
-same answer, nothing sent). The screen's row action **Show** does the same for that row.
+an ordinary alert to the person, `No login named “bank.example” to show.` Rate: 5 per person in 10 minutes, and the
+confirmation budget (§6.4) (then the same answer, nothing sent). The screen's row action **Show** does the same for
+that row (refused `rate_limited` past either limit).
 
 ### 6.6 Errors
 
@@ -408,7 +444,7 @@ same answer, nothing sent). The screen's row action **Show** does the same for t
 | `receiver_offline` | `Receiver “<receiver>” is offline. Ask the owner to start it, then try again.` |
 | `target_invalid` | `That target is not one receiver “<receiver>” can use. Get the target from the Paseo tool vault_target.` |
 | `busy` | `Another login is already waiting on this tab or receiver. Wait for it with vault_wait first.` |
-| `rate_limited` | `Too many login requests. Wait a few minutes and try again.` (`vault_login`); `Too many vault_wait calls at once. Wait for the ones already running.` (`vault_wait`, §6.3) |
+| `rate_limited` | `Too many login requests. Wait a few minutes and try again.` (`vault_login`); `The owner's phone already got the most approval requests the Family Hub sends in 10 minutes. Try again in <n> min.` (`vault_login`, the confirmation budget, §6.4); `Too many vault_wait calls at once. Wait for the ones already running.` (`vault_wait`, §6.3) |
 | `request_unknown` | `No such login request.` |
 
 ## 7. Login requests
@@ -448,25 +484,31 @@ A request ends at its own deadline (not at the next sweep) and is kept 24 h afte
 2. The receiver publishes a short-lived key for this request (§8.6). vault checks the key statement's signature with
    the receiver's identity key, the nonce (= request id), `not_after` (now + 3 to 5 min), and the tripwire (§8.9).
 3. vault writes a `confirm` outbox item (C2) **in the same write** as the state change to `confirming`, and checks it
-   with `confirm.CheckItem` before it is written:
-   - `id` `vault:<request id>`; `kind` `confirm`; `requires` `device`; `expires_at` now + 2 min; `code` the request's
-     code (4 digits);
+   with `confirm.CheckItem` before it is written; with the person's confirmation budget spent (§6.4) it writes nothing
+   and the request ends `failed`/`too_many_confirmations`:
+   - `id` `vault:<request id>`; `kind` `confirm`; `requires` `device`; `created_at` now (vault's clock: the hub refuses
+     an item more than 60 s ahead of its own, `invalid`, so the module's host keeps NTP time); `expires_at` now +
+     2 min; `code` the request's code (4 digits);
    - `title` `Log in to <alias>?`; `lines` `Site: <first origin>`, `Receiver: <name>`, `Agent: <label>` (when the
      round-2 key carried a `label`, §8.6), `Login: <hint>` (when set),
      `Asked by: Claude|ChatGPT|an app|an assistant` (from the identity's client);
    - `bundle`: `form` the form that produced the record's bundle (`add` or `edit`); `value` the record's bundle, byte
      for byte as the form brought it (vault never opens or re-encodes a bundle, so whatever the phone put in it, its
      FX-M1 signature included, reaches the phone unchanged);
-     `expect` `{"site": "<the site text exactly as the form sent it>"}` (H4: the phone compares the bound text
-     byte for byte); `receiver` `{id, name, identity, key, key_exp, key_nonce, key_sig}` (the §3 key statement, with
+     `expect` `{"site": "<the site text exactly as the form sent it>", "alias": "<the record's bound alias>"}` (H4:
+     the phone compares the bound text byte for byte, and fails `mismatch` on a bundle of another record, §4.2; the
+     sheet shows both under "Checked"; `alias` is the text the bundle carries, which a rename does not change, so
+     after a rename the title's alias and the checked one differ until the record is saved with a new bundle; a
+     record saved before aliases were bound has the site only); `receiver` `{id, name, identity, key, key_exp, key_nonce, key_sig}` (the §3 key statement, with
      `key_nonce` = the request id); `context` (below).
 4. The hub's result (`POST /hub/v1/notify/result`) for `vault:<request id>`:
    - `approved` + envelope: vault checks the answer with `confirm.VerifyAnswer` (a forged approval fails the request
      `internal`), stores the envelope, sets `approved`, wakes the poll with `envelope`;
    - `denied` → `denied`; `expired` → `expired`; `no_devices` (H10) → `no_device`;
    - `failed` with the reason `mismatch`, `receiver_changed`, `receiver_key`, `open` or `too_large` → `failed` with
-     that reason as the code (visible in `vault_wait`'s sentence); any other `failed` or `refused` → `failed`
-     (`internal`), the hub's reason logged without content.
+     that reason as the code (visible in `vault_wait`'s sentence); `refused` `rate_limited` (the hub's own
+     confirmation limits, §6.4) → `failed` (`too_many_confirmations`); any other `failed` or `refused` → `failed`
+     (`internal`), the hub's reason logged without content (`refused` `invalid` with a hint to check the clock).
    Repeats are ignored, and so is any result for a request that is not waiting for one. On `denied`, `expired` and
    every failure vault sends `cancel` to the receiver so it destroys the key.
 5. When the request reaches `done` or `needs_code`, the record joins the receiver's `known` (direct ones are already
@@ -482,8 +524,8 @@ the envelope and shows it nowhere):
 `exp` = the confirm's `expires_at` + 60 s (the latest moment the envelope may be taken, §7.1). `vaultd` checks every
 field (§9.5). vault's JSON is ASCII by construction (aliases, ids and targets are ASCII).
 
-**Other confirmations.** *Show* (`vault:show:<random>`): the record's bundle with `bundle.show` 30 (H8) and the site as
-`expect`; nothing returns. *Re-pair* (`vault:rp:<random>`): no bundle, 5 min, lines show the new key's fingerprint
+**Other confirmations.** *Show* (`vault:show:<random>`): the record's bundle with `bundle.show` 30 (H8) and the site
+and the bound alias as `expect`; nothing returns. *Re-pair* (`vault:rp:<random>`): no bundle, 5 min, lines show the new key's fingerprint
 (§8.7). **Alerts**: a pick (`vault:pick:<request id>`, urgent unless another pick of the person is waiting, L5), a
 tripwire (`vault:trip:<receiver id>`, urgent), a replaced re-pair (`vault:rpx:<random>`, urgent, §8.7), a forged call
 (`vault:capsig:<random>`, at most one an hour per receiver, §8.9) and a
@@ -667,7 +709,9 @@ with no waiting period.
    confirmation on its own wake-ups (M4). A second `repair` with a different new key while one is pending replaces the
    pending one (its confirm leaves the outbox if it was not taken yet): the new confirmation names the replaced key
    (`It replaced a request with key <fingerprint>: two copies may be running.`) and an urgent alert says two copies
-   asked. One ticket causes at most 3 re-pair confirmations in 10 minutes (then `429`).
+   asked. One ticket causes at most 3 re-pair confirmations in 10 minutes (then `429`). A re-pair confirmation counts
+   against the person's confirmation budget (§6.4): while it is spent, the call that would ask gets `429` with
+   `Retry-After` until it has room, and nothing is asked.
 3. vault writes a `confirm` without a bundle (H7) to the person: title `Re-pair <name>?`, lines `It restarted and has a
    new key.`, `Key <fingerprint>` (the newest key), the replaced key's line when there is one, `Approve only if you
    expect this.`, `requires: device`, 5 minutes. The screen shows
@@ -679,7 +723,9 @@ with no waiting period.
    generation's first authenticated call, which also clears the old ticket). `vaultd` writes the new ticket (replacing
    the old file) and goes on; the `issuer` carries over.
 5. Denied or expired → the old receiver is revoked (a ticket used without the person's yes is a sign of theft);
-   `repair` answers `denied`. `vaultd` stops and asks for a new pairing.
+   `repair` answers `denied`. `vaultd` stops and asks for a new pairing. Refused `rate_limited` by the hub → nobody
+   decided (the confirmation never reached the person): the pending re-pair is dropped, nothing is revoked, and the
+   receiver's next `repair` call asks again.
 
 A ticket is useless alone: it can only ask the person, at a moment they did not expect, and it trips the wire while the
 real receiver runs (§8.9, rule 4). A quick restart of the one real receiver never trips it: the old process is gone and
@@ -1082,8 +1128,13 @@ As delivered by C1/C2 (the contract wins over the table above where they differ)
 - **H5**: the statement also binds the hub URL, and the nonce is the module's `key_nonce`; there is no separate kid
   (it is derived from the key); the layout is C2's Tuple (§3).
 - **H6**: the fingerprint is `confirm.Fingerprint` (§3).
+- **H1** (FX-M1): a bundle is signed by the phone's own bundle key (`dsealed.v2.…`, §3); the phone opens only the
+  bundles it signed, and vault's `expect` binds the record (§7.2).
 - **H12**: a `confirm` may live up to 15 minutes (vault uses 2, and 5 for a re-pair); `context` is printable ASCII
-  only; at most 5 confirms open and 20 per 10 minutes per person and module; a 4-digit `code` is allowed.
+  only; at most 5 confirms open and **6** per 10 minutes per person and module (FX-H; vault keeps under it with its
+  own budget, §6.4), the first 3 of an hour time-sensitive; `created_at` at most 60 s ahead of the hub's clock and
+  `expires_at` at most 15 minutes and 60 s ahead; a 4-digit `code` is allowed. The person may mute a module's
+  confirmations: they are still taken and wait in the app's list, so vault sees no difference.
 - **H2, H3, H13, H14** are C1's forms: `seal: device` only in a form's fields, row-opened forms, `autocomplete`.
 
 ## 13. Live checks
@@ -1113,3 +1164,9 @@ module). What only the live system can show, to be checked by the coordinator (s
 7. The plugin on a real Paseo (installing from a tag with `--ref`, the hook on open agents, `vault_target` binding a
    target and the agent's title reaching the phone's confirmation).
 8. When the Paseo daemon gets a password (THREATS 4.19): how `vaultd` gets a token for the agent MCP endpoint.
+9. The real app and the alias (§4.2, §7.2): the add form does not send without a Short name; the text the app binds is
+   the text it posts in `values` (no trimming of one but not the other), so a login confirmation passes `expect` and
+   shows `site` and `alias` under "Checked"; after a rename, the sheet's checked alias is the old one; a bundle of a
+   second login of the same site, put in the first one's place in the store, is refused `mismatch` on the phone.
+10. The hub's confirmation limits against vault's budget (§6.4): seven logins in ten minutes on the real hub end the
+    seventh `too_many_confirmations` with nothing pushed; a re-pair while the budget is spent waits and then asks.

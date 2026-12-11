@@ -150,7 +150,10 @@ Every use asks the phone (R4), so people learn to tap "Approve".
   assistant chose.
 - First use of a login with a receiver needs an explicit pick on the screen, then the approval (§7.3); a new receiver
   needs the separate trust step with its fingerprint (H6).
-- Limits: 3 open requests and 20 requests in 10 minutes per person; one per tab. Only one pick alert at a time pushes
+- Limits: 3 open requests and 20 requests in 10 minutes per person; one per tab; at most 6 confirmations (logins,
+  reveals and re-pairs) per person in 10 minutes, the hub's own limit (FX-H), which vault keeps under itself
+  (PROTOCOL §6.4). Only the first 3 of an hour break through Focus, and the person can mute vault's confirmations in
+  the app (they still wait in its list). Only one pick alert at a time pushes
   urgently; while it waits, further picks arrive quietly and on the screen (L5). The alerts quote what the assistant
   asked for (an alias or a site, at most 64 characters): text an assistant chose, shown as a quotation.
 - The confirmation names the agent the tab belongs to ("Agent: <title>", from the Paseo plugin's `vault_target`),
@@ -168,7 +171,10 @@ vault holds metadata and ciphertext. It can:
 - **refuse service** or lie to assistants about statuses (availability; accepted);
 - **spam** the phone with confirmations (the hub's confirm limits cap it; the person can switch the module off);
 - **swap records**: ask the phone to re-seal record B while the assistant asked for A. The envelope then holds B's site,
-  and `vaultd` fills it only on B's origins; the phone shows B's verified site. No value leaves its site.
+  and `vaultd` fills it only on B's origins. A lying vault writes the `expect` too, so the phone cannot refuse this,
+  but the sheet shows B's site **and alias** under "Checked", read from B's bundle itself (the phone fails `mismatch`
+  on any other expected text): the person sees which login is asked for, whatever the title says. No value leaves
+  its site.
 - **pair a receiver of its own** and ask the phone to re-seal to it: the phone asks "Trust receiver X, key …?" (H6)
   with a fingerprint the person never saw printed by their own `vaultd`. This is the one decision that protects every
   later login: **trust a receiver only right after pairing it yourself, and only when the fingerprints match**.
@@ -187,10 +193,10 @@ vault holds metadata and ciphertext. It can:
   (`envelope_invalid`, the refused fingerprint shown, the pins marked suspect), and "Replace" keeps only the real phone
   (L3).
 - **seal a bundle of its own** from the phone's public agree key (SR2 M1): the phone opens it and re-seals values the
-  module chose, behind a normal-looking approval, and the device pin does not help (the real phone signs). The fix is
-  the hub's authenticated bundles (a phone-local signature checked before opening, family-hub FX-M1); vault stores and
-  forwards bundles byte for byte, so the signature reaches the phone unchanged. Until it ships, the pin is no defence
-  against values the module chose.
+  module chose, behind a normal-looking approval, and the device pin does not help (the real phone signs). Fixed by
+  the hub's authenticated bundles (`dsealed.v2`, family-hub FX-M1, vendored since VV1): the phone signs every bundle
+  with a bundle key that never leaves it and refuses, before Face ID, any bundle it did not sign; vault stores and
+  forwards bundles byte for byte, so the signature reaches the phone unchanged.
 - **change the target** in the context to another tab of the same Paseo: `vaultd` fills a Paseo target only when that
   agent made it with `vault_target` in the last 30 minutes, checks that the tab is the agent's (in the workspace Paseo
   reports for it) and on the record's origin, and the confirmation names the agent; the harm is a login in another tab
@@ -209,6 +215,19 @@ Everything of 4.4, plus:
 - It could register a fake device key for the person: the app seals bundles to its own Secure Enclave key, never to a
   key the hub names, so new records are not redirected. A confirm routed to the fake device gets no envelope that the
   receiver accepts (H11, pinned device keys).
+- It could seal a bundle of its own to the phone's public agree key: the phone refuses a bundle its own bundle key did
+  not sign (FX-M1, see 4.4).
+- It could **swap authentic bundles**: when the person saves login A, hand vault another bundle the phone really made
+  for the same person and form (login B of the same site, saved earlier), so that a later approval of "A" logs the
+  agent in as B. The signature cannot tell (it binds the person and the form, not the record), and the hub cannot
+  change a confirmation's `expect` without the module's `confirm.VerifyAnswer` refusing the answer. So every
+  confirmation expects the record's `site` and `alias` as the form sent them, and the phone fails `mismatch` on a
+  bundle that does not carry both (PROTOCOL §4.2, §7.2): every bundle carries an alias (required whenever a bundle is
+  saved) that no other bundle of the person carries (an alias a bundle carries stays taken after a rename).
+  Residual: a bundle of the **same** alias, site and form saved earlier can still be handed over, e.g. the old
+  password of a login saved again, or a deleted login re-added under the same name for another account of the same
+  site. The harm is a login to the person's own older or other account on that site; nothing leaves the site. A
+  record saved before aliases were bound expects its site only.
 
 ### 4.6 Stolen capability, identity key or ticket
 
@@ -331,7 +350,11 @@ on a clock; at most 4 `vault_wait` calls of one person are held at once; a call 
 capability nor its signature is refused before any store read. Anyone on the path (hub, Cloudflare) sees receiver ids
 and capabilities and can make the person's phone show a "forged call" alert at most once an hour per receiver. A
 `vaultd` that crash-loops through more than 6 starts within 10 minutes is refused (`rate_limited`) until its earlier
-instances age out; it is not revoked.
+instances age out; it is not revoked. An assistant of the person (or one misled by a page) can spend the person's
+confirmation budget (6 in 10 minutes, the hub's limit, PROTOCOL §6.4) with logins or reveals: further logins then end
+`too_many_confirmations` and a re-pair of a restarted memory-mode `vaultd` waits, for at most 11 minutes. A re-pair
+the hub refused `rate_limited` revokes nothing (nobody decided). Accepted: nothing is exposed, and the person sees
+every one of those confirmations.
 
 ### 4.19 Agents with a shell (Paseo coding agents)
 
