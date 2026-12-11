@@ -1,0 +1,72 @@
+// Package backend is the interface between vaultd and the thing that fills a login form (docs/PROTOCOL.md §9.6): a
+// Paseo browser tab on the Mac, later a browser module's fill API on the server.
+package backend
+
+import (
+	"context"
+	"strings"
+	"time"
+)
+
+// Outcome is a fill's result as vaultd reports it (§9.7).
+type Outcome string
+
+// Outcomes of a fill, and of an envelope that never reached a backend.
+const (
+	Done               Outcome = "done"
+	NeedsCode          Outcome = "needs_code"
+	Rejected           Outcome = "rejected"
+	WrongSite          Outcome = "wrong_site"
+	NoLoginForm        Outcome = "no_login_form"
+	TargetGone         Outcome = "target_gone"
+	BackendUnavailable Outcome = "backend_unavailable"
+	Timeout            Outcome = "timeout"
+	EnvelopeInvalid    Outcome = "envelope_invalid"
+)
+
+// MaxFill is the longest a fill may take.
+const MaxFill = 30 * time.Second
+
+// Fields are the values of one login. The caller owns them and wipes them after Fill returns.
+type Fields struct {
+	Login    []byte // may be empty for a password-only form
+	Password []byte
+}
+
+// Wipe overwrites the values.
+func (f *Fields) Wipe() {
+	clear(f.Login)
+	clear(f.Password)
+	f.Login, f.Password = nil, nil
+}
+
+// FillRequest is one fill.
+type FillRequest struct {
+	Target   string    // the full target string, e.g. "paseo:ag_123/tab_456"
+	Origins  []string  // allowed origins, from the opened bundle (never from vault's text)
+	Fields   Fields    // owned by the caller, wiped by the caller after Fill returns
+	Deadline time.Time // at most MaxFill ahead
+}
+
+// FillResult is what a fill gives back: never a value, a URL or page text.
+type FillResult struct {
+	Outcome Outcome
+	Detail  string // a short code (^[a-z_]{1,32}$) for logs and the report
+}
+
+// Backend fills a login form. It MUST NOT log, store or return a value, and MUST fill only a document whose origin,
+// and whose top-level page's origin, are in Origins, checked inside the page at the moment of filling.
+type Backend interface {
+	Prefix() string                 // "paseo", "browser"
+	ValidTarget(target string) bool // syntax only, no I/O
+	Fill(ctx context.Context, req FillRequest) FillResult
+}
+
+// Prefix is the backend prefix of a target ("paseo" of "paseo:ag_1/tab_2"), "" when it has none.
+func Prefix(target string) string {
+	p, _, ok := strings.Cut(target, ":")
+	if !ok {
+		return ""
+	}
+	return p
+}
