@@ -1,0 +1,373 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/devXpro/family-hub/pkg/contract"
+	"github.com/devXpro/family-hub/pkg/contract/confirm"
+
+	"github.com/devXpro/vault/internal/crypt"
+	"github.com/devXpro/vault/internal/store"
+	"github.com/devXpro/vault/internal/wire"
+)
+
+const hub = "https://hub.example.com"
+
+// clock is a settable clock.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// syncBuf is a log sink the test reads.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+type env struct {
+	t     *testing.T
+	ctx   context.Context
+	svc   *Service
+	store *store.Memory
+	clock *clock
+	logs  *syncBuf
+	alice Caller
+	phone *phone
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	clk := &clock{t: time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)}
+	logs := &syncBuf{}
+	st := store.NewMemory()
+	svc, err := New(Config{Store: st, KEK: crypt.NewDataKey(), Hub: hub, Now: clk.now,
+		Log: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &env{t: t, ctx: context.Background(), svc: svc, store: st, clock: clk, logs: logs,
+		alice: Caller{Acc: "acc_family", Sub: "per_alice", Client: "claude"}, phone: newPhone(t)}
+}
+
+// state is the person's state as stored.
+func (e *env) state(c Caller) *State {
+	e.t.Helper()
+	st, err := e.svc.view(e.ctx, c.Acc, c.Sub)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return &st
+}
+
+// phone plays the person's iPhone: its device keys, the bundles it seals, its answers.
+type phone struct {
+	t     *testing.T
+	agree *ecdh.PrivateKey
+	sign  *ecdsa.PrivateKey
+}
+
+func newPhone(t *testing.T) *phone {
+	agree, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &phone{t: t, agree: agree, sign: sign}
+}
+
+// bundle seals a login and a password for a form, with the submission's text fields bound in, as the app does.
+func (p *phone) bundle(c Caller, form string, values map[string]string, login, password string) string {
+	p.t.Helper()
+	bound := map[string]string{}
+	for k, v := range values {
+		if v != "" {
+			bound[k] = v
+		}
+	}
+	b, err := confirm.SealBundle(p.agree.PublicKey().Bytes(), confirm.Bundle{V: 1,
+		Values: map[string]string{"login": login, "password": password}, Bound: bound}, hub, wire.Module, c.Acc, c.Sub, form)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return b
+}
+
+// approve does what the phone does after Face ID for a confirmation with a receiver: it opens the bundle, checks
+// expect and the receiver's key, seals the envelope and signs the decision.
+func (p *phone) approve(item contract.OutboxItem, now time.Time) contract.NotifyResult {
+	p.t.Helper()
+	if err := confirm.CheckItem(item); err != nil {
+		p.t.Fatalf("the item breaks the contract: %v", err)
+	}
+	b, err := confirm.OpenBundle(p.agree, item.Bundle.Value, hub, wire.Module, item.Account, item.Person, item.Bundle.Form)
+	if err != nil {
+		p.t.Fatalf("the bundle does not open: %v", err)
+	}
+	if !confirm.CheckExpect(b, item.Bundle.Expect) {
+		p.t.Fatal("expect does not hold")
+	}
+	_, key, err := confirm.CheckReceiverKey(hub, wire.Module, *item.Bundle.Receiver, now)
+	if err != nil {
+		p.t.Fatalf("the receiver key does not check: %v", err)
+	}
+	req := confirm.RequestHash(hub, wire.Module, item)
+	ms := now.UnixMilli()
+	env, err := confirm.SealEnvelope(p.sign, key, confirm.Envelope{V: 1, Confirm: item.ID, Request: confirm.Encode(req),
+		Context: item.Bundle.Context, Values: b.Values, Bound: b.Bound, ApprovedAt: ms}, hub, wire.Module,
+		item.Bundle.Receiver.ID)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return p.decide(item, contract.ResultApproved, "", env, now)
+}
+
+// decide signs a decision without an envelope (a denial, a failure, a re-pair approval).
+func (p *phone) decide(item contract.OutboxItem, state, reason, env string, now time.Time) contract.NotifyResult {
+	pub := confirm.PublicKey(p.sign)
+	req := confirm.RequestHash(hub, wire.Module, item)
+	d := confirm.Decision{Request: req, Decision: state, Reason: reason, DeviceKey: confirm.KID(pub),
+		DecidedAt: now.UnixMilli(), Envelope: env}
+	sig, err := confirm.Sign(p.sign, d.Statement())
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return contract.NotifyResult{ID: item.ID, State: state, Reason: reason, Device: "iPhone",
+		At: now.UTC().Format(time.RFC3339), Confirm: &contract.ConfirmAnswer{Via: contract.ViaDevice,
+			DecidedAt: d.DecidedAt, DeviceKey: d.DeviceKey, DevicePub: confirm.Encode(pub),
+			Request: confirm.Encode(req), Sig: confirm.Encode(sig), Envelope: env}}
+}
+
+// receiver plays vaultd.
+type receiver struct {
+	e        *env
+	identity *ecdsa.PrivateKey
+	rcv, cap string
+	ticket   string
+	keys     map[string]*ecdh.PrivateKey // req/round -> short-lived key
+}
+
+func (e *env) newReceiver() *receiver {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return &receiver{e: e, identity: k, keys: map[string]*ecdh.PrivateKey{}}
+}
+
+func (r *receiver) pub() string { return confirm.Encode(confirm.PublicKey(r.identity)) }
+
+func (r *receiver) common() wire.Common {
+	return wire.Common{Rcv: r.rcv, Cap: r.cap, TS: r.e.clock.now().Unix(), N: wire.Nonce()}
+}
+
+// call signs payload for op with the receiver's identity key and sends it.
+func (r *receiver) call(op string, payload any) (any, error) {
+	r.e.t.Helper()
+	return r.callAs(r.identity, op, payload)
+}
+
+func (r *receiver) callAs(k *ecdsa.PrivateKey, op string, payload any) (any, error) {
+	r.e.t.Helper()
+	b, err := wire.Sign(k, op, payload)
+	if err != nil {
+		r.e.t.Fatal(err)
+	}
+	raw, _ := json.Marshal(b)
+	return r.e.svc.Receive(r.e.ctx, op, raw)
+}
+
+// pair pairs the receiver with a pairing code the person makes on the screen.
+func (r *receiver) pair(c Caller, name, mode string) {
+	r.e.t.Helper()
+	code := r.e.pairingCode(c)
+	res, err := r.call(wire.OpPair, wire.Pair{Code: code, Name: name, Pub: r.pub(), Backends: []string{"paseo"},
+		Mode: mode, TS: r.e.clock.now().Unix(), N: wire.Nonce()})
+	if err != nil {
+		r.e.t.Fatalf("pair: %v", err)
+	}
+	a := res.(wire.PairAnswer)
+	if a.Fingerprint != confirm.Fingerprint(confirm.PublicKey(r.identity)) || a.Hub != hub {
+		r.e.t.Fatal("the fingerprint is not the receiver's, or the hub is not HUB_ISSUER")
+	}
+	r.rcv, r.cap, r.ticket = a.Rcv, a.Cap, a.Ticket
+}
+
+// poll polls once without waiting.
+func (r *receiver) poll() []wire.Event {
+	r.e.t.Helper()
+	res, err := r.call(wire.OpPoll, wire.Poll{Common: r.common()})
+	if err != nil {
+		r.e.t.Fatalf("poll: %v", err)
+	}
+	return res.(wire.PollAnswer).Events
+}
+
+// publish makes and publishes a short-lived key for a request and round.
+func (r *receiver) publish(req string, round int, notAfter int64) error {
+	r.e.t.Helper()
+	k, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		r.e.t.Fatal(err)
+	}
+	r.keys[req+"/"+strconv.Itoa(round)] = k
+	return r.publishKey(req, round, k.PublicKey().Bytes(), notAfter)
+}
+
+func (r *receiver) publishKey(req string, round int, pub []byte, notAfter int64) error {
+	sig, err := confirm.Sign(r.identity, confirm.ReceiverKeyStatement(hub, wire.Module, r.rcv, pub, notAfter, req))
+	if err != nil {
+		r.e.t.Fatal(err)
+	}
+	_, err = r.call(wire.OpKey, wire.Key{Common: r.common(), Req: req, Round: round, Kid: confirm.KID(pub),
+		Pub: confirm.Encode(pub), NotAfter: notAfter, Sig: confirm.Encode(sig)})
+	return err
+}
+
+// answer publishes a key for every key_needed event.
+func (r *receiver) answer(events []wire.Event) {
+	r.e.t.Helper()
+	for _, ev := range events {
+		if ev.Type == wire.EventKeyNeeded {
+			if err := r.publish(ev.Req, ev.Round, ev.NotAfter); err != nil {
+				r.e.t.Fatalf("key: %v", err)
+			}
+		}
+	}
+}
+
+func (r *receiver) report(req, outcome string) {
+	r.e.t.Helper()
+	if _, err := r.call(wire.OpReport, wire.Report{Common: r.common(), Req: req, Outcome: outcome}); err != nil {
+		r.e.t.Fatalf("report: %v", err)
+	}
+}
+
+// pairingCode taps Pair on the screen and reads the code.
+func (e *env) pairingCode(c Caller) string {
+	e.t.Helper()
+	if _, err := e.svc.TabAction(e.ctx, c, contract.TabActionRequest{Action: actPair}); err != nil {
+		e.t.Fatal(err)
+	}
+	return e.state(c).Pairing.Code
+}
+
+// addRecord adds a record through the add form, as the iPhone app sends it.
+func (e *env) addRecord(c Caller, site, alias, login, password string) contract.TabActionResult {
+	e.t.Helper()
+	res, err := e.submitAdd(c, site, alias, login, password)
+	if err != nil {
+		e.t.Fatalf("add: %v", err)
+	}
+	return res
+}
+
+func (e *env) submitAdd(c Caller, site, alias, login, password string) (contract.TabActionResult, error) {
+	values := map[string]string{"site": site, "alias": alias, "hint": ""}
+	return e.svc.FormPost(e.ctx, c, formAdd, contract.FormRequest{Values: values, Action: formAdd,
+		Bundle: e.phone.bundle(c, formAdd, values, login, password)})
+}
+
+// outbox is the outbox as the hub reads it.
+func (e *env) outbox() []contract.OutboxItem {
+	e.t.Helper()
+	items, err := e.svc.Outbox().Pending(e.ctx, 100)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return items
+}
+
+func (e *env) item(id string) contract.OutboxItem {
+	e.t.Helper()
+	for _, it := range e.outbox() {
+		if it.ID == id {
+			return it
+		}
+	}
+	e.t.Fatalf("no outbox item %s", id)
+	return contract.OutboxItem{}
+}
+
+func (e *env) login(c Caller, in LoginIn) (string, string) {
+	e.t.Helper()
+	res, err := e.svc.Login(e.ctx, c, in)
+	if err != nil {
+		e.t.Fatalf("login: %v", err)
+	}
+	d := res.Data.(map[string]string)
+	return d["request_id"], d["code"]
+}
+
+func (e *env) wait(c Caller, id string) map[string]string {
+	e.t.Helper()
+	zero := 0
+	res, err := e.svc.Wait(e.ctx, c, id, &zero)
+	if err != nil {
+		e.t.Fatalf("wait: %v", err)
+	}
+	return res.Data.(map[string]string)
+}
+
+func toolCode(err error) string {
+	var te *ToolError
+	if errors.As(err, &te) {
+		return te.Code
+	}
+	return ""
+}
+
+func apiCode(err error) string {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return ae.Code
+	}
+	return ""
+}
+
+func refusalCode(err error) string {
+	var r *Refusal
+	if errors.As(err, &r) {
+		return r.Code
+	}
+	return ""
+}

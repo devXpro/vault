@@ -1,0 +1,598 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/devXpro/family-hub/pkg/contract"
+	"github.com/devXpro/family-hub/pkg/contract/confirm"
+
+	"github.com/devXpro/vault/internal/origin"
+	"github.com/devXpro/vault/internal/wire"
+)
+
+// aliasRecent names the record the person marked last (R4); no record may take it as its alias.
+const aliasRecent = "recent"
+
+var (
+	reAlias  = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$`)
+	reTarget = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._:/-]{1,200}$`)
+)
+
+// Limits of login requests and reveals (PROTOCOL §6.4, §6.5).
+const (
+	maxOpenPerson   = 3
+	maxOpenReceiver = 2
+	maxLogins       = 20 // vault_login calls per person in limitWindow
+	maxShows        = 5  // reveals per person in limitWindow
+	maxSiteArg      = 2048
+	showSeconds     = 30
+)
+
+// ToolResult is a tool's answer: the sentence the assistant reads and the structured content.
+type ToolResult struct {
+	Text string
+	Data any
+}
+
+// LoginIn is vault_login's input.
+type LoginIn struct {
+	Alias    string
+	Site     string
+	Receiver string
+	Target   string
+}
+
+func targetPrefix(t string) string {
+	p, _, _ := strings.Cut(t, ":")
+	return p
+}
+
+// Login asks for a login on a receiver's tab (PROTOCOL §6.2). The answer is the same whatever the alias or the site:
+// every request starts with a probe of the receiver, and anything the receiver does not know goes to the person as a
+// pick.
+func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, error) {
+	var asked string
+	switch {
+	case (in.Alias == "") == (in.Site == ""):
+		return ToolResult{}, toolErr(errInvalid, "give exactly one of alias and site")
+	case in.Alias != "" && !reAlias.MatchString(in.Alias):
+		return ToolResult{}, toolErr(errInvalid, "alias is not a login name")
+	case !wire.ReceiverName.MatchString(in.Receiver):
+		return ToolResult{}, toolErr(errInvalid, "receiver is not a receiver name")
+	case !reTarget.MatchString(in.Target):
+		return ToolResult{}, toolErr(errInvalid, "target is not a target")
+	}
+	if in.Site != "" {
+		if len(in.Site) > maxSiteArg {
+			return ToolResult{}, toolErr(errInvalid, "site is too long")
+		}
+		o, err := origin.One(in.Site)
+		if err != nil {
+			return ToolResult{}, toolErr(errInvalid, "site is not a web address")
+		}
+		asked = o
+	}
+	var req Request
+	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
+		t := now.Unix()
+		rc := st.liveReceiver(in.Receiver)
+		if rc == nil {
+			return toolErr(errReceiverUnknown, in.Receiver)
+		}
+		if !s.presence.online(rc.ID, now) {
+			return toolErr(errReceiverOffline, in.Receiver)
+		}
+		if !slices.Contains(rc.Backends, targetPrefix(in.Target)) {
+			return toolErr(errTargetInvalid, in.Receiver)
+		}
+		var person, onReceiver int
+		for _, r := range st.Requests {
+			if !r.open() {
+				continue
+			}
+			person++
+			if r.Receiver == rc.ID {
+				onReceiver++
+			}
+			if r.Target == in.Target {
+				return toolErr(errBusy)
+			}
+		}
+		if person >= maxOpenPerson || onReceiver >= maxOpenReceiver {
+			return toolErr(errBusy)
+		}
+		if len(st.Logins) >= maxLogins {
+			return toolErr(errRateLimited)
+		}
+		st.Logins = append(st.Logins, t)
+		req = Request{ID: newID("lr_"), Code: newCode(st.openCodes()), Receiver: rc.ID, Target: in.Target,
+			Client: c.Client, Alias: in.Alias, Site: asked, State: stProbing, Round: 1, Created: t,
+			KeyNA: t + int64(keyLife/time.Second), Deadline: t + int64(probeTimeout/time.Second)}
+		// Direct only for a login the receiver already used; everything else is picked by the person.
+		if rec := st.direct(rc, in.Alias, asked); rec != nil {
+			req.Record = rec.ID
+		} else {
+			req.Pick = true
+		}
+		st.Requests = append(st.Requests, req)
+		return nil
+	})
+	if err != nil {
+		return ToolResult{}, err
+	}
+	s.log.Info("login requested", "request", req.ID, "receiver", req.Receiver)
+	return ToolResult{
+		Text: fmt.Sprintf("Tell the owner the code %s and ask them to approve on their phone. Then call vault_wait "+
+			"with request_id %s.", req.Code, req.ID),
+		Data: map[string]string{"request_id": req.ID, "code": req.Code, "status": statusWaiting},
+	}, nil
+}
+
+// direct is the record a request goes straight to the confirmation with: the alias names a record the receiver knows,
+// or exactly one record the receiver knows has the site's origin.
+func (st *State) direct(rc *Receiver, alias, site string) *Record {
+	if alias != "" {
+		if rec := st.recordByAlias(alias); rec != nil && slices.Contains(rc.Known, rec.ID) {
+			return rec
+		}
+		return nil
+	}
+	var match *Record
+	for i := range st.Records {
+		rec := &st.Records[i]
+		if slices.Contains(rc.Known, rec.ID) && origin.Exact(site, rec.Origins) {
+			if match != nil {
+				return nil
+			}
+			match = rec
+		}
+	}
+	return match
+}
+
+// candidates are the records a pick offers, in order (PROTOCOL §7.3): the record the alias names, exact site
+// matches, loose ones, then the most recently used; at most 20.
+func (st *State) candidates(r *Request) []*Record {
+	var out []*Record
+	add := func(rec *Record) {
+		if rec != nil && len(out) < 20 && !slices.Contains(out, rec) {
+			out = append(out, rec)
+		}
+	}
+	if r.Alias != "" {
+		add(st.recordByAlias(r.Alias))
+	}
+	byAlias := st.sortedRecords()
+	if r.Site != "" {
+		for _, rec := range byAlias {
+			if origin.Exact(r.Site, rec.Origins) {
+				add(rec)
+			}
+		}
+		for _, rec := range byAlias {
+			if origin.Loose(r.Site, rec.Origins) {
+				add(rec)
+			}
+		}
+	}
+	slices.SortStableFunc(byAlias, func(a, b *Record) int { return int(max(b.Used, b.Updated) - max(a.Used, a.Updated)) })
+	for _, rec := range byAlias {
+		add(rec)
+	}
+	return out
+}
+
+func (st *State) sortedRecords() []*Record {
+	out := make([]*Record, len(st.Records))
+	for i := range st.Records {
+		out[i] = &st.Records[i]
+	}
+	slices.SortFunc(out, func(a, b *Record) int { return strings.Compare(a.Alias, b.Alias) })
+	return out
+}
+
+// end makes a request final. A request that ends before its envelope was taken tells the receiver to destroy its keys;
+// its confirmation and pick alert leave the outbox if the hub has not taken them yet.
+func (s *Service) end(st *State, r *Request, state, fail string, t int64) {
+	prev := r.State
+	r.State, r.Fail, r.Ended, r.Deadline, r.Envelope = state, fail, t, 0, ""
+	if prev != stFilling && len(r.Keys) > 0 {
+		r.Cancel = []int{0}
+	}
+	st.dropOutbox(confirmID(r.ID), pickID(r.ID))
+}
+
+func confirmID(req string) string { return "vault:" + req }
+func pickID(req string) string    { return "vault:pick:" + req }
+
+// revoke ends a receiver (PROTOCOL §8.8). It keeps the capability's hash so that the next correctly signed call
+// learns it is revoked, and, for a generation a re-pair replaced, the ticket until the new one has its capability.
+func (s *Service) revoke(st *State, rc *Receiver, why string, t int64) {
+	rc.Revoked, rc.Why, rc.Known, rc.Issue = t, why, nil, false
+	if why != whySuperseded {
+		rc.Ticket = ""
+		if rc.Repair != nil {
+			st.dropOutbox(rc.Repair.Item.ID)
+			rc.Repair = nil
+		}
+	}
+	for i := range st.Requests {
+		if r := &st.Requests[i]; r.open() && r.Receiver == rc.ID {
+			s.end(st, r, statusFailed, failReceiverRevoked, t)
+		}
+	}
+	s.presence.kick(rc.ID)
+	s.log.Info("receiver revoked", "receiver", rc.ID, "why", why)
+}
+
+// tripwire revokes a receiver that two copies use, and tells the person at once (PROTOCOL §8.9).
+func (s *Service) tripwire(st *State, rc *Receiver, signal int, now time.Time) {
+	if rc.Revoked == 0 {
+		s.revoke(st, rc, whyTripwire, now.Unix())
+	} else {
+		rc.Why = whyTripwire
+	}
+	s.log.Warn("tripwire: two copies of a receiver", "receiver", rc.ID, "signal", signal)
+	st.Outbox = append(st.Outbox, contract.OutboxItem{ID: "vault:trip:" + rc.ID, Account: st.acc, Person: st.person,
+		Kind: contract.NotifyAlert, Title: fmt.Sprintf("Vault revoked “%s”", rc.Name),
+		Body: "Two copies of it were running. Pair it again if this was you.", Urgent: true,
+		CreatedAt: now.UTC().Format(time.RFC3339)})
+}
+
+// loginContext is the context vault puts in the confirmation; the phone carries it into the envelope unchanged and
+// vaultd checks every field (PROTOCOL §7.2).
+type loginContext struct {
+	V      int    `json:"v"`
+	Req    string `json:"req"`
+	Rcv    string `json:"rcv"`
+	Alias  string `json:"alias"`
+	Target string `json:"target"`
+	Exp    int64  `json:"exp"`
+}
+
+// confirmLogin writes the confirmation of a request with its record and the receiver's short-lived key, and moves
+// the request to confirming. A confirmation the hub would refuse fails the request instead.
+func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, keyExp int64, sig string, now time.Time) {
+	t := now.Unix()
+	rec := st.record(r.Record)
+	if rec == nil {
+		s.end(st, r, statusFailed, failRecordGone, t)
+		return
+	}
+	expires := now.Add(confirmLife)
+	ctxJSON, _ := json.Marshal(loginContext{V: 1, Req: r.ID, Rcv: rc.ID, Alias: rec.Alias, Target: r.Target,
+		Exp: expires.Unix() + int64(envelopeLife/time.Second)})
+	lines := []string{cut("Site: "+rec.Origins[0], contract.ConfirmMaxLine), "Receiver: " + rc.Name}
+	if rec.Hint != "" {
+		lines = append(lines, "Login: "+rec.Hint)
+	}
+	lines = append(lines, "Asked by: "+clientName(r.Client))
+	item := contract.OutboxItem{ID: confirmID(r.ID), Account: st.acc, Person: st.person, Kind: contract.NotifyConfirm,
+		Title: "Log in to " + rec.Alias + "?", Lines: lines, Code: r.Code, Requires: contract.RequiresDevice,
+		CreatedAt: now.UTC().Format(time.RFC3339), ExpiresAt: expires.UTC().Format(time.RFC3339),
+		Bundle: &contract.ConfirmBundle{Form: rec.Form, Value: rec.Bundle, Expect: map[string]string{"site": rec.Site},
+			Receiver: &contract.ConfirmReceiver{ID: rc.ID, Name: rc.Name, Identity: rc.Identity, Key: pub,
+				KeyExp: keyExp, KeyNonce: r.ID, KeySig: sig},
+			Context: string(ctxJSON)}}
+	if err := confirm.CheckItem(item); err != nil {
+		s.log.Error("a confirmation breaks the contract", "request", r.ID, "err", err)
+		s.end(st, r, statusFailed, failInternal, t)
+		return
+	}
+	r.Item = &item
+	r.State, r.Deadline = stConfirming, expires.Add(confirmSlack).Unix()
+	st.Outbox = append(st.Outbox, item)
+}
+
+// show writes a confirmation that shows a record on the phone that holds it, for 30 seconds (PROTOCOL §6.5).
+func (s *Service) show(st *State, rec *Record, now time.Time) {
+	lines := []string{cut("Site: "+rec.Origins[0], contract.ConfirmMaxLine)}
+	if rec.Hint != "" {
+		lines = append(lines, "Login: "+rec.Hint)
+	}
+	lines = append(lines, "Shown on this phone for 30 seconds.")
+	item := contract.OutboxItem{ID: "vault:show:" + randomB64(16), Account: st.acc, Person: st.person,
+		Kind: contract.NotifyConfirm, Title: "Show " + rec.Alias + "?", Lines: lines, Code: newCode(nil),
+		Requires: contract.RequiresDevice, CreatedAt: now.UTC().Format(time.RFC3339),
+		ExpiresAt: now.Add(confirmLife).UTC().Format(time.RFC3339),
+		Bundle: &contract.ConfirmBundle{Form: rec.Form, Value: rec.Bundle, Expect: map[string]string{"site": rec.Site},
+			Show: showSeconds}}
+	if err := confirm.CheckItem(item); err != nil {
+		s.log.Error("a show confirmation breaks the contract", "err", err)
+		return
+	}
+	st.Outbox = append(st.Outbox, item)
+}
+
+// Wait answers a request's status once it changes from the one it had when the call came, or after wait seconds
+// (PROTOCOL §6.3).
+func (s *Service) Wait(ctx context.Context, c Caller, id string, wait *int) (ToolResult, error) {
+	w := 50
+	if wait != nil {
+		if *wait < 0 || *wait > 55 {
+			return ToolResult{}, toolErr(errInvalid, "wait is 0 to 55 seconds")
+		}
+		w = *wait
+	}
+	if !wire.RequestID.MatchString(id) {
+		return ToolResult{}, toolErr(errRequestUnknown)
+	}
+	deadline := s.now().Add(time.Duration(w) * time.Second)
+	first := ""
+	for {
+		ch := s.changed(c.Acc, c.Sub)
+		st, err := s.view(ctx, c.Acc, c.Sub)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		r := st.request(id)
+		if r == nil {
+			return ToolResult{}, toolErr(errRequestUnknown)
+		}
+		status := r.status()
+		if first == "" {
+			first = status
+		}
+		left := deadline.Sub(s.now())
+		if status != first || !r.open() || left <= 0 {
+			return waitResult(&st, r), nil
+		}
+		tick := time.NewTimer(min(left, time.Second))
+		select {
+		case <-ctx.Done():
+			tick.Stop()
+			return ToolResult{}, ctx.Err()
+		case <-ch:
+		case <-tick.C:
+		}
+		tick.Stop()
+	}
+}
+
+func waitResult(st *State, r *Request) ToolResult {
+	status := r.status()
+	var text string
+	switch status {
+	case statusWaiting:
+		text = fmt.Sprintf(waitText[status], r.Code)
+	case statusFailed:
+		text = fmt.Sprintf(waitText[status], r.Fail)
+	default:
+		text = waitText[status]
+	}
+	data := map[string]string{"request_id": r.ID, "status": status, "message": text}
+	if status == statusDone {
+		if rec := st.record(r.Record); rec != nil {
+			data["alias"] = rec.Alias
+		}
+	}
+	return ToolResult{Text: text, Data: data}
+}
+
+// Aliases lists the person's receivers, or the logins a receiver may use without a pick (PROTOCOL §6.1).
+func (s *Service) Aliases(ctx context.Context, c Caller, receiver string) (ToolResult, error) {
+	if receiver != "" && !wire.ReceiverName.MatchString(receiver) {
+		return ToolResult{}, toolErr(errInvalid, "receiver is not a receiver name")
+	}
+	st, err := s.view(ctx, c.Acc, c.Sub)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	now := s.now()
+	if receiver == "" {
+		type info struct {
+			Name   string `json:"name"`
+			Online bool   `json:"online"`
+		}
+		list := []info{}
+		var words []string
+		for _, rc := range st.Receivers {
+			if rc.Revoked != 0 {
+				continue
+			}
+			on := s.presence.online(rc.ID, now)
+			list = append(list, info{rc.Name, on})
+			words = append(words, fmt.Sprintf("%s (%s)", rc.Name, map[bool]string{true: "online", false: "offline"}[on]))
+		}
+		text := txtNoReceivers
+		if len(list) > 0 {
+			text = "Receivers: " + strings.Join(words, ", ") + ". Call vault_aliases with a receiver to see the logins it can use."
+		}
+		return ToolResult{Text: text, Data: map[string]any{"receivers": list}}, nil
+	}
+	rc := st.liveReceiver(receiver)
+	if rc == nil {
+		return ToolResult{}, toolErr(errReceiverUnknown, receiver)
+	}
+	aliases := []string{}
+	for _, id := range rc.Known {
+		if rec := st.record(id); rec != nil {
+			aliases = append(aliases, rec.Alias)
+		}
+	}
+	slices.Sort(aliases)
+	list := "no login yet"
+	if len(aliases) > 0 {
+		list = strings.Join(aliases, ", ")
+	}
+	recent := st.record(st.Recent) != nil
+	text := fmt.Sprintf("%s can use: %s.", rc.Name, list)
+	if recent {
+		text += ` "recent" is the login the owner marked last.`
+	}
+	text += " Other sites: call vault_login with the site's address; the owner picks the login on the phone."
+	return ToolResult{Text: text, Data: map[string]any{"receiver": rc.Name, "online": s.presence.online(rc.ID, now),
+		"aliases": aliases, "recent": recent}}, nil
+}
+
+// Reveal asks the person's phone to show a login there (PROTOCOL §6.5). The answer is the same whether or not the
+// alias exists, and whether or not the limit let it through.
+func (s *Service) Reveal(ctx context.Context, c Caller, alias string) (ToolResult, error) {
+	if alias != aliasRecent && !reAlias.MatchString(alias) {
+		return ToolResult{}, toolErr(errInvalid, "alias is not a login name")
+	}
+	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
+		if len(st.Shows) >= maxShows {
+			return errSkip
+		}
+		st.Shows = append(st.Shows, now.Unix())
+		if rec := st.recordByAlias(alias); rec != nil {
+			s.show(st, rec, now)
+			return nil
+		}
+		st.Outbox = append(st.Outbox, contract.OutboxItem{ID: "vault:noshow:" + randomB64(16), Account: st.acc,
+			Person: st.person, Kind: contract.NotifyAlert, Title: "Vault",
+			Body: fmt.Sprintf("No login named “%s” to show.", alias), CreatedAt: now.UTC().Format(time.RFC3339)})
+		return nil
+	})
+	if err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: fmt.Sprintf(txtRevealSent, alias), Data: map[string]string{"status": "sent"}}, nil
+}
+
+// phoneFailures are the phone's reasons a failed request names.
+var phoneFailures = []string{contract.ReasonMismatch, contract.ReasonReceiverChanged, contract.ReasonReceiverKey,
+	contract.ReasonOpen, contract.ReasonTooLarge}
+
+// Result takes the hub's result of an outbox item (POST /hub/v1/notify/result). Results come at least once: a result
+// for a request that is not waiting for one is ignored.
+func (s *Service) Result(ctx context.Context, c Caller, res contract.NotifyResult) error {
+	switch {
+	case strings.HasPrefix(res.ID, "vault:lr_"):
+		return s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
+			r := st.request(strings.TrimPrefix(res.ID, "vault:"))
+			if r == nil || r.State != stConfirming || r.Item == nil {
+				return errSkip
+			}
+			s.loginResult(st, r, res, now)
+			return nil
+		})
+	case strings.HasPrefix(res.ID, "vault:rp:"):
+		return s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
+			for i := range st.Receivers {
+				rc := &st.Receivers[i]
+				if rc.Revoked == 0 && rc.Repair != nil && rc.Repair.Item.ID == res.ID && rc.Repair.State == repairPending {
+					s.repairResult(st, rc, res, now)
+					return nil
+				}
+			}
+			return errSkip
+		})
+	}
+	return nil
+}
+
+func (s *Service) loginResult(st *State, r *Request, res contract.NotifyResult, now time.Time) {
+	t := now.Unix()
+	switch res.State {
+	case contract.ResultApproved:
+		if err := confirm.VerifyAnswer(s.hub, wire.Module, *r.Item, res); err != nil {
+			s.log.Error("an approval does not verify", "request", r.ID, "err", err)
+			s.end(st, r, statusFailed, failInternal, t)
+			return
+		}
+		r.State, r.Envelope, r.Deadline = stApproved, res.Confirm.Envelope, t+int64(envelopeLife/time.Second)
+		if rc := st.receiver(r.Receiver); rc != nil {
+			rc.Trusted = true
+		}
+		s.log.Info("login approved", "request", r.ID)
+	case contract.ResultDenied:
+		s.end(st, r, statusDenied, "", t)
+	case contract.ResultExpired:
+		s.end(st, r, statusExpired, "", t)
+	case contract.ResultNoDevices:
+		s.end(st, r, statusNoDevice, "", t)
+	case contract.ResultFailed:
+		fail := failInternal
+		if slices.Contains(phoneFailures, res.Reason) {
+			fail = res.Reason
+		}
+		s.end(st, r, statusFailed, fail, t)
+	case contract.ResultRefused:
+		s.log.Error("the hub refused a confirmation", "request", r.ID, "reason", res.Reason)
+		s.end(st, r, statusFailed, failInternal, t)
+	default:
+		return
+	}
+	if !r.open() {
+		s.log.Info("login ended", "request", r.ID, "status", r.State)
+	}
+}
+
+// keyRound handles a short-lived key that a receiver published for a request (PROTOCOL §8.6). It returns true when
+// the key trips the wire.
+func (s *Service) keyRound(st *State, rc *Receiver, k wire.Key, now time.Time) bool {
+	t := now.Unix()
+	r := st.request(k.Req)
+	if r == nil || r.Receiver != rc.ID {
+		return false
+	}
+	round := strconv.Itoa(k.Round)
+	if prev, ok := r.Keys[round]; ok {
+		return prev != k.Pub // the same key again is a retry
+	}
+	if r.Keys == nil {
+		r.Keys = map[string]string{}
+	}
+	r.Keys[round] = k.Pub
+	switch {
+	case r.State == stProbing && k.Round == 1:
+		r.Cancel = append(r.Cancel, 1)
+		if r.Pick {
+			r.State, r.Deadline = stPicking, t+int64(pickTimeout/time.Second)
+			s.pickAlert(st, r, rc, now)
+			return false
+		}
+		r.State, r.Round = stKeying, 2
+		r.KeyNA, r.Deadline = t+int64(keyLife/time.Second), t+int64(probeTimeout/time.Second)
+	case r.State == stKeying && k.Round == 2 && k.NotAfter >= t+int64(keyMinLife/time.Second):
+		s.confirmLogin(st, r, rc, k.Pub, k.NotAfter, k.Sig, now)
+	default:
+		// A late key, a key of another round, or one that would expire before the phone uses it.
+		r.Cancel = append(r.Cancel, k.Round)
+	}
+	return false
+}
+
+func (s *Service) pickAlert(st *State, r *Request, rc *Receiver, now time.Time) {
+	asked := r.Alias
+	if asked == "" {
+		asked = r.Site
+	}
+	st.Outbox = append(st.Outbox, contract.OutboxItem{ID: pickID(r.ID), Account: st.acc, Person: st.person,
+		Kind: contract.NotifyAlert, Title: "Pick a login for " + rc.Name,
+		Body: fmt.Sprintf("Asked for “%s”. Code %s.", cut(asked, 64), r.Code), Urgent: true,
+		CreatedAt: now.UTC().Format(time.RFC3339), ExpiresAt: time.Unix(r.Deadline, 0).UTC().Format(time.RFC3339)})
+}
+
+// report takes a receiver's outcome of a fill (PROTOCOL §9.7).
+func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) {
+	r := st.request(p.Req)
+	if r == nil || r.Receiver != rc.ID || r.State != stApproved && r.State != stFilling {
+		return
+	}
+	t := now.Unix()
+	switch p.Outcome {
+	case wire.OutcomeDone, wire.OutcomeNeedsCode:
+		s.end(st, r, p.Outcome, "", t)
+		if rec := st.record(r.Record); rec != nil {
+			rec.Used = t
+			if !slices.Contains(rc.Known, rec.ID) {
+				rc.Known = append(rc.Known, rec.ID)
+			}
+		}
+	case wire.OutcomeRejected, wire.OutcomeWrongSite, wire.OutcomeNoLoginForm, wire.OutcomeTargetGone:
+		s.end(st, r, p.Outcome, "", t)
+	default:
+		s.end(st, r, statusFailed, p.Outcome, t)
+	}
+	s.log.Info("login reported", "request", r.ID, "outcome", p.Outcome, "detail", p.Detail)
+}
