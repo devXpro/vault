@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTarget } from "../shared/target";
+import { buildTarget, targetLabel } from "../shared/target";
 
 describe("buildTarget", () => {
   it("joins the agent id and the tab id", () => {
@@ -27,5 +27,18 @@ describe("buildTarget", () => {
 
   it("refuses non-strings for the tab", () => {
     expect(buildTarget("agent", { toString: () => "tab" })).toEqual({ ok: false, reason: "bad_browser_id" });
+  });
+});
+
+describe("targetLabel", () => {
+  it("keeps a plain title and drops what vaultd refuses", () => {
+    expect(targetLabel("Fix the build")).toBe("Fix the build");
+    const rlo = String.fromCodePoint(0x202e);
+    const nl = String.fromCodePoint(0x0a);
+    expect(targetLabel(`evil${rlo}gpj.exe`)).toBe("evil gpj.exe");
+    expect(targetLabel(`a${nl}b "c" <d>`)).toBe("a b c d");
+    expect(Array.from(targetLabel("é".repeat(60)))).toHaveLength(48);
+    expect(targetLabel(null)).toBe("");
+    expect(targetLabel("   ")).toBe("");
   });
 });

@@ -2,7 +2,7 @@
 // answers with a ControlResult. A handler never throws and never logs an input.
 import type { RpcInput } from "@getpaseo/plugin";
 import type { ControlResult } from "../shared/contracts";
-import { type pairRpc, type trustDeviceRpc } from "../shared/contracts";
+import { type forgetDeviceRpc, type pairRpc, type trustDeviceRpc } from "../shared/contracts";
 import { callControl, socketPath } from "./control";
 
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -31,16 +31,24 @@ export function createHandlers(sock: () => string = socketPath, call: Call = cal
         const hub = input.hub.trim();
         const name = input.name.trim();
         const code = input.code.trim();
-        if (hub.length === 0 || hub.length > 200 || !NAME.test(name) || !CODE.test(code)) {
+        const device = (input.device ?? "").trim();
+        if (hub.length === 0 || hub.length > 200 || !NAME.test(name) || !CODE.test(code) ||
+          (device !== "" && !FINGERPRINT.test(device))) {
           return Promise.resolve(INVALID);
         }
-        return call(sock(), { op: "pair", hub, name, code });
+        return call(sock(), device ? { op: "pair", hub, name, code, devices: [device] } : { op: "pair", hub, name, code });
       }),
     trustDevice: (input: RpcInput<typeof trustDeviceRpc>) =>
       safe(() => {
         const fingerprint = input.fingerprint.trim();
         if (!FINGERPRINT.test(fingerprint)) return Promise.resolve(INVALID);
-        return call(sock(), { op: "trust_device", fingerprint });
+        return call(sock(), input.replace ? { op: "trust_device", fingerprint, replace: true } : { op: "trust_device", fingerprint });
+      }),
+    forgetDevice: (input: RpcInput<typeof forgetDeviceRpc>) =>
+      safe(() => {
+        const fingerprint = input.fingerprint.trim();
+        if (!FINGERPRINT.test(fingerprint)) return Promise.resolve(INVALID);
+        return call(sock(), { op: "forget_device", fingerprint });
       }),
   };
 }

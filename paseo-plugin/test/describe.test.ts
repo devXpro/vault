@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { VaultdStatus } from "../shared/contracts";
-import { canPair, canUnpair, describeError, describeLastError, describeState, describeTime } from "../shared/describe";
+import {
+  canPair,
+  canUnpair,
+  confirmsFingerprint,
+  describeError,
+  describeLastError,
+  describeState,
+  describeTime,
+  refusedHint,
+} from "../shared/describe";
 
 const base: VaultdStatus = {
   state: "unpaired",
@@ -10,6 +19,9 @@ const base: VaultdStatus = {
   fingerprint: "",
   online: false,
   device_fingerprints: [],
+  unconfirmed_devices: [],
+  expected_devices: [],
+  pins_suspect: false,
   refused_device: "",
   last_error: "",
   version: "t",
@@ -41,5 +53,21 @@ describe("describe", () => {
 
   it("formats a time", () => {
     expect(describeTime(0)).toMatch(/^\d\d:\d\d$/);
+  });
+});
+
+describe("device confirmation", () => {
+  it("wants the first four characters of the fingerprint, in any case and spacing", () => {
+    expect(confirmsFingerprint("abcd", "ABCD EFGH IJKL MNOP")).toBe(true);
+    expect(confirmsFingerprint(" A-B C D ", "ABCD EFGH IJKL MNOP")).toBe(true);
+    expect(confirmsFingerprint("ABCE", "ABCD EFGH IJKL MNOP")).toBe(false);
+    expect(confirmsFingerprint("", "ABCD EFGH IJKL MNOP")).toBe(false);
+    expect(confirmsFingerprint("", "")).toBe(false);
+  });
+
+  it("explains suspect pins", () => {
+    const s = { ...base, refused_device: "ABCD EFGH IJKL MNOP" };
+    expect(refusedHint(s)).not.toMatch(/may not be your phone/);
+    expect(refusedHint({ ...s, pins_suspect: true })).toMatch(/may not be your phone/);
   });
 });

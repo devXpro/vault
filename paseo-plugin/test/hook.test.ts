@@ -73,7 +73,13 @@ describe("the server entry", () => {
   it("registers the four RPCs and the open hook, and removes the hook on cleanup", () => {
     const { server, handled, hooks, removed } = fakeServer();
     const cleanup = contribute(server);
-    expect(handled.sort()).toEqual(["vault.pair", "vault.status", "vault.trust_device", "vault.unpair"]);
+    expect(handled.sort()).toEqual([
+      "vault.forget_device",
+      "vault.pair",
+      "vault.status",
+      "vault.trust_device",
+      "vault.unpair",
+    ]);
     expect(Object.keys(hooks)).toEqual(["agent.open.before"]);
     cleanup();
     expect(removed).toHaveBeenCalledOnce();

@@ -49,6 +49,27 @@ describe("rpc handlers", () => {
     expect(calls).toEqual([]);
   });
 
+  it("pair passes a phone fingerprint on, and refuses a bad one", async () => {
+    const { calls, handlers } = setup();
+    await handlers.pair({ hub: "https://hub.example.com", name: "mac", code: "ABCDE-12345", device: " ABCD EFGH IJKL MNOP " });
+    expect(calls).toEqual([
+      { op: "pair", hub: "https://hub.example.com", name: "mac", code: "ABCDE-12345", devices: ["ABCD EFGH IJKL MNOP"] },
+    ]);
+    const bad = { hub: "https://hub.example.com", name: "mac", code: "ABCDE-12345", device: "x;y" };
+    expect(await handlers.pair(bad)).toEqual({ running: true, error: "invalid" });
+  });
+
+  it("trusts with replace and forgets a device", async () => {
+    const { calls, handlers } = setup();
+    await handlers.trustDevice({ fingerprint: "ABCD EFGH IJKL MNOP", replace: true });
+    await handlers.forgetDevice({ fingerprint: "ABCD EFGH IJKL MNOP" });
+    expect(calls).toEqual([
+      { op: "trust_device", fingerprint: "ABCD EFGH IJKL MNOP", replace: true },
+      { op: "forget_device", fingerprint: "ABCD EFGH IJKL MNOP" },
+    ]);
+    expect(await handlers.forgetDevice({ fingerprint: "" })).toEqual({ running: true, error: "invalid" });
+  });
+
   it("passes a fingerprint on and refuses a bad one", async () => {
     const { calls, handlers } = setup();
     await handlers.trustDevice({ fingerprint: "ABCD EFGH IJKL MNOP" });

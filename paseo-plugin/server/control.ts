@@ -8,14 +8,18 @@ import type { ControlResult, VaultdStatus } from "../shared/contracts";
 
 export type ControlRequest =
   | { op: "status" }
-  | { op: "pair"; hub: string; name: string; code: string }
-  | { op: "trust_device"; fingerprint: string }
+  | { op: "pair"; hub: string; name: string; code: string; devices?: string[] }
+  | { op: "trust_device"; fingerprint: string; replace?: boolean }
+  | { op: "forget_device"; fingerprint: string }
+  | { op: "target"; target: string; label: string }
   | { op: "unpair" };
 
 /** Time to wait for the answer to an op: pairing and unpairing talk to the hub, the rest is local. */
 const TIMEOUT_MS: Record<ControlRequest["op"], number> = {
   status: 5_000,
   trust_device: 10_000,
+  forget_device: 10_000,
+  target: 3_000,
   pair: 70_000,
   unpair: 40_000,
 };
@@ -39,6 +43,9 @@ const wireStatus = z.object({
   fingerprint: z.string().optional(),
   online: z.boolean().optional(),
   device_fingerprints: z.array(z.string()).nullish(),
+  unconfirmed_devices: z.array(z.string()).nullish(),
+  expected_devices: z.array(z.string()).nullish(),
+  pins_suspect: z.boolean().optional(),
   refused_device: z.string().optional(),
   last_error: z.string().optional(),
   version: z.string().optional(),
@@ -68,6 +75,9 @@ export function parseAnswer(line: string): ControlResult {
     fingerprint: w.fingerprint ?? "",
     online: w.online ?? false,
     device_fingerprints: w.device_fingerprints ?? [],
+    unconfirmed_devices: w.unconfirmed_devices ?? [],
+    expected_devices: w.expected_devices ?? [],
+    pins_suspect: w.pins_suspect ?? false,
     refused_device: w.refused_device ?? "",
     last_error: w.last_error ?? "",
     version: w.version ?? "",

@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { pairRpc, statusRpc, trustDeviceRpc, unpairRpc } from "./shared/contracts";
+import { forgetDeviceRpc, pairRpc, statusRpc, trustDeviceRpc, unpairRpc } from "./shared/contracts";
 import { attachTool } from "./server/hook";
 import { createHandlers } from "./server/rpc";
 import { vaultTarget } from "./server/tool";
@@ -14,6 +14,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(pairRpc, handlers.pair);
   server.handle(unpairRpc, handlers.unpair);
   server.handle(trustDeviceRpc, handlers.trustDevice);
+  server.handle(forgetDeviceRpc, handlers.forgetDevice);
   const removeHook = server.addHook("agent.open.before", attachTool(vaultTarget));
   return () => {
     removeHook();

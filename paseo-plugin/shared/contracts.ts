@@ -23,6 +23,12 @@ export const vaultdStatus = z.object({
   fingerprint: z.string(),
   online: z.boolean(),
   device_fingerprints: z.array(z.string()),
+  /** Pinned on first use and not yet confirmed against the iPhone app. */
+  unconfirmed_devices: z.array(z.string()),
+  /** The phones named at pairing, while none is pinned. */
+  expected_devices: z.array(z.string()),
+  /** A device was refused while others are pinned: the pinned ones may not be the person's phone. */
+  pins_suspect: z.boolean(),
   refused_device: z.string(),
   last_error: z.string(),
   version: z.string(),
@@ -47,7 +53,7 @@ export const statusRpc = defineRpc({ name: "vault.status", input: none, output: 
 
 export const pairRpc = defineRpc({
   name: "vault.pair",
-  input: z.object({ hub: z.string(), name: z.string(), code: z.string() }),
+  input: z.object({ hub: z.string(), name: z.string(), code: z.string(), device: z.string().optional() }),
   output: controlResult,
 });
 
@@ -55,6 +61,12 @@ export const unpairRpc = defineRpc({ name: "vault.unpair", input: none, output: 
 
 export const trustDeviceRpc = defineRpc({
   name: "vault.trust_device",
+  input: z.object({ fingerprint: z.string(), replace: z.boolean().optional() }),
+  output: controlResult,
+});
+
+export const forgetDeviceRpc = defineRpc({
+  name: "vault.forget_device",
   input: z.object({ fingerprint: z.string() }),
   output: controlResult,
 });

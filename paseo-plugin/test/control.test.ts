@@ -150,3 +150,19 @@ describe("socketPath", () => {
     expect(socketPath({ VAULTD_SOCKET: "rel/c.sock" })).toBe(socketPath({}));
   });
 });
+
+describe("device and target ops", () => {
+  it("reads the pin fields and sends the new ops as vaultd reads them", async () => {
+    const st = { ...goStatus, unconfirmed_devices: ["AAAA BBBB CCCC DDDD"], expected_devices: null, pins_suspect: true };
+    const sock = await listen(() => `${JSON.stringify(st)}\n`);
+    const r = await callControl(sock, { op: "target", target: "paseo:agent-1/tab_1", label: "Fix the build" });
+    expect(r.status).toMatchObject({ unconfirmed_devices: ["AAAA BBBB CCCC DDDD"], expected_devices: [], pins_suspect: true });
+    await callControl(sock, { op: "trust_device", fingerprint: "AAAA BBBB CCCC DDDD", replace: true });
+    await callControl(sock, { op: "forget_device", fingerprint: "AAAA BBBB CCCC DDDD" });
+    expect(seen.map((l) => JSON.parse(l) as unknown)).toEqual([
+      { op: "target", target: "paseo:agent-1/tab_1", label: "Fix the build" },
+      { op: "trust_device", fingerprint: "AAAA BBBB CCCC DDDD", replace: true },
+      { op: "forget_device", fingerprint: "AAAA BBBB CCCC DDDD" },
+    ]);
+  });
+});

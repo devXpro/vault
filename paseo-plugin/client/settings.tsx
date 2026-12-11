@@ -11,6 +11,7 @@ import {
   type SettingsInputHandle,
 } from "@getpaseo/plugin/client/ui";
 import {
+  forgetDeviceRpc,
   pairRpc,
   statusRpc,
   trustDeviceRpc,
@@ -22,10 +23,12 @@ import {
   NOT_RUNNING_HINT,
   canPair,
   canUnpair,
+  confirmsFingerprint,
   describeError,
   describeLastError,
   describeState,
   describeTime,
+  refusedHint,
 } from "../shared/describe";
 
 const STATUS_KEY = ["vault", "status"] as const;
@@ -46,32 +49,119 @@ function Status({ status }: { status: VaultdStatus }) {
   );
 }
 
-function Devices({ status, onTrust, busy }: { status: VaultdStatus; onTrust: (fp: string) => void; busy: boolean }) {
-  const trust = useCallback(() => {
-    onTrust(status.refused_device);
-  }, [onTrust, status.refused_device]);
-  if (status.device_fingerprints.length === 0 && !status.refused_device) return null;
+function Devices({
+  status,
+  onTrust,
+  onForget,
+  onMismatch,
+  busy,
+}: {
+  status: VaultdStatus;
+  onTrust: (fp: string, replace: boolean) => void;
+  onForget: (fp: string) => void;
+  onMismatch: () => void;
+  busy: boolean;
+}) {
+  const typed = useRef("");
+  const field = useRef<SettingsInputHandle>(null);
+  const setTyped = useCallback((t: string) => {
+    typed.current = t;
+  }, []);
+  const decide = useCallback(
+    (replace: boolean) => {
+      // A tap alone never trusts a device: the person types the start of the fingerprint the app shows.
+      if (!confirmsFingerprint(typed.current, status.refused_device)) {
+        onMismatch();
+        return;
+      }
+      onTrust(status.refused_device, replace);
+      typed.current = "";
+      field.current?.replaceText("");
+    },
+    [onTrust, onMismatch, status.refused_device],
+  );
+  const replace = useCallback(() => {
+    decide(true);
+  }, [decide]);
+  const add = useCallback(() => {
+    decide(false);
+  }, [decide]);
+  if (status.device_fingerprints.length === 0 && !status.refused_device && status.expected_devices.length === 0) {
+    return null;
+  }
   return (
     <SettingsSection title="Phone keys">
       <SettingsCard>
-        {status.device_fingerprints.map((fp) => (
-          <SettingsRow key={fp} label="Trusted device" hint={fp} />
+        {status.expected_devices.map((fp) => (
+          <SettingsRow key={`x-${fp}`} label="Expected phone" hint={`${fp}. Only this phone's first login is trusted.`} />
         ))}
+        {status.device_fingerprints.map((fp) =>
+          status.unconfirmed_devices.includes(fp) ? (
+            <SettingsAction
+              key={fp}
+              label="Trusted on first use, not confirmed"
+              hint={`${fp}. Confirm it only if the iPhone app shows the same fingerprint; otherwise forget it.`}
+              actionLabel="Confirm"
+              disabled={busy}
+              onPress={() => {
+                onTrust(fp, false);
+              }}
+            />
+          ) : (
+            <SettingsAction
+              key={fp}
+              label="Trusted device"
+              hint={fp}
+              actionLabel="Forget"
+              disabled={busy}
+              onPress={() => {
+                onForget(fp);
+              }}
+            />
+          ),
+        )}
         {status.refused_device ? (
-          <SettingsAction
-            label="Refused device"
-            hint={`${status.refused_device}. Compare it with the fingerprint in the iPhone app.`}
-            actionLabel="Trust this device"
-            disabled={busy}
-            onPress={trust}
-          />
+          <>
+            <SettingsInput
+              ref={field}
+              label="Refused device"
+              hint={`${refusedHint(status)} Type its first four characters to trust it.`}
+              placeholder="ABCD"
+              onChangeText={setTyped}
+              disabled={busy}
+            />
+            <SettingsAction
+              label="Replace the trusted devices"
+              hint="This phone only: the trusted devices above are forgotten."
+              actionLabel="Replace"
+              disabled={busy}
+              onPress={replace}
+            />
+            <SettingsAction
+              label="Add as another phone"
+              hint="Both are your phones."
+              actionLabel="Add"
+              disabled={busy}
+              onPress={add}
+            />
+          </>
         ) : null}
       </SettingsCard>
     </SettingsSection>
   );
 }
 
-function PairForm({ onPair, busy }: { onPair: (hub: string, name: string, code: string) => void; busy: boolean }) {
+function PairForm({
+  onPair,
+  busy,
+}: {
+  onPair: (hub: string, name: string, code: string, device: string) => void;
+  busy: boolean;
+}) {
+  const device = useRef("");
+  const setDevice = useCallback((t: string) => {
+    device.current = t;
+  }, []);
   const hub = useRef("");
   const name = useRef("");
   const code = useRef("");
@@ -86,7 +176,7 @@ function PairForm({ onPair, busy }: { onPair: (hub: string, name: string, code: 
     code.current = t;
   }, []);
   const press = useCallback(() => {
-    onPair(hub.current, name.current, code.current);
+    onPair(hub.current, name.current, code.current, device.current);
     // The code works once: never keep it in the field, whatever the answer.
     code.current = "";
     codeField.current?.replaceText("");
@@ -116,6 +206,13 @@ function PairForm({ onPair, busy }: { onPair: (hub: string, name: string, code: 
           onChangeText={setCode}
           disabled={busy}
         />
+        <SettingsInput
+          label="Phone fingerprint"
+          hint="Optional: the fingerprint the iPhone app shows for itself. Then only that phone's first login is trusted."
+          placeholder="ABCD EFGH IJKL MNOP"
+          onChangeText={setDevice}
+          disabled={busy}
+        />
         <SettingsAction label="Pair" actionLabel="Pair" disabled={busy} onPress={press} />
       </SettingsCard>
     </SettingsSection>
@@ -128,6 +225,7 @@ export function VaultSettings({ theme }: PluginSurfaceProps) {
   const pair = useRpc(pairRpc);
   const unpair = useRpc(unpairRpc);
   const trust = useRpc(trustDeviceRpc);
+  const forget = useRpc(forgetDeviceRpc);
   const [message, setMessage] = useState<string | null>(null);
   const textStyle = useMemo(() => ({ color: theme.colors.foreground }), [theme]);
 
@@ -150,8 +248,8 @@ export function VaultSettings({ theme }: PluginSurfaceProps) {
   const { mutate } = act;
 
   const onPair = useCallback(
-    (hub: string, name: string, code: string) => {
-      mutate(() => pair({ hub, name, code }));
+    (hub: string, name: string, code: string, device: string) => {
+      mutate(() => pair(device.trim() ? { hub, name, code, device } : { hub, name, code }));
     },
     [mutate, pair],
   );
@@ -159,11 +257,20 @@ export function VaultSettings({ theme }: PluginSurfaceProps) {
     mutate(() => unpair({}));
   }, [mutate, unpair]);
   const onTrust = useCallback(
-    (fingerprint: string) => {
-      mutate(() => trust({ fingerprint }));
+    (fingerprint: string, replace: boolean) => {
+      mutate(() => trust(replace ? { fingerprint, replace } : { fingerprint }));
     },
     [mutate, trust],
   );
+  const onForget = useCallback(
+    (fingerprint: string) => {
+      mutate(() => forget({ fingerprint }));
+    },
+    [mutate, forget],
+  );
+  const onMismatch = useCallback(() => {
+    setMessage(describeError("mismatch"));
+  }, []);
 
   if (query.isPending) return <Text style={textStyle}>Loading the vaultd status…</Text>;
   const result = query.data;
@@ -191,7 +298,9 @@ export function VaultSettings({ theme }: PluginSurfaceProps) {
           </Text>
         ) : null}
       </SettingsSection>
-      {s ? <Devices status={s} onTrust={onTrust} busy={busy} /> : null}
+      {s ? (
+        <Devices status={s} onTrust={onTrust} onForget={onForget} onMismatch={onMismatch} busy={busy} />
+      ) : null}
       {s && canPair(s) ? <PairForm onPair={onPair} busy={busy} /> : null}
       {s && canUnpair(s) ? (
         <SettingsSection title="Pairing">
