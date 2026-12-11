@@ -23,7 +23,7 @@ var waitText = map[string]string{
 	statusExpired:         "Nobody approved in time. Ask the owner whether to try again.",
 	statusWrongSite:       "The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.",
 	statusNoLoginForm:     "No login form was found, so nothing was filled. Open the site's login page itself (not a pop-up) in that tab and try again.",
-	statusTargetGone:      "The tab is gone, so nothing was filled. Open the login page again and call vault_login with the new target.",
+	statusTargetGone:      "The tab is gone, or its target was not made with vault_target in the last 30 minutes, so nothing was filled. Get the target from vault_target again and call vault_login with it.",
 	statusReceiverOffline: "The receiver did not answer, so nothing was filled. Ask the owner to check that it is running.",
 	statusNoDevice:        "No phone of the owner can approve logins. The owner needs the current Family Hub app on an iPhone with approvals on.",
 	statusFailed:          "The login could not be completed (%s). Nothing more was tried. Tell the owner.",

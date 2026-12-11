@@ -23,7 +23,8 @@ const (
 		" password." + rules
 	descLogin = "Asks to log in on a receiver's browser tab: give the login's alias (or \"recent\"), or the site's" +
 		" address, the receiver and the target of your tab (for Paseo: call the Paseo tool vault_target with your" +
-		" browserId and pass its target; if you have no such tool, build paseo:<your agent id>/<browser id>). The" +
+		" browserId and pass its target; the receiver fills only a target its own agent made with vault_target in" +
+		" the last 30 minutes). The" +
 		" owner approves on the iPhone with Face ID, then the receiver fills and sends the site's login form; you" +
 		" never see the login or the password. Show the owner the code from the answer, then call vault_wait." + rules
 	descWait = "Waits for the outcome of a login request (vault_login), up to wait seconds (default 50), and says what" +
