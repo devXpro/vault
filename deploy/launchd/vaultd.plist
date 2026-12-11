@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  vaultd as a LaunchAgent of the owner's macOS user (keychain mode). A template: replace __VAULTD__ with the absolute
+  path of the vaultd binary and __HOME__ with the user's home directory, then
+
+    cp vaultd.plist ~/Library/LaunchAgents/com.example.vaultd.plist
+    mkdir -p ~/Library/Logs/vaultd
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.vaultd.plist
+
+  Pair once: run `vaultd pair` with the hub's address and a name (the running agent pairs over its control socket).
+  Logs never hold a value, a capability, a ticket, a pairing code, a key or a page address.
+  Stop it with: launchctl bootout gui/$(id -u)/com.example.vaultd
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.example.vaultd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__VAULTD__</string>
+		<string>run</string>
+		<string>--backend</string>
+		<string>paseo</string>
+		<string>--paseo</string>
+		<string>http://127.0.0.1:6767</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/vaultd/vaultd.log</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/vaultd/vaultd.log</string>
+	<key>Umask</key>
+	<integer>63</integer>
+</dict>
+</plist>
