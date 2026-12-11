@@ -1,0 +1,6 @@
+{
+  "id": "vault",
+  "name": "Vault",
+  "description": "Lets agents log in to websites without ever seeing a password: the vault_target tool and the pairing screen for vaultd",
+  "requirements": { "paseo": ">=0.20.0" }
+}
