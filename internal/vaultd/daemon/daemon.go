@@ -21,7 +21,7 @@ import (
 	"github.com/devXpro/vault/internal/vaultd/api"
 	"github.com/devXpro/vault/internal/vaultd/backend"
 	"github.com/devXpro/vault/internal/vaultd/store"
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // States of the daemon (§9.3).
@@ -63,9 +63,6 @@ type Config struct {
 	Version  string
 	// NewClient makes the receiver API client for a hub (api.New by default; tests point it at a fake).
 	NewClient func(hub string) *api.Client
-	// RepairDelay is how long a memory-mode start waits before it asks for a re-pair, so that the previous run's
-	// poll has ended and vault does not take the re-pair for a second copy (§8.7 step 2, §8.9 rule 4).
-	RepairDelay time.Duration
 	// Now is the clock (time.Now by default).
 	Now func() time.Time
 	// QuickPoll is how fast an empty poll answer must come to count as cut short by another copy's poll (1 s by
@@ -284,6 +281,14 @@ func (d *Daemon) Pair(ctx context.Context, hub, name, code string) error {
 	}
 	p := &store.Pairing{V: 1, Hub: hub, Name: name, Rcv: ans.Rcv, Cap: ans.Cap, Mode: d.cfg.Store.Mode(),
 		Backends: d.prefixes()}
+	if ans.Hub != "" {
+		// What the hub binds statements and envelopes to is what it says it is, not what was typed.
+		if !api.ValidIssuer(ans.Hub) {
+			d.log.Warn("pairing answer names an invalid hub: not paired")
+			return ErrInvalid
+		}
+		p.Issuer = ans.Hub
+	}
 	if memory {
 		p.Ticket = ans.Ticket
 	}
@@ -566,7 +571,7 @@ func (d *Daemon) keyNeeded(ctx context.Context, p *store.Pairing, client *api.Cl
 	if err != nil {
 		return
 	}
-	sig, err := confirm.Sign(idKey, confirm.ReceiverKeyStatement(p.Hub, wire.Module, p.Rcv, pub, notAfter, ev.Req))
+	sig, err := confirm.Sign(idKey, confirm.ReceiverKeyStatement(p.HubIssuer(), wire.Module, p.Rcv, pub, notAfter, ev.Req))
 	if err != nil {
 		return
 	}

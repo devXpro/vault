@@ -17,7 +17,7 @@ import (
 	"github.com/devXpro/vault/internal/vaultd/backend"
 	"github.com/devXpro/vault/internal/vaultd/backend/browsermodule"
 	"github.com/devXpro/vault/internal/vaultd/envelope"
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 const (

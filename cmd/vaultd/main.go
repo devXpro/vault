@@ -30,7 +30,7 @@ import (
 	"github.com/devXpro/vault/internal/vaultd/control"
 	"github.com/devXpro/vault/internal/vaultd/daemon"
 	"github.com/devXpro/vault/internal/vaultd/store"
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // version is set at build time (-ldflags "-X main.version=...").
@@ -67,7 +67,6 @@ type opts struct {
 	hub, name                          string
 	backends                           string
 	paseoURL                           string
-	repairDelay                        time.Duration
 }
 
 func (o *opts) register(fs *flag.FlagSet) {
@@ -80,8 +79,6 @@ func (o *opts) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.name, "name", "", "this receiver's name, e.g. mac")
 	fs.StringVar(&o.backends, "backend", "paseo", "fill backends, comma-separated: paseo, browser")
 	fs.StringVar(&o.paseoURL, "paseo", paseo.DefaultBase, "the Paseo daemon's address (loopback only)")
-	fs.DurationVar(&o.repairDelay, "repair-delay", 70*time.Second,
-		"memory mode: wait before a re-pair so the previous run's poll has ended")
 }
 
 func (o *opts) resolve() error {
@@ -216,7 +213,7 @@ func newDaemon(o *opts, log *slog.Logger) (*daemon.Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	return daemon.New(daemon.Config{Store: st, Backends: bs, Log: log, Version: version, RepairDelay: o.repairDelay}),
+	return daemon.New(daemon.Config{Store: st, Backends: bs, Log: log, Version: version}),
 		nil
 }
 

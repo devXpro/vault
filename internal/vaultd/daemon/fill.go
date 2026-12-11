@@ -16,7 +16,7 @@ import (
 	"github.com/devXpro/vault/internal/vaultd/backend"
 	"github.com/devXpro/vault/internal/vaultd/envelope"
 	"github.com/devXpro/vault/internal/vaultd/store"
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // fill opens an envelope with the request's key, checks it, runs the backend and reports (§9.4-9.7).
@@ -56,7 +56,7 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	devices := append([]string(nil), p.Devices...)
 	d.mu.Unlock()
 	opened, err := envelope.Open(priv, value, envelope.Params{
-		Hub: p.Hub, Rcv: p.Rcv, Req: req, Now: d.now(), Devices: devices, Backend: d.backendFor,
+		Hub: p.HubIssuer(), Rcv: p.Rcv, Req: req, Now: d.now(), Devices: devices, Backend: d.backendFor,
 	})
 	if err != nil {
 		var r *envelope.Refusal
@@ -178,12 +178,11 @@ func (d *Daemon) repair(ctx context.Context, mem *store.Memory, st store.State, 
 		return
 	}
 	hub, err := api.NormalizeHub(st.Hub)
-	if err != nil {
+	if err != nil || st.Issuer != "" && !api.ValidIssuer(st.Issuer) {
 		d.revoked("state_invalid")
 		return
 	}
 	d.log.Info("re-pairing after a restart: approve on the phone", "name", st.Name, "old_rcv", st.Rcv)
-	d.idle(ctx, d.cfg.RepairDelay)
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return
@@ -207,8 +206,8 @@ func (d *Daemon) repair(ctx context.Context, mem *store.Memory, st store.State, 
 				d.revoked("repair_invalid")
 				return
 			}
-			p := &store.Pairing{V: 1, Hub: hub, Name: st.Name, Rcv: ans.Rcv, Cap: ans.Cap, Mode: wire.ModeMemory,
-				Backends: d.prefixes(), Ticket: ans.Ticket}
+			p := &store.Pairing{V: 1, Hub: hub, Issuer: st.Issuer, Name: st.Name, Rcv: ans.Rcv, Cap: ans.Cap,
+				Mode: wire.ModeMemory, Backends: d.prefixes(), Ticket: ans.Ticket}
 			_ = p.SetKey(priv, false)
 			if err := mem.Save(p); err != nil {
 				d.log.Error("cannot keep the new ticket", "error", err.Error())

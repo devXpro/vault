@@ -20,7 +20,7 @@ Sign the macOS binary with a stable identity (Developer ID) before it creates it
 |---|---|
 | `vaultd pair --hub https://hub.example.com --name mac [CODE]` | Pairs. Without `CODE` it asks for it on the terminal (a code in argv shows in `ps` and the shell history; it is single use and valid 10 minutes). When a daemon runs, it pairs through its control socket; otherwise it pairs and stores the Keychain item itself. Prints the key fingerprint to compare with the phone's trust step. |
 | `vaultd run [--backend paseo] [--paseo http://127.0.0.1:6767]` | The daemon. Unpaired, it waits for a pairing over its socket. |
-| `vaultd run --mode memory [--state DIR]` | Memory mode (the server). The first start pairs from `VAULTD_HUB`, `VAULTD_NAME`, `VAULTD_PAIR_CODE` (removed from the environment at once); later starts re-pair with the ticket after `--repair-delay` (70 s by default). |
+| `vaultd run --mode memory [--state DIR]` | Memory mode (the server). The first start pairs from `VAULTD_HUB`, `VAULTD_NAME`, `VAULTD_PAIR_CODE` (removed from the environment at once); later starts re-pair with the ticket at once: the person approves on the phone (§8.7). |
 | `vaultd status` | The running daemon's state, name, hub, fingerprint, online, pinned and refused device fingerprints, last error code, recent fills. |
 | `vaultd trust-device "ABCD EFGH IJKL MNOP"` | Pins the device key whose envelope was refused (only that one). Compare with the fingerprint the iPhone app shows first. |
 | `vaultd unpair` | Tells vault (best effort) and forgets the pairing. |
@@ -33,10 +33,10 @@ Common flags: `--dir` (default `~/Library/Application Support/vaultd`), `--socke
 
 | What | Where | Secret |
 |---|---|---|
-| The pairing: hub, name, receiver id, capability, identity key (PKCS#8), pinned device keys | Keychain item, login keychain, generic password, service `vaultd`, account `<hub host>/<name>` | yes |
-| Which item: hub, name, receiver id | `<dir>/config.json` (0600, directory 0700) | no |
+| The pairing: hub, issuer, name, receiver id, capability, identity key (PKCS#8), pinned device keys | Keychain item, login keychain, generic password, service `vaultd`, account `<hub host>/<name>` | yes |
+| Which item: hub, issuer, name, receiver id | `<dir>/config.json` (0600, directory 0700) | no |
 | Control socket | `<dir>/control.sock` (0600) | no |
-| Memory mode: hub, name, receiver id; the re-pair ticket | `<state>/state.json`, `<state>/ticket` (0600) | the ticket only asks the phone |
+| Memory mode: hub, issuer, name, receiver id; the re-pair ticket | `<state>/state.json`, `<state>/ticket` (0600) | the ticket only asks the phone |
 | Short-lived keys, envelopes, values | memory only, for one request | yes |
 | The drop file of a Paseo fill | `<agent workspace>/.vaultd-drop/<random>.json` (0600, directory 0700 with a `.gitignore` of `*`), for well under a second | AES-GCM ciphertext; the key is only in the page function |
 | Logs | stderr; under launchd `~/Library/Logs/vaultd/vaultd.log` | never a value, capability, ticket, code, key, envelope, URL or origin |
@@ -61,6 +61,13 @@ These APIs are deprecated but are the only way to set an access list on the file
 protection keychain needs an entitlement, so a signed and entitled build (and a Secure Enclave identity key) is later
 hardening.
 
+## The hub string
+
+`--hub` is the address `vaultd` calls. Key statements and envelopes are bound to the hub's public URL (`HUB_ISSUER`),
+which vault names in its pair answer (`hub`); `vaultd` keeps that value as the pairing's `issuer` and uses it for
+everything it signs or checks. The two may differ (a hub reached through another name); a pairing made before the
+answer carried `hub` falls back to the typed address.
+
 ## Logs
 
 INFO: state changes, request ids, outcome and detail codes, key ids, fingerprints, receiver ids. DEBUG adds the Paseo
@@ -74,7 +81,9 @@ golangci-lint run ./...
 VAULTD_KEYCHAIN_TEST=1 go test ./internal/vaultd/store -run TestKeychainItems   # the real login keychain, opt-in
 ```
 
-Everything runs against fakes: `internal/vaultd/vaulttest` (vault's receiver API, which also plays the phone with
+Two layers. `internal/interop` runs the real `vaultd` daemon against the real vault module (its HTTP handler and core,
+with the hub's signed public header in a thin shim) and a simulated phone: pairing, a whole login, a quick restart
+and a clone. Everything else runs against fakes: `internal/vaultd/vaulttest` (vault's receiver API, which also plays the phone with
 `confirm.SealEnvelope`) and `internal/vaultd/backend/paseo/paseotest` (Paseo's agent MCP endpoint and a simulated login
 page that decrypts the drop file as the page function does). No test calls the real Paseo daemon or opens a browser.
 `TestNoLeak` runs whole logins with a marker password and looks for it in the logs, every body sent to vault, every

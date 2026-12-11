@@ -29,8 +29,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/devXpro/vault/internal/origin"
 	"github.com/devXpro/vault/internal/vaultd/backend"
-	"github.com/devXpro/vault/internal/vaultd/origin"
 )
 
 // DefaultBase is the Paseo daemon's address.

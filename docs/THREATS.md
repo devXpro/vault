@@ -39,7 +39,7 @@ uses, when, from which receiver); availability (being able to log in at all).
 | Paseo daemon | the fill script's text (origins and a one-time file key, no values), the path of the drop file, the tab | the values (they travel in the file) |
 | Browser and the login page | the values while the form is filled and sent; then the session | other logins |
 | Phone | everything of the person's own records (after Face ID) | — |
-| Other programs of the owner's macOS user | the Keychain item only through the system's prompt; the drop file for about 0.5 s, encrypted | the file key (it is in a Paseo call, not on disk) |
+| Other programs of the owner's macOS user | the Keychain item only through the system's prompt; the drop file for well under a second, encrypted | the file key (it is in a Paseo call, not on disk) |
 
 ## 3. During a login and between logins
 
@@ -80,11 +80,23 @@ The agent can run JavaScript in its own tab (`browser_evaluate`) and read files 
   Paseo endpoint is a compromised Mac session (§4.10), not a model.
 - **Reading the fields afterwards**: the page script sends the form at once; a password field still present after
   sending is cleared (`rejected`); on any failure the fields set are cleared.
-- **The drop file**: it lives in the agent's workspace (Paseo's rule for uploads) for about 0.5 s, `0600`, under a
-  `.gitignore` of `*`, and holds AES-GCM ciphertext; its key is only in the fill script sent to Paseo. A concurrent
-  `git add -A` or backup would capture ciphertext only; a crash that leaves the file leaves ciphertext only.
-- **Snapshots** of a filled password field: the fill and the sending happen inside one page event; Paseo's
-  accessibility snapshot does not show password values (to be confirmed by V7's leak scan).
+- **The drop file**: it lives in the agent's workspace (Paseo's rule for uploads), `0600`, under a `.gitignore` of `*`,
+  and holds AES-GCM ciphertext; its key is only in the fill script sent to Paseo. It is deleted as soon as the page
+  reports that it has read it (at most 3 s, and in a `finally` either way). A concurrent `git add -A` or backup would
+  capture ciphertext only; a crash that leaves the file leaves ciphertext only. The input it is uploaded into has a
+  random label per round, so a page cannot plant a decoy input with the expected name.
+- **Snapshots of a filled field.** Paseo's accessibility snapshot **can** show an input's value: for an input that has
+  no label, no `aria-label`, `aria-labelledby`, `title` or placeholder, the snapshot script uses the element's value as
+  its accessible name, password inputs included (`nameFor()` in Paseo's browser-automation snapshot script). A filled,
+  unlabelled password field would then appear as `textbox "<password>"` in any agent's snapshot. What `vaultd` does:
+  its page function gives **every field it fills** an `aria-label` (`Login`, `Password`) before it sets the value, so
+  those fields show a label and not their value; password fields still present after the send are cleared; the fill and
+  the send happen in one page event. **Residual risk:** fields that the site itself owns or fills (a copy of the
+  password the page script writes into another field, a confirmation field) are not under `vaultd`'s control; if one of
+  them has no label, placeholder or title, a snapshot taken before the form is submitted could show its value, until
+  the page navigates away. The window is the time between the fill and the send. Proposed upstream fix: Paseo should
+  never use a password input's value as its name. The live leak check (PROTOCOL §13) looks at a snapshot taken right
+  after a fill.
 
 Not covered: the login name may appear on the logged-in page, and the model then sees it.
 
@@ -116,6 +128,9 @@ vault holds metadata and ciphertext. It can:
 - **pair a receiver of its own** and ask the phone to re-seal to it: the phone asks "Trust receiver X, key …?" (H6)
   with a fingerprint the person never saw printed by their own `vaultd`. This is the one decision that protects every
   later login: **trust a receiver only right after pairing it yourself, and only when the fingerprints match**.
+- **name the wrong hub** in the pair answer: `vaultd` binds statements and envelopes to what the answer says (and
+  refuses an answer whose `hub` is not a plain https URL); a wrong string makes the phone refuse the statement
+  (`receiver_key`), so logins fail closed. It cannot make a value reach anyone else.
 - **replay** a receiver's old key statement: statements carry `not_after` and the request id (H5); an expired one is
   refused by the phone; a live one belongs to the real `vaultd`, which opens an envelope only for the request it made
   that key for, and destroys the key after one use.
@@ -125,7 +140,8 @@ vault holds metadata and ciphertext. It can:
   that forges exactly that one is detected at the next real envelope (`envelope_invalid`, the refused fingerprint shown
   in `vaultd status`).
 - **change the target** in the context to another tab of the same Paseo: `vaultd` checks that the tab belongs to the
-  named agent and is on the record's origin; the harm is a login in another tab of the same person.
+  named agent (in the workspace Paseo reports for that agent) and is on the record's origin; the harm is a login in
+  another tab of the same person.
 
 It cannot open a bundle or an envelope, so it cannot get a password.
 
@@ -148,7 +164,10 @@ Everything of 4.4, plus:
 | capability alone (e.g. from a logged request body) | nothing: every call also needs the identity key's signature; a correct capability with a wrong signature trips the wire (§8.9) and revokes the receiver |
 | identity key alone | nothing: every call also needs the capability |
 | both (the Keychain item read on a compromised Mac session) | the attacker can poll and publish keys, and receives envelopes **only for logins the person approves to that receiver**. If the real `vaultd` runs too, the second key for one request trips the wire (§8.9) and revokes the receiver. The person revokes the receiver on the vault screen. |
-| the re-pair ticket (memory mode) | only a request to the person's phone to re-pair, at a moment they did not expect; while the real receiver runs it trips the wire; a denied or expired re-pair revokes the receiver (§8.7) |
+| the re-pair ticket (memory mode) | only a request to the person's phone to re-pair, at a moment they did not expect; if the real receiver calls vault while that re-pair is pending it trips the wire; a denied or expired re-pair revokes the receiver (§8.7) |
+| the hash of a revoked receiver's capability (kept 30 days, §8.8) | nothing: it is SHA-256 of 256 random bits, and it only lets vault answer `revoked` to a call that has the capability and the signature |
+
+A capability in a logged request body is a logging failure; none of the code logs one (4.16).
 
 The identity key and the capability are in a Keychain item that only `vaultd` may read without the system's prompt
 (§9.1). A process of the same user that can make the user approve that prompt, or that runs as the user with code
@@ -157,9 +176,11 @@ injection into `vaultd`, is a compromised Mac session.
 ### 4.7 Cloned receivers
 
 The tripwire (§8.9) revokes a receiver and alerts the person when two copies show: two different short-lived keys for
-one request, a correct capability with a wrong signature, a call from a superseded generation, or a re-pair while the
-current generation is online. A copy that stays silent until the real one stops is not caught until it acts; it still
-gets only logins the person approves to that receiver.
+one request, a correct capability with a wrong signature, a call from a superseded generation, or a call of the
+old generation while its re-pair is pending. A quick restart of the one real receiver never trips it (the old process
+is gone and calls nothing); a clone started while the original runs does, because the original polls again while the
+re-pair waits. A copy that stays silent until the real one stops is not caught until it acts; it still gets only logins
+the person approves to that receiver.
 
 ### 4.8 Lost or stolen phone
 
@@ -179,7 +200,7 @@ gets only logins the person approves to that receiver.
 
 The Paseo daemon's agent endpoint is open to local programs without a password (R2, deferred). A program running as
 the owner can drive any Paseo tab, read the DOM while `vaultd` fills, or read `vaultd`'s memory. It gets the login being
-filled and the session. Accepted residual risk (PLAN §4); the defence is not having one, and logging out after use.
+filled and the session. Accepted residual risk; the defence is not having one, and logging out after use.
 
 ### 4.11 A compromised or hostile login page
 
@@ -188,7 +209,8 @@ for a person typing it. Out of scope.
 
 ### 4.12 Replays
 
-- Receiver calls: timestamp ±120 s and a nonce remembered 5 minutes per receiver (§8.1).
+- Receiver calls: timestamp ±120 s and a nonce remembered 5 minutes per receiver (§8.1); `poll` is limited to 30 a minute,
+`key` and `report` to 10, so a replay or a flood is cut off (§8.8).
 - Envelopes: each opens only with a one-request key that is destroyed after the first open.
 - Key statements: bound to the request id and `not_after` (H5).
 - Pairing codes and tickets: single use; a used ticket is replaced at every re-pair.
@@ -203,8 +225,10 @@ person declines because it is not the fingerprint their `vaultd` printed.
 
 ### 4.14 Wrong-target fills
 
-The target comes from the assistant. `vaultd` checks that the tab belongs to the named Paseo agent, and the origins.
-An agent that names another agent's tab of the same person can at most log that tab in to the approved site.
+The target comes from the assistant (the plugin's `vault_target` tool only composes the string and checks nothing). `vaultd`
+checks that the tab belongs to the named Paseo agent, and the origins; a tab that is not the agent's, or is gone, ends
+as `target_gone`. An agent that names another agent's tab of the same person can at most log that tab in to the
+approved site.
 
 ### 4.15 Existence oracles
 
@@ -221,8 +245,9 @@ receiver.
 - Memory: values are kept as byte slices and overwritten after use. Go may still leave copies (decoder buffers, the
   garbage collector) until the memory is reused, and JavaScript strings in the page cannot be wiped. A memory dump of
   `vaultd` or the browser shortly after a fill can hold that login: covered by 4.10's assumption.
-- V7 scans every tool answer, log line, notification text and plugin log for marker values (fake credentials) and
-  must find none.
+- The tests run whole logins with marker values (fake credentials) and look for them in every log line, every body sent
+  to vault, every Paseo tool argument, the status and every file left behind (`TestNoLeak`, and the log checks of the
+  module's core tests); the live leak check (PROTOCOL §13) repeats it on the real system.
 
 ### 4.17 The server receiver (stage 4)
 

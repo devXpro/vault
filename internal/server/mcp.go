@@ -22,7 +22,8 @@ const (
 		" receiver, the login names that receiver may use without the owner picking one. Never shows a login or a" +
 		" password." + rules
 	descLogin = "Asks to log in on a receiver's browser tab: give the login's alias (or \"recent\"), or the site's" +
-		" address, the receiver and the target of your tab (for Paseo: paseo:<your agent id>/<browser id>). The" +
+		" address, the receiver and the target of your tab (for Paseo: call the Paseo tool vault_target with your" +
+		" browserId and pass its target; if you have no such tool, build paseo:<your agent id>/<browser id>). The" +
 		" owner approves on the iPhone with Face ID, then the receiver fills and sends the site's login form; you" +
 		" never see the login or the password. Show the owner the code from the answer, then call vault_wait." + rules
 	descWait = "Waits for the outcome of a login request (vault_login), up to wait seconds (default 50), and says what" +
@@ -38,7 +39,7 @@ type loginIn struct {
 	Alias    string `json:"alias,omitempty" jsonschema:"the login's alias from vault_aliases, or recent; or give site instead"`
 	Site     string `json:"site,omitempty" jsonschema:"the address of the site to log in to, e.g. https://example.com/login; or give alias instead"`
 	Receiver string `json:"receiver,omitempty" jsonschema:"the receiver's name, from vault_aliases"`
-	Target   string `json:"target,omitempty" jsonschema:"your browser tab for the receiver, e.g. paseo:<agent id>/<browser id>"`
+	Target   string `json:"target,omitempty" jsonschema:"your browser tab for the receiver: for Paseo the target vault_target(browserId) gives, e.g. paseo:<agent id>/<browser id>"`
 }
 
 type waitIn struct {

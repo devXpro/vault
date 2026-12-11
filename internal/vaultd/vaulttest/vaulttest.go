@@ -21,7 +21,7 @@ import (
 	"github.com/devXpro/family-hub/pkg/contract"
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // Receiver is a paired receiver as the fake keeps it.
@@ -54,10 +54,15 @@ type Report struct {
 	Detail  string
 }
 
-// Vault is the fake. Hub is the address vaultd pairs with (the httptest server's URL).
+// Vault is the fake. Hub is the address vaultd pairs with (the httptest server's URL). Issuer is what the hub calls
+// itself ($HUB_ISSUER): the pair answer names it, and key statements and envelopes are bound to it (by default it is
+// Hub; a test may set another loopback spelling to prove vaultd uses the answer, not the typed address).
 type Vault struct {
 	Hub    string
-	Server *httptest.Server
+	Issuer string
+	// OmitIssuer makes the pair answer leave `hub` out, like a vault from before the field existed.
+	OmitIssuer bool
+	Server     *httptest.Server
 	// HoldMax bounds how long a poll or repair is held (tests keep it short).
 	HoldMax time.Duration
 
@@ -94,7 +99,17 @@ func New() *Vault {
 	}
 	v.Server = httptest.NewServer(http.HandlerFunc(v.serve))
 	v.Hub = v.Server.URL
+	v.Issuer = v.Hub
 	return v
+}
+
+// issuer is the hub string statements and envelopes are bound to: Issuer, or Hub when a test left it empty (a test
+// that builds Vault without New).
+func (v *Vault) issuer() string {
+	if v.Issuer != "" {
+		return v.Issuer
+	}
+	return v.Hub
 }
 
 // Close stops the server.
@@ -167,7 +182,7 @@ func (v *Vault) Seal(dev *ecdsa.PrivateKey, k Key, site, login, password, target
 		V: confirm.EnvelopeVersion, Confirm: wire.Module + ":" + k.Req, Request: confirm.Encode(make([]byte, 32)),
 		Context: string(ctx), Values: values, Bound: map[string]string{"site": site},
 		ApprovedAt: time.Now().UnixMilli(),
-	}, v.Hub, wire.Module, k.Rcv)
+	}, v.issuer(), wire.Module, k.Rcv)
 	if err != nil {
 		panic(err)
 	}
@@ -243,7 +258,7 @@ func (v *Vault) pair(w http.ResponseWriter, body wire.Body, payload []byte) {
 		return
 	}
 	pub, err := confirm.DecodeKey(p.Pub)
-	if err != nil || wire.Verify(pub, wire.OpPair, body) != nil || !v.fresh(p.TS, p.N) {
+	if err != nil || wire.VerifyBody(pub, wire.OpPair, body) != nil || !v.fresh(p.TS, p.N) {
 		answer(w, http.StatusForbidden, wire.ErrorAnswer{Error: wire.ErrDenied})
 		return
 	}
@@ -264,6 +279,9 @@ func (v *Vault) pair(w http.ResponseWriter, body wire.Body, payload []byte) {
 	rc := &Receiver{ID: randID("rcv_"), Name: p.Name, Identity: pub, CapHash: sha256.Sum256([]byte(c)),
 		Backends: p.Backends, Mode: p.Mode}
 	ans := wire.PairAnswer{Rcv: rc.ID, Cap: c, Name: p.Name, Fingerprint: confirm.Fingerprint(pub)}
+	if !v.OmitIssuer {
+		ans.Hub = v.issuer()
+	}
 	if p.Mode == wire.ModeMemory {
 		rc.Ticket = randCap()
 		ans.Ticket = rc.Ticket
@@ -279,7 +297,7 @@ func (v *Vault) repair(w http.ResponseWriter, r *http.Request, body wire.Body, p
 		return
 	}
 	pub, err := confirm.DecodeKey(p.Pub)
-	if err != nil || wire.Verify(pub, wire.OpRepair, body) != nil || !v.fresh(p.TS, p.N) {
+	if err != nil || wire.VerifyBody(pub, wire.OpRepair, body) != nil || !v.fresh(p.TS, p.N) {
 		answer(w, http.StatusForbidden, wire.ErrorAnswer{Error: wire.ErrDenied})
 		return
 	}
@@ -333,7 +351,7 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 	rc := v.receivers[c.Rcv]
 	v.mu.Unlock()
 	h := sha256.Sum256([]byte(c.Cap))
-	if rc == nil || subtle.ConstantTimeCompare(h[:], rc.CapHash[:]) != 1 || wire.Verify(rc.Identity, op, body) != nil ||
+	if rc == nil || subtle.ConstantTimeCompare(h[:], rc.CapHash[:]) != 1 || wire.VerifyBody(rc.Identity, op, body) != nil ||
 		!v.fresh(c.TS, c.N) {
 		answer(w, http.StatusForbidden, wire.ErrorAnswer{Error: wire.ErrDenied})
 		return
@@ -357,7 +375,7 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 			return
 		}
 		// As the phone does: the statement, with the request id as the nonce.
-		if _, _, err := confirm.CheckReceiverKey(v.Hub, wire.Module, receiverOf(rc, k), time.Now()); err != nil {
+		if _, _, err := confirm.CheckReceiverKey(v.issuer(), wire.Module, receiverOf(rc, k), time.Now()); err != nil {
 			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
 			return
 		}

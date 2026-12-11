@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/devXpro/vault/internal/vaultd/wire"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // Service is the Keychain item's service; its account is "<hub host>/<name>".
@@ -77,7 +77,7 @@ func (k *Keychain) Load() (*Pairing, error) {
 		return nil, errors.New("store: the Keychain item is not a pairing")
 	}
 	clear(data)
-	if p.Hub != st.Hub || p.Name != st.Name {
+	if p.Hub != st.Hub || p.Issuer != st.Issuer || p.Name != st.Name {
 		return nil, errors.New("store: the Keychain item belongs to another pairing")
 	}
 	if _, err := p.Key(); err != nil {
@@ -105,7 +105,7 @@ func (k *Keychain) Save(p *Pairing) error {
 	if err := k.Items.Set(Service, Account(p.Hub, p.Name), data); err != nil {
 		return err
 	}
-	st, err := json.Marshal(State{V: 1, Hub: p.Hub, Name: p.Name, Rcv: p.Rcv, Backends: p.Backends})
+	st, err := json.Marshal(State{V: 1, Hub: p.Hub, Issuer: p.Issuer, Name: p.Name, Rcv: p.Rcv, Backends: p.Backends})
 	if err != nil {
 		return err
 	}
