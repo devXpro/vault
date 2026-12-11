@@ -1,0 +1,259 @@
+// Package wire holds the formats of the receiver API (docs/PROTOCOL.md §8) that vault and vaultd share: the signed
+// body, the payload of every op, the events of a poll and the answers. Keys and signatures follow the hub's
+// confirmation contract (github.com/devXpro/family-hub/pkg/contract/confirm): a public key is base64url of the 65-byte
+// uncompressed P-256 point, a signature raw r||s, a key id confirm.KID, a fingerprint confirm.Fingerprint.
+package wire
+
+import (
+	"crypto/ecdsa"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"regexp"
+
+	"github.com/devXpro/family-hub/pkg/contract/confirm"
+)
+
+// Module is the hub module id of vault. Receiver key statements and envelopes are bound to it.
+const Module = "vault"
+
+// Label is the first line of the message every call signs.
+const Label = "fh-vault/v1"
+
+// Ops of the receiver API: POST <hub>/api/vault/public/v1/<op>.
+const (
+	OpPair   = "pair"
+	OpPoll   = "poll"
+	OpKey    = "key"
+	OpReport = "report"
+	OpRepair = "repair"
+	OpUnpair = "unpair"
+)
+
+// Modes of a receiver (§9.1).
+const (
+	ModeKeychain = "keychain"
+	ModeMemory   = "memory"
+)
+
+// Backends a receiver may declare at pairing: the prefix of a target ("paseo:<agent>/<tab>").
+const (
+	BackendPaseo   = "paseo"
+	BackendBrowser = "browser"
+)
+
+// Event types of a poll answer (§8.5).
+const (
+	EventKeyNeeded = "key_needed"
+	EventEnvelope  = "envelope"
+	EventCancel    = "cancel"
+	EventRevoked   = "revoked"
+)
+
+// Error codes of the receiver API's refusals.
+const (
+	ErrDenied      = "denied"
+	ErrRevoked     = "revoked"
+	ErrInvalid     = "invalid"
+	ErrRateLimited = "rate_limited"
+	ErrNameTaken   = "name_taken"
+)
+
+// Outcomes a receiver reports (§9.7).
+const (
+	OutcomeDone               = "done"
+	OutcomeNeedsCode          = "needs_code"
+	OutcomeRejected           = "rejected"
+	OutcomeWrongSite          = "wrong_site"
+	OutcomeNoLoginForm        = "no_login_form"
+	OutcomeTargetGone         = "target_gone"
+	OutcomeBackendUnavailable = "backend_unavailable"
+	OutcomeTimeout            = "timeout"
+	OutcomeEnvelopeInvalid    = "envelope_invalid"
+)
+
+// Limits.
+const (
+	MaxPayload = 4096 // bytes of a payload's JSON
+	MaxWait    = 25   // seconds a poll or a repair is held
+	MaxSkew    = 120  // seconds a call's ts may be off vault's clock
+	MaxKeyLife = 300  // seconds a short-lived key may live (not_after - now)
+)
+
+// Syntax of ids, names and codes.
+var (
+	ReceiverID   = regexp.MustCompile(`^rcv_[A-Za-z0-9_-]{22}$`)
+	RequestID    = regexp.MustCompile(`^lr_[A-Za-z0-9_-]{22}$`)
+	ReceiverName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	DetailCode   = regexp.MustCompile(`^[a-z_]{1,32}$`)
+	Capability   = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	NonceSyntax  = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+)
+
+// Body is what every call POSTs: the payload's JSON bytes and the identity key's signature, both base64url.
+type Body struct {
+	P string `json:"p"`
+	S string `json:"s"`
+}
+
+// Common are the fields every payload but pair and repair carries.
+type Common struct {
+	Rcv string `json:"rcv"`
+	Cap string `json:"cap"`
+	TS  int64  `json:"ts"`
+	N   string `json:"n"`
+}
+
+// Pair is the payload of pair, signed by the key in Pub.
+type Pair struct {
+	Code     string   `json:"code"`
+	Name     string   `json:"name"`
+	Pub      string   `json:"pub"`
+	Backends []string `json:"backends"`
+	Mode     string   `json:"mode"`
+	TS       int64    `json:"ts"`
+	N        string   `json:"n"`
+}
+
+// PairAnswer is pair's answer.
+type PairAnswer struct {
+	Rcv         string `json:"rcv"`
+	Cap         string `json:"cap"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	Ticket      string `json:"ticket,omitempty"`
+	// Hub is the hub's public URL ($HUB_ISSUER) exactly as key statements and envelopes bind it: the receiver
+	// keeps this string, not the address typed at pairing.
+	Hub string `json:"hub,omitempty"`
+}
+
+// Poll is the payload of poll.
+type Poll struct {
+	Common
+	Wait int `json:"wait"`
+}
+
+// Event is one event of a poll answer.
+type Event struct {
+	Type     string `json:"type"`
+	Req      string `json:"req,omitempty"`
+	Round    int    `json:"round,omitempty"`
+	NotAfter int64  `json:"not_after,omitempty"`
+	Envelope string `json:"envelope,omitempty"`
+}
+
+// PollAnswer is poll's answer.
+type PollAnswer struct {
+	Events []Event `json:"events"`
+}
+
+// Key is the payload of key: a short-lived key for a request and round. Kid is confirm.KID(Pub), Sig the identity
+// key's signature over confirm.ReceiverKeyStatement(hub, Module, rcv, pub, NotAfter, Req).
+type Key struct {
+	Common
+	Req      string `json:"req"`
+	Round    int    `json:"round"`
+	Kid      string `json:"kid"`
+	Pub      string `json:"pub"`
+	NotAfter int64  `json:"not_after"`
+	Sig      string `json:"sig"`
+}
+
+// Report is the payload of report.
+type Report struct {
+	Common
+	Req     string `json:"req"`
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+// Repair is the payload of repair, signed by the new identity key in Pub.
+type Repair struct {
+	Old    string `json:"old"`
+	Ticket string `json:"ticket"`
+	Name   string `json:"name"`
+	Pub    string `json:"pub"`
+	Wait   int    `json:"wait"`
+	TS     int64  `json:"ts"`
+	N      string `json:"n"`
+}
+
+// Unpair is the payload of unpair.
+type Unpair struct {
+	Common
+}
+
+// Repair statuses.
+const (
+	RepairPending  = "pending"
+	RepairApproved = "approved"
+)
+
+// RepairAnswer is repair's answer.
+type RepairAnswer struct {
+	Status      string `json:"status"`
+	Rcv         string `json:"rcv,omitempty"`
+	Cap         string `json:"cap,omitempty"`
+	Ticket      string `json:"ticket,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// ErrorAnswer is the body of a refusal.
+type ErrorAnswer struct {
+	Error string `json:"error"`
+}
+
+// Message is what the signature of a call covers: "fh-vault/v1\n<op>\n<p>".
+func Message(op, p string) []byte {
+	return []byte(Label + "\n" + op + "\n" + p)
+}
+
+// ErrBody is a body that is not {p, s} of the right encodings and sizes.
+var ErrBody = errors.New("wire: not a signed body")
+
+// Sign encodes payload and signs it for op with the identity key.
+func Sign(priv *ecdsa.PrivateKey, op string, payload any) (Body, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return Body{}, err
+	}
+	if len(raw) > MaxPayload {
+		return Body{}, errors.New("wire: payload too large")
+	}
+	p := base64.RawURLEncoding.EncodeToString(raw)
+	sig, err := confirm.Sign(priv, Message(op, p))
+	if err != nil {
+		return Body{}, err
+	}
+	return Body{P: p, S: confirm.Encode(sig)}, nil
+}
+
+// Open decodes a body's payload and signature without checking the signature: the caller verifies it with the key
+// the payload names (Verify).
+func Open(b Body) (raw, sig []byte, err error) {
+	if len(b.P) > base64.RawURLEncoding.EncodedLen(MaxPayload) {
+		return nil, nil, ErrBody
+	}
+	raw, err = base64.RawURLEncoding.Strict().DecodeString(b.P)
+	if err != nil || len(raw) == 0 {
+		return nil, nil, ErrBody
+	}
+	sig, err = confirm.Decode(b.S)
+	if err != nil || len(sig) != confirm.SigLen {
+		return nil, nil, ErrBody
+	}
+	return raw, sig, nil
+}
+
+// Verify checks sig over the message of op and the body's p with a 65-byte public key.
+func Verify(pub []byte, op, p string, sig []byte) error {
+	return confirm.Verify(pub, Message(op, p), sig)
+}
+
+// Nonce is 16 random bytes, base64url.
+func Nonce() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}

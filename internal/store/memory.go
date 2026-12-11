@@ -1,0 +1,165 @@
+package store
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"sync"
+)
+
+// Memory is a Store in memory, for tests and local runs.
+type Memory struct {
+	mu   sync.Mutex
+	keys map[string][]byte
+	docs map[string]Doc // acc + "/" + person
+}
+
+var _ Store = (*Memory)(nil)
+
+// NewMemory returns an empty Memory.
+func NewMemory() *Memory {
+	return &Memory{keys: map[string][]byte{}, docs: map[string]Doc{}}
+}
+
+func key(acc, person string) string { return acc + "/" + person }
+
+func clone(d Doc) Doc {
+	d.State = slices.Clone(d.State)
+	d.Receivers = slices.Clone(d.Receivers)
+	d.OutIDs = slices.Clone(d.OutIDs)
+	return d
+}
+
+// Key implements Store.
+func (m *Memory) Key(_ context.Context, acc string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k, ok := m.keys[acc]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return slices.Clone(k), nil
+}
+
+// AddKey implements Store.
+func (m *Memory) AddKey(_ context.Context, acc string, wrapped []byte) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if k, ok := m.keys[acc]; ok {
+		return slices.Clone(k), nil
+	}
+	m.keys[acc] = slices.Clone(wrapped)
+	return slices.Clone(wrapped), nil
+}
+
+// Get implements Store.
+func (m *Memory) Get(_ context.Context, acc, person string) (Doc, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.docs[key(acc, person)]
+	if !ok {
+		return Doc{}, ErrNotFound
+	}
+	return clone(d), nil
+}
+
+func (m *Memory) find(match func(Doc) bool) (Doc, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, d := range m.docs {
+		if match(d) {
+			return clone(d), nil
+		}
+	}
+	return Doc{}, ErrNotFound
+}
+
+func (m *Memory) filter(limit int, match func(Doc) bool) []Doc {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Doc
+	for _, k := range slices.Sorted(maps.Keys(m.docs)) {
+		if len(out) >= limit {
+			break
+		}
+		if d := m.docs[k]; match(d) {
+			out = append(out, clone(d))
+		}
+	}
+	return out
+}
+
+// ByReceiver implements Store.
+func (m *Memory) ByReceiver(_ context.Context, rcv string) (Doc, error) {
+	return m.find(func(d Doc) bool { return slices.Contains(d.Receivers, rcv) })
+}
+
+// ByPairHash implements Store.
+func (m *Memory) ByPairHash(_ context.Context, hash string) (Doc, error) {
+	if hash == "" {
+		return Doc{}, ErrNotFound
+	}
+	return m.find(func(d Doc) bool { return d.PairHash == hash })
+}
+
+// ByOutIDs implements Store.
+func (m *Memory) ByOutIDs(_ context.Context, ids []string) ([]Doc, error) {
+	return m.filter(len(m.docs)+1, func(d Doc) bool {
+		for _, id := range ids {
+			if slices.Contains(d.OutIDs, id) {
+				return true
+			}
+		}
+		return false
+	}), nil
+}
+
+// WithOutbox implements Store.
+func (m *Memory) WithOutbox(_ context.Context, limit int) ([]Doc, error) {
+	return m.filter(limit, func(d Doc) bool { return len(d.OutIDs) > 0 }), nil
+}
+
+// DueBy implements Store.
+func (m *Memory) DueBy(_ context.Context, now int64, limit int) ([]Doc, error) {
+	return m.filter(limit, func(d Doc) bool { return d.Due > 0 && d.Due <= now }), nil
+}
+
+// Put implements Store.
+func (m *Memory) Put(_ context.Context, d Doc) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := key(d.Acc, d.Person)
+	cur, ok := m.docs[k]
+	switch {
+	case !ok && d.Ver != 0, ok && cur.Ver != d.Ver:
+		return 0, ErrConflict
+	}
+	d = clone(d)
+	d.Ver++
+	m.docs[k] = d
+	return d.Ver, nil
+}
+
+// DeletePerson implements Store.
+func (m *Memory) DeletePerson(_ context.Context, acc, person string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.docs, key(acc, person))
+	return nil
+}
+
+// DeleteAccount implements Store.
+func (m *Memory) DeleteAccount(_ context.Context, acc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.keys, acc)
+	for k, d := range m.docs {
+		if d.Acc == acc {
+			delete(m.docs, k)
+		}
+	}
+	return nil
+}
+
+// Ping implements Store.
+func (m *Memory) Ping(context.Context) error { return nil }

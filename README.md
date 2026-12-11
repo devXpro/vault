@@ -17,7 +17,18 @@ person's behalf **without the model ever seeing the login or the password**.
 | `vaultd` | The receiver daemon. Fill backends: a Paseo browser tab (Mac), a browser module's fill API (server, later) | `cmd/vaultd` |
 | Paseo plugin | Thin: a pairing screen and a helper that names the calling agent's tab | `paseo-plugin/` |
 
-Status: specification. Nothing is implemented yet.
+Status: the module (`cmd/vault`, `internal/core`, `internal/server`, `internal/store`) is implemented; it needs a hub
+with module forms, `seal: device` and confirmations (family-hub stage 2).
+
+The module, from the repository root:
+
+```sh
+make test          # go test -race ./...: unit and handler tests, no Docker
+make integration   # adds the Mongo store suite in a throwaway mongo:8.0 container
+make lint          # golangci-lint
+make vendor        # after a dependency change (the image builds from vendor/)
+make check FAMILY_HUB=<family-hub checkout>   # hubctl module check: static rules, docker build, conformance
+```
 
 - [docs/PROTOCOL.md](docs/PROTOCOL.md): records, MCP tools, the receiver API, `vaultd`, the plugin, the layout.
 - [docs/THREATS.md](docs/THREATS.md): what each part sees, and what is and is not protected.

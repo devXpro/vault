@@ -1,0 +1,34 @@
+{
+  "comment": "Site text -> origins (docs/PROTOCOL.md §4.4). vault and vaultd both pin these. An absent origins means Parse refuses the text.",
+  "parse": [
+    {"site": "https://example.com", "origins": ["https://example.com"]},
+    {"site": "example.com", "origins": ["https://example.com"]},
+    {"site": "https://Login.Example.COM/path?q=1#frag", "origins": ["https://login.example.com"]},
+    {"site": "https://example.com:443/", "origins": ["https://example.com"]},
+    {"site": "https://example.com:8443", "origins": ["https://example.com:8443"]},
+    {"site": "HTTPS://example.com", "origins": ["https://example.com"]},
+    {"site": "https://www.example.com, https://login.example.com", "origins": ["https://www.example.com", "https://login.example.com"]},
+    {"site": "a.example.com b.example.com,c.example.com", "origins": ["https://a.example.com", "https://b.example.com", "https://c.example.com"]},
+    {"site": "example.com https://example.com/x", "origins": ["https://example.com"]},
+    {"site": "http://localhost:8080", "origins": ["http://localhost:8080"]},
+    {"site": "http://127.0.0.1", "origins": ["http://127.0.0.1"]},
+    {"site": "http://[::1]:9000", "origins": ["http://[::1]:9000"]},
+    {"site": "https://bücher.example", "origins": ["https://xn--bcher-kva.example"]},
+    {"site": "https://192.0.2.7", "origins": ["https://192.0.2.7"]},
+    {"site": ""},
+    {"site": " , "},
+    {"site": "http://example.com"},
+    {"site": "ftp://example.com"},
+    {"site": "https://alice:pw@example.com"},
+    {"site": "https://"},
+    {"site": "mailto:alice@example.com"},
+    {"site": "a.example b.example c.example d.example e.example f.example"}
+  ],
+  "alias": [
+    {"site": "https://login.example.com", "alias": "example.com"},
+    {"site": "https://www.example.co.uk", "alias": "example.co.uk"},
+    {"site": "http://localhost:8080", "alias": "localhost"},
+    {"site": "http://127.0.0.1", "alias": "127.0.0.1"},
+    {"site": "https://bücher.example", "alias": "xn--bcher-kva.example"}
+  ]
+}
