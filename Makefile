@@ -1,4 +1,4 @@
-.PHONY: test integration lint vendor check
+.PHONY: test integration lint vendor check pagetest
 
 # Unit tests: no Docker, no network.
 test:
@@ -10,6 +10,12 @@ integration:
 
 lint:
 	golangci-lint run --build-tags integration ./...
+
+# vaultd's Paseo page functions against local fake sites in a headless Chromium (Node and Playwright's
+# chromium-headless-shell; see internal/vaultd/backend/paseo/pagetest/page.test.mjs).
+pagetest:
+	npm --prefix internal/vaultd/backend/paseo/pagetest ci --ignore-scripts
+	npm --prefix internal/vaultd/backend/paseo/pagetest test
 
 # Refresh vendor/ after a dependency change.
 vendor:

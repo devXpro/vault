@@ -1,7 +1,8 @@
 // Package paseotest is a fake of the Paseo daemon's agent MCP endpoint for vaultd's tests. It answers the browser
-// tools the Paseo backend calls, simulates a login page (forms in steps, what follows the last one), plays the page
-// functions by their purpose, decrypts the uploaded drop file with the key of the armed function as the page would,
-// and records every call so that tests can check that no value ever travels in a tool argument.
+// tools the Paseo backend calls, simulates the agent's tab and the tab vaultd opens with browser_new_tab (a login
+// page: forms in steps, what follows the last one), plays the page functions by their purpose, decrypts the uploaded
+// drop file with the key of the armed function as the page would, and records every call so that tests can check that
+// no value ever travels in a tool argument and that nothing but a list and a reload touches the agent's tab.
 package paseotest
 
 import (
@@ -46,38 +47,44 @@ type Received struct {
 	Login, Password string
 }
 
-// Fake is the fake Paseo daemon with one agent and one tab.
+// Fake is the fake Paseo daemon with one agent, its tab, and the tabs vaultd opens.
 type Fake struct {
 	Server *httptest.Server
 
 	mu          sync.Mutex
 	Agent       string
-	Browser     string
+	Browser     string // the agent's tab
 	Cwd         string
 	WorkspaceID string
-	URL         string // the tab's URL
+	URL         string // the agent tab's URL
 	Forms       []Form
 	After       After
-	ArmAnswer   string            // overrides the arm function's answer ("wrong_site")
+	ArmAnswer   string            // overrides the arm function's answer ("wrong_site", "tampered")
+	Refuse      string            // the page function refuses at sending: the state it records ("wrong_site")
+	RefuseCode  string            // and its detail ("form_action")
+	LandOn      string            // vaultd's tab lands on this URL instead of the one asked for (a redirect)
+	NewTabID    string            // the id browser_new_tab answers (default: a fresh one)
 	ToolErr     map[string]string // tool -> Paseo browser error code
 	Down        bool              // answer 503
 	SSE         bool              // answer as an event stream
 	Delay       time.Duration     // before every answer
-	SameDoc     bool              // navigation keeps the document (a fragment URL)
 	NoRead      bool              // the page never reads the uploaded file
 
 	idx       int
-	markers   map[string]bool
+	tabs      map[string]string // vaultd's open tabs -> URL
 	armed     map[string]any
 	dropLabel string
 	slots     map[string]map[string]any
 
-	Calls    []Call
-	Got      []Received
-	Cleared  int
-	Uploaded []string
-	Navs     int
-	Reloads  int
+	Calls        []Call
+	Got          []Received
+	Cleared      int      // clear function runs
+	ClearMarks   []string // the mark each clear run was given
+	Uploaded     []string
+	Opened       []string // the URLs vaultd's tabs were opened at
+	Closed       int      // vaultd's tabs closed
+	AgentReloads int      // reloads of the agent's tab
+	AgentTouched []string // any other tool on the agent's tab (must stay empty)
 }
 
 // New is a fake with a one-step login form on https://bank.example/login and a workspace in cwd.
@@ -90,7 +97,7 @@ func New(cwd string) *Fake {
 		URL:         "https://bank.example/login",
 		Forms:       []Form{{Login: true, Password: true}},
 		ToolErr:     map[string]string{},
-		markers:     map[string]bool{},
+		tabs:        map[string]string{},
 		slots:       map[string]map[string]any{},
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -108,6 +115,13 @@ func (f *Fake) Lock() { f.mu.Lock() }
 
 // Unlock releases Lock.
 func (f *Fake) Unlock() { f.mu.Unlock() }
+
+// OpenTabs is how many tabs vaultd opened and did not close.
+func (f *Fake) OpenTabs() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.tabs)
+}
 
 type rpcReq struct {
 	ID     json.RawMessage `json:"id"`
@@ -188,11 +202,11 @@ func (f *Fake) form() *Form {
 	return nil
 }
 
-func (f *Fake) pageURL() string {
+func (f *Fake) pageURL(id string) string {
 	if f.form() == nil && f.After.OtherOrigin {
 		return "https://elsewhere.example/home"
 	}
-	return f.URL
+	return f.tabs[id]
 }
 
 // tool runs one tool with the fake's lock held.
@@ -200,35 +214,55 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 	if code := f.ToolErr[name]; code != "" {
 		return nil, code
 	}
-	if name != "browser_list_tabs" && args["browserId"] != f.Browser {
+	id, _ := args["browserId"].(string)
+	switch name {
+	case "browser_list_tabs":
+		tabs := []map[string]any{{"browserId": f.Browser, "workspaceId": f.WorkspaceID, "url": f.URL, "title": "Log in"}}
+		for t, u := range f.tabs {
+			tabs = append(tabs, map[string]any{"browserId": t, "workspaceId": f.WorkspaceID, "url": u, "title": "Log in"})
+		}
+		return map[string]any{"command": "list_tabs", "tabs": tabs}, ""
+	case "browser_new_tab":
+		u, _ := args["url"].(string)
+		f.Opened = append(f.Opened, u)
+		tid := f.NewTabID
+		if tid == "" {
+			tid = fmt.Sprintf("1765480000001-%x", len(f.Opened))
+		}
+		if f.LandOn != "" {
+			u = f.LandOn
+		}
+		f.tabs[tid] = u
+		f.idx, f.armed, f.dropLabel = 0, nil, ""
+		return map[string]any{"command": "new_tab", "browserId": tid, "workspaceId": f.WorkspaceID, "url": u}, ""
+	}
+	if id == f.Browser {
+		if name == "browser_reload" {
+			f.AgentReloads++
+			return map[string]any{"command": "reload", "browserId": id}, ""
+		}
+		f.AgentTouched = append(f.AgentTouched, name)
+		return nil, "browser_unsupported"
+	}
+	if _, ok := f.tabs[id]; !ok {
 		return nil, "browser_tab_not_found"
 	}
 	switch name {
-	case "browser_list_tabs":
-		return map[string]any{"command": "list_tabs", "tabs": []map[string]any{
-			{"browserId": f.Browser, "workspaceId": f.WorkspaceID, "url": f.URL, "title": "Log in"},
-		}}, ""
-	case "browser_navigate":
-		f.Navs++
-		if !f.SameDoc {
-			f.markers = map[string]bool{}
-		}
-		return map[string]any{"command": "navigate", "browserId": f.Browser, "url": args["url"]}, ""
-	case "browser_reload":
-		f.Reloads++
-		f.markers = map[string]bool{}
-		return map[string]any{"command": "reload", "browserId": f.Browser}, ""
+	case "browser_close_tab":
+		delete(f.tabs, id)
+		f.Closed++
+		return map[string]any{"command": "close_tab", "browserId": id}, ""
 	case "browser_snapshot":
-		return map[string]any{"command": "snapshot", "browserId": f.Browser, "url": f.pageURL(), "title": "Log in",
+		return map[string]any{"command": "snapshot", "browserId": id, "url": f.pageURL(id), "title": "Log in",
 			"format": "aria-yaml", "snapshot": f.snapshot(), "truncated": false}, ""
 	case "browser_evaluate":
 		fn, _ := args["function"].(string)
 		res := f.evaluate(fn)
 		j, _ := json.Marshal(res)
-		return map[string]any{"command": "evaluate", "browserId": f.Browser, "resultJson": string(j),
+		return map[string]any{"command": "evaluate", "browserId": id, "resultJson": string(j),
 			"truncated": false}, ""
 	case "browser_upload":
-		return f.upload(args)
+		return f.upload(id, args)
 	default:
 		return nil, "browser_unsupported"
 	}
@@ -263,16 +297,6 @@ func (f *Fake) snapshot() string {
 func (f *Fake) evaluate(fn string) any {
 	cfg := cfgOf(fn)
 	switch {
-	case strings.Contains(fn, "Marks the current document"):
-		m, _ := cfg["m"].(string)
-		if set, _ := cfg["set"].(bool); set {
-			f.markers[m] = true
-			return "set"
-		}
-		if f.markers[m] {
-			return "same"
-		}
-		return "fresh"
 	case strings.Contains(fn, "vaultd's fill function"):
 		if f.ArmAnswer != "" {
 			return f.ArmAnswer
@@ -290,7 +314,7 @@ func (f *Fake) evaluate(fn string) any {
 		s, _ := cfg["s"].(string)
 		v := f.slots[s]
 		if v == nil {
-			return map[string]any{"s": "none", "l": false, "p": false}
+			return map[string]any{"s": "none", "l": false, "p": false, "d": ""}
 		}
 		if peek, _ := cfg["peek"].(bool); !peek && v["s"] != "armed" && v["s"] != "received" {
 			delete(f.slots, s)
@@ -302,15 +326,17 @@ func (f *Fake) evaluate(fn string) any {
 			return map[string]any{"o": true, "pw": fm.Password, "otp": false}
 		}
 		return map[string]any{"o": !f.After.OtherOrigin, "pw": f.After.Password, "otp": f.After.OTP}
-	case strings.Contains(fn, "Empties every password field"):
+	case strings.Contains(fn, "Empties, in the page"):
 		f.Cleared++
+		m, _ := cfg["m"].(string)
+		f.ClearMarks = append(f.ClearMarks, m)
 		return 1
 	default:
 		return nil
 	}
 }
 
-func (f *Fake) upload(args map[string]any) (any, string) {
+func (f *Fake) upload(id string, args map[string]any) (any, string) {
 	if args["ref"] != "@e9" || f.dropLabel == "" || f.armed == nil {
 		return nil, "browser_stale_ref"
 	}
@@ -325,19 +351,22 @@ func (f *Fake) upload(args map[string]any) (any, string) {
 	f.Uploaded = append(f.Uploaded, path)
 	f.dropLabel = ""
 	s, _ := f.armed["s"].(string)
+	ok := map[string]any{"command": "upload", "browserId": id, "ref": "@e9", "filePaths": paths}
 	if f.NoRead {
-		return map[string]any{"command": "upload", "browserId": f.Browser, "ref": "@e9", "filePaths": paths}, ""
+		return ok, ""
 	}
 	got, err := decrypt(path, f.armed)
 	if err != nil {
 		f.slots[s] = map[string]any{"s": "error"}
-		return map[string]any{"command": "upload", "browserId": f.Browser, "ref": "@e9", "filePaths": paths}, ""
+		return ok, ""
 	}
 	f.Got = append(f.Got, got)
 	fm := f.form()
 	l := fm.Login && got.Login != ""
 	p := fm.Password
 	switch {
+	case f.Refuse != "":
+		f.slots[s] = map[string]any{"s": f.Refuse, "d": f.RefuseCode, "l": l, "p": p}
 	case fm.NoSubmit:
 		f.slots[s] = map[string]any{"s": "no_submit", "l": l, "p": p}
 	default:
@@ -345,7 +374,7 @@ func (f *Fake) upload(args map[string]any) (any, string) {
 		f.idx++
 	}
 	f.armed = nil
-	return map[string]any{"command": "upload", "browserId": f.Browser, "ref": "@e9", "filePaths": paths}, ""
+	return ok, ""
 }
 
 // decrypt reads the drop file as the page does.

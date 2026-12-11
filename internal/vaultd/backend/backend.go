@@ -42,8 +42,11 @@ func (f *Fields) Wipe() {
 
 // FillRequest is one fill.
 type FillRequest struct {
-	Target   string    // the full target string, e.g. "paseo:ag_123/tab_456"
-	Origins  []string  // allowed origins, from the opened bundle (never from vault's text)
+	Target  string   // the full target string, e.g. "paseo:ag_123/tab_456"
+	Origins []string // allowed origins, from the opened bundle (never from vault's text)
+	// URL is the record's login page when its site text names one with a path (origin.LoginURL), else "": the
+	// backend then loads the target's own page, which must be on Origins.
+	URL      string
 	Fields   Fields    // owned by the caller, wiped by the caller after Fill returns
 	Deadline time.Time // at most MaxFill ahead
 }

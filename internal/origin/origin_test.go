@@ -96,3 +96,23 @@ func TestOneLimits(t *testing.T) {
 		t.Error("an over-long part passed")
 	}
 }
+
+func TestLoginURL(t *testing.T) {
+	for site, want := range map[string]string{
+		"https://mail.example.com/login":                    "https://mail.example.com/login",
+		"mail.example.com/sign-in?next=%2Finbox#top":        "https://mail.example.com/sign-in?next=%2Finbox",
+		"HTTPS://Mail.Example.com:443/a%20b":                "https://mail.example.com/a%20b",
+		"https://bücher.example/login, https://b.example/x": "https://xn--bcher-kva.example/login",
+		"http://localhost:8080/login":                       "http://localhost:8080/login",
+		"https://mail.example.com":                          "",
+		"https://mail.example.com/":                         "",
+		"mail.example.com, https://b.example/login":         "",
+		"http://mail.example.com/login":                     "",
+		"https://user@mail.example.com/login":               "",
+		"":                                                  "",
+	} {
+		if got := LoginURL(site); got != want {
+			t.Errorf("LoginURL(%q) = %q, want %q", site, got, want)
+		}
+	}
+}

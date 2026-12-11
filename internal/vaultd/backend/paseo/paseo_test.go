@@ -50,6 +50,9 @@ func noLeak(t *testing.T, f *paseotest.Fake) {
 			t.Fatalf("a value travelled in a %s argument", c.Tool)
 		}
 	}
+	if len(f.AgentTouched) > 0 {
+		t.Fatalf("vaultd worked in the agent's own tab: %v", f.AgentTouched)
+	}
 	for _, p := range f.Uploaded {
 		if _, err := os.Stat(p); err == nil {
 			t.Fatalf("drop file left behind")
@@ -83,8 +86,13 @@ func TestOneStepLogin(t *testing.T) {
 		if len(f.Got) != 1 || f.Got[0].Login != markerLogin || f.Got[0].Password != markerPassword {
 			t.Fatalf("the page did not get the values: %d", len(f.Got))
 		}
-		if f.Navs != 1 {
-			t.Fatalf("no fresh navigation: %d", f.Navs)
+		// The fill ran in a tab vaultd opened at the agent tab's page; it was emptied and closed, and the agent's
+		// tab was reloaded to show the logged-in site.
+		if len(f.Opened) != 1 || f.Opened[0] != f.URL || f.Closed != 1 || f.OpenTabs() != 0 || f.AgentReloads != 1 {
+			t.Fatalf("tabs: opened %v closed %d reloads %d", f.Opened, f.Closed, f.AgentReloads)
+		}
+		if f.Cleared == 0 || f.ClearMarks[0] == "" {
+			t.Fatalf("not cleared after done: %d %v", f.Cleared, f.ClearMarks)
 		}
 		noLeak(t, f)
 		dir := filepath.Join(f.Cwd, paseo.DropDir)
@@ -131,8 +139,20 @@ func TestOutcomes(t *testing.T) {
 		{"paseo down", func(f *paseotest.Fake) { f.Down = true }, nil, backend.BackendUnavailable, "list_tabs"},
 		{"browser disabled", func(f *paseotest.Fake) { f.ToolErr["browser_list_tabs"] = "browser_disabled" }, nil,
 			backend.BackendUnavailable, "list_tabs"},
-		{"tab closed at navigate", func(f *paseotest.Fake) { f.ToolErr["browser_navigate"] = "browser_tab_closed" },
-			nil, backend.TargetGone, "navigate"},
+		{"no tab of its own", func(f *paseotest.Fake) { f.ToolErr["browser_new_tab"] = "browser_host_ambiguous" },
+			nil, backend.BackendUnavailable, "new_tab"},
+		{"own tab refused", func(f *paseotest.Fake) { f.ToolErr["browser_new_tab"] = "browser_denied" },
+			nil, backend.BackendUnavailable, "new_tab"},
+		{"new tab is the agent's", func(f *paseotest.Fake) { f.NewTabID = f.Browser }, nil,
+			backend.BackendUnavailable, "new_tab"},
+		{"own tab lands elsewhere", func(f *paseotest.Fake) { f.LandOn = "https://evil.example/login" }, nil,
+			backend.WrongSite, "page_origin"},
+		{"page builtins replaced", func(f *paseotest.Fake) { f.ArmAnswer = "tampered" }, nil,
+			backend.BackendUnavailable, "page_builtins"},
+		{"form posts to another origin", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "wrong_site", "form_action" },
+			nil, backend.WrongSite, "form_action"},
+		{"form sends by GET", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "no_submit", "form_method" },
+			nil, backend.NoLoginForm, "form_method"},
 		{"no text field", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{}} }, nil,
 			backend.NoLoginForm, "no_textbox"},
 		{"top is cross-origin", func(f *paseotest.Fake) { f.ArmAnswer = "wrong_site" }, nil,
@@ -167,34 +187,76 @@ func TestOutcomes(t *testing.T) {
 	}
 }
 
-func TestRejectedClearsPasswordFields(t *testing.T) {
-	f := paseotest.New(t.TempDir())
-	defer f.Close()
-	f.After.Password = true
-	check(t, fill(t, newBackend(t, f), f.Target()), backend.Rejected, "")
-	if f.Cleared == 0 {
-		t.Fatal("password fields not cleared")
+// Every outcome after a hand-over empties what vaultd filled (SR2 H1), and vaultd's tab is closed unless the site
+// asks for a code in it.
+func TestEveryOutcomeClears(t *testing.T) {
+	cases := []struct {
+		name     string
+		set      func(f *paseotest.Fake)
+		want     backend.Outcome
+		keepsTab bool
+	}{
+		{"done", nil, backend.Done, false},
+		{"done, then another origin", func(f *paseotest.Fake) { f.After.OtherOrigin = true }, backend.Done, false},
+		{"needs a code", func(f *paseotest.Fake) { f.After.OTP = true }, backend.NeedsCode, true},
+		{"rejected", func(f *paseotest.Fake) { f.After.Password = true }, backend.Rejected, false},
+		{"cannot send", func(f *paseotest.Fake) {
+			f.Forms = []paseotest.Form{{Login: true, Password: true, NoSubmit: true}}
+		}, backend.NoLoginForm, false},
+		{"form posts elsewhere", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "wrong_site", "form_action" },
+			backend.WrongSite, false},
+		{"two steps", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{Login: true}, {Password: true}} },
+			backend.Done, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			if c.set != nil {
+				c.set(f)
+			}
+			if got := fill(t, newBackend(t, f), f.Target()); got.Outcome != c.want {
+				t.Fatalf("outcome %s, want %s", got.Outcome, c.want)
+			}
+			if f.Cleared != 1 {
+				t.Fatalf("cleared %d times, want once", f.Cleared)
+			}
+			if open := f.OpenTabs(); open != map[bool]int{true: 1, false: 0}[c.keepsTab] {
+				t.Fatalf("vaultd's tabs left open: %d", open)
+			}
+			if want := map[bool]int{true: 1, false: 0}[c.want == backend.Done]; f.AgentReloads != want {
+				t.Fatalf("agent tab reloads %d, want %d", f.AgentReloads, want)
+			}
+			noLeak(t, f)
+		})
 	}
 }
 
-func TestFailureAfterHandOverClears(t *testing.T) {
+// A failure before any value reached the page closes vaultd's tab without a clear.
+func TestEarlyFailureClosesTab(t *testing.T) {
 	f := paseotest.New(t.TempDir())
 	defer f.Close()
-	f.Forms = []paseotest.Form{{Login: true, Password: true, NoSubmit: true}}
-	fill(t, newBackend(t, f), f.Target())
-	if f.Cleared == 0 {
-		t.Fatal("fields not cleared after a failure")
+	f.Forms = []paseotest.Form{{}}
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.NoLoginForm, "no_textbox")
+	if f.Cleared != 0 || f.OpenTabs() != 0 || f.Closed != 1 || f.AgentReloads != 0 {
+		t.Fatalf("cleared %d open %d closed %d reloads %d", f.Cleared, f.OpenTabs(), f.Closed, f.AgentReloads)
 	}
 }
 
-func TestSameDocumentNavigationReloads(t *testing.T) {
+// The record's login page, when its site text names one, is where vaultd's tab opens.
+func TestRecordLoginURL(t *testing.T) {
 	f := paseotest.New(t.TempDir())
 	defer f.Close()
-	f.SameDoc = true
-	check(t, fill(t, newBackend(t, f), f.Target()), backend.Done, "")
-	if f.Reloads != 1 {
-		t.Fatalf("want a reload, got %d", f.Reloads)
+	b := newBackend(t, f)
+	fields := backend.Fields{Login: []byte(markerLogin), Password: []byte(markerPassword)}
+	defer fields.Wipe()
+	res := b.Fill(context.Background(), backend.FillRequest{Target: f.Target(), Origins: origins, Fields: fields,
+		URL: "https://bank.example/signin?step=1", Deadline: time.Now().Add(10 * time.Second)})
+	check(t, res, backend.Done, "")
+	if len(f.Opened) != 1 || f.Opened[0] != "https://bank.example/signin?step=1" {
+		t.Fatalf("opened %v", f.Opened)
 	}
+	noLeak(t, f)
 }
 
 func TestDeadline(t *testing.T) {

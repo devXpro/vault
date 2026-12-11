@@ -1,0 +1,13 @@
+{
+  "name": "vaultd-page-functions-test",
+  "private": true,
+  "version": "0.0.0",
+  "description": "vaultd's Paseo page functions (arm, probe, clear, read) against local fake sites in a headless Chromium",
+  "type": "module",
+  "scripts": {
+    "test": "node --test page.test.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
+  }
+}

@@ -1,8 +1,12 @@
 // Package paseo is vaultd's fill backend for a Paseo browser tab (docs/PROTOCOL.md §9.6, "The Paseo backend"). It
-// drives the calling agent's own tab through the Paseo daemon's agent MCP endpoint on 127.0.0.1 with the method
-// proven in the spike: a fresh load of the page, a hidden file input added by a page function, an encrypted file in
-// the agent's workspace uploaded into it, and a page function that decrypts, fills and sends. No login value ever
-// travels in a tool argument; the file holds AES-GCM ciphertext whose key is only in the page function's text.
+// works through the Paseo daemon's agent MCP endpoint on 127.0.0.1, as the agent the target names, with the method
+// proven in the spike: a hidden file input added by a page function, an encrypted file in the agent's workspace
+// uploaded into it, and a page function that decrypts, fills and sends. No login value ever travels in a tool
+// argument; the file holds AES-GCM ciphertext whose key is only in the page function's text.
+//
+// The fill never happens in the agent's own tab: vaultd opens a tab of its own (browser_new_tab, a tab no window of
+// the agent's pages holds a reference to), fills and settles there, empties every field it filled, closes it and
+// reloads the agent's tab, which shares the browser profile's cookies and so shows the logged-in site.
 package paseo
 
 import (
@@ -31,6 +35,7 @@ import (
 
 	"github.com/devXpro/vault/internal/origin"
 	"github.com/devXpro/vault/internal/vaultd/backend"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // DefaultBase is the Paseo daemon's address.
@@ -48,8 +53,6 @@ var (
 	probeJS string
 	//go:embed js/clear.js
 	clearJS string
-	//go:embed js/mark.js
-	markJS string
 )
 
 // cfgSlot is where a page function's constants go.
@@ -57,6 +60,9 @@ const cfgSlot = "__VAULTD_CFG__"
 
 // targetRe is "paseo:<agentId>/<browserId>".
 var targetRe = regexp.MustCompile(`^paseo:([A-Za-z0-9._:-]{1,96})/([A-Za-z0-9._:-]{1,96})$`)
+
+// browserIDRe is a browser id Paseo hands out.
+var browserIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,96}$`)
 
 // lineRe is an element line of a snapshot with a ref: role, JSON name (optional), ref.
 var lineRe = regexp.MustCompile(`^\s*- ([a-z]+)(?: ("(?:[^"\\]|\\.)*"))? \[(?:[^\]]* )?ref=(@?[A-Za-z0-9_-]{1,32})\]$`)
@@ -69,7 +75,7 @@ type Backend struct {
 	seq  atomic.Int64
 
 	// Timings; New sets the protocol's, tests shorten them.
-	PageWait   time.Duration // the most to wait for a login field after the fresh load
+	PageWait   time.Duration // the most to wait for a login field in vaultd's tab
 	Settle     time.Duration // the most to wait for the page after sending
 	Step       time.Duration // the interval of polls
 	UploadWait time.Duration // the most the drop file may exist
@@ -113,7 +119,7 @@ func result(o backend.Outcome, detail string) backend.FillResult {
 	return backend.FillResult{Outcome: o, Detail: detail}
 }
 
-// Fill fills and sends the login form of the target tab (§9.6 steps 1-9).
+// Fill fills and sends the login form in a tab of its own for the target's agent (§9.6 steps 1-10).
 func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.FillResult {
 	m := targetRe.FindStringSubmatch(req.Target)
 	if m == nil {
@@ -128,30 +134,53 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	f := &fill{b: b, c: &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq}, browser: m[2],
-		origins: req.Origins, fields: req.Fields}
+	f := &fill{b: b, c: &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq}, agentTab: m[2],
+		origins: req.Origins, fields: req.Fields, loginURL: req.URL, mark: "data-vd-" + randHex(6)}
 	res := f.run(ctx)
 	if ctx.Err() != nil && res.Outcome != backend.Done && res.Outcome != backend.NeedsCode {
 		res = result(backend.Timeout, "deadline")
 	}
-	if f.touched && res.Outcome != backend.Done && res.Outcome != backend.NeedsCode && res.Outcome != backend.Rejected {
-		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		f.clear(cctx)
-		ccancel()
-	}
+	f.finish(ctx, res)
 	b.log.Debug("paseo fill ended", "outcome", string(res.Outcome), "detail", res.Detail)
 	return res
 }
 
+// finish runs after every fill, whatever its outcome: it empties every field vaultd filled in its tab, closes the
+// tab (unless the site now asks for a one-time code there: the agent goes on in it, emptied), and after a done
+// reloads the agent's tab so that it shows the logged-in site.
+func (f *fill) finish(ctx context.Context, res backend.FillResult) {
+	if f.tab == "" {
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if f.touched {
+		f.clear(cctx)
+	}
+	if res.Outcome != backend.NeedsCode {
+		if _, err := f.c.call(cctx, "browser_close_tab", map[string]any{"browserId": f.tab}); err != nil {
+			f.b.log.Warn("paseo: vaultd's tab not closed", "kind", kindOf(err))
+		}
+	}
+	if res.Outcome == backend.Done {
+		if _, err := f.c.call(cctx, "browser_reload", map[string]any{"browserId": f.agentTab}); err != nil {
+			f.b.log.Debug("paseo: the agent's tab not reloaded", "kind", kindOf(err))
+		}
+	}
+}
+
 // fill is one fill's state.
 type fill struct {
-	b       *Backend
-	c       *mcpClient
-	browser string
-	origins []string
-	fields  backend.Fields
-	cwd     string
-	touched bool // a value may have reached the page
+	b        *Backend
+	c        *mcpClient
+	agentTab string // the tab the target names: listed and reloaded, never filled
+	tab      string // the tab vaultd opened for this fill, "" before it exists
+	origins  []string
+	fields   backend.Fields
+	loginURL string
+	mark     string // the attribute arm.js puts on every field it fills, clear.js empties
+	cwd      string
+	touched  bool // a value may have reached the page
 }
 
 // fail maps a tool call's error to an outcome.
@@ -193,7 +222,7 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 	}
 	var t *tab
 	for i := range lt.Tabs {
-		if lt.Tabs[i].BrowserID == f.browser {
+		if lt.Tabs[i].BrowserID == f.agentTab {
 			t = &lt.Tabs[i]
 		}
 	}
@@ -208,12 +237,20 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 	}
 	f.cwd = tr.Context.Cwd
 
-	// 2. A fresh page: load the tab's URL again (a GET), so no script injected before survives.
-	if r, ok := f.fresh(ctx, t.URL); !ok {
+	// 2. vaultd's own tab, at the record's login page (else the agent tab's page): no script of the agent's pages
+	// ever ran in it, and none of them holds a reference to it.
+	pageURL := f.loginURL
+	if pageURL == "" {
+		pageURL = t.URL
+	}
+	if r, ok := f.open(ctx, pageURL, tr.Context.WorkspaceID); !ok {
+		return r
+	}
+	if r, ok := f.waitPage(ctx); !ok {
 		return r
 	}
 
-	// 3-8, at most two rounds (a login step, then a password step).
+	// 3-8, at most two rounds (a login step, then a password step), both in vaultd's tab.
 	for round := 1; round <= 2; round++ {
 		st, r, ok := f.round(ctx, round)
 		if !ok {
@@ -229,7 +266,6 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 		case round == 1 && !st.P && p.Pw:
 			continue // the login step went through; the password step follows
 		case st.P && p.Pw:
-			f.clear(ctx)
 			return result(backend.Rejected, "")
 		case p.Otp:
 			return result(backend.NeedsCode, "")
@@ -242,53 +278,46 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 	return result(backend.NoLoginForm, "rounds")
 }
 
-// fresh loads the tab's URL again and waits for a text field on an allowed origin.
-func (f *fill) fresh(ctx context.Context, pageURL string) (backend.FillResult, bool) {
-	mark := map[string]any{"m": "__vdm" + randHex(8), "set": true}
-	marked := true
-	if _, err := f.eval(ctx, markJS, mark, ""); err != nil {
-		if k := kindOf(err); k == "gone" || k == "unavailable" || k == "deadline" {
-			return fail(err, "mark"), false
+// open opens vaultd's tab at pageURL in the agent's workspace.
+func (f *fill) open(ctx context.Context, pageURL, workspace string) (backend.FillResult, bool) {
+	tr, err := f.c.call(ctx, "browser_new_tab", map[string]any{"url": pageURL})
+	if err != nil {
+		if kindOf(err) == "gone" {
+			return result(backend.BackendUnavailable, "new_tab"), false
 		}
-		marked = false // the page did not run it: no proof of a fresh document, so reload as well
+		return fail(err, "new_tab"), false
 	}
-	if _, err := f.c.call(ctx, "browser_navigate", map[string]any{"browserId": f.browser, "url": pageURL}); err != nil {
-		return fail(err, "navigate"), false
+	var nt struct {
+		BrowserID   string `json:"browserId"`
+		WorkspaceID string `json:"workspaceId"`
 	}
-	mark["set"] = false
-	state := "same"
-	if marked {
-		state = ""
-		if raw, err := f.eval(ctx, markJS, mark, ""); err == nil {
-			_ = json.Unmarshal(raw, &state)
-		}
+	if json.Unmarshal(tr.Result, &nt) != nil || !browserIDRe.MatchString(nt.BrowserID) {
+		return result(backend.BackendUnavailable, "new_tab"), false
 	}
-	if state == "same" {
-		// Same URL with a fragment: the navigation kept the document. Reload it.
-		if _, err := f.c.call(ctx, "browser_reload", map[string]any{"browserId": f.browser}); err != nil {
-			return fail(err, "reload"), false
-		}
-		state = ""
-		if raw, err := f.eval(ctx, markJS, mark, ""); err == nil {
-			_ = json.Unmarshal(raw, &state)
-		}
-		if state == "same" {
-			return result(backend.NoLoginForm, "stale_page"), false
-		}
+	f.tab = nt.BrowserID
+	if nt.BrowserID == f.agentTab || nt.WorkspaceID != "" && workspace != "" && nt.WorkspaceID != workspace {
+		f.tab = ""
+		return result(backend.BackendUnavailable, "new_tab"), false
 	}
+	return backend.FillResult{}, true
+}
+
+// waitPage waits for a text field in vaultd's tab on an allowed origin.
+func (f *fill) waitPage(ctx context.Context) (backend.FillResult, bool) {
 	until := time.Now().Add(f.b.PageWait)
 	for {
 		s, err := f.snapshot(ctx)
 		if err != nil {
 			return fail(err, "snapshot"), false
 		}
-		if !origin.Allowed(s.URL, f.origins) {
-			return result(backend.WrongSite, "page_origin"), false
-		}
-		if len(textboxRefs(s.Snapshot)) > 0 {
+		on := origin.Allowed(s.URL, f.origins)
+		if on && len(textboxRefs(s.Snapshot)) > 0 {
 			return backend.FillResult{}, true
 		}
 		if time.Now().After(until) {
+			if !on {
+				return result(backend.WrongSite, "page_origin"), false
+			}
 			return result(backend.NoLoginForm, "no_textbox"), false
 		}
 		if !sleep(ctx, f.b.Step*2) {
@@ -302,6 +331,15 @@ type roundState struct {
 	S string `json:"s"`
 	L bool   `json:"l"`
 	P bool   `json:"p"`
+	D string `json:"d"`
+}
+
+// detail is the page's detail code when it has the form of one, else def.
+func (st roundState) detail(def string) string {
+	if wire.DetailCode.MatchString(st.D) {
+		return st.D
+	}
+	return def
 }
 
 // round arms the page, hands the encrypted values over and reads what the page did.
@@ -332,6 +370,7 @@ func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillRe
 		"r": round,
 		"s": "__vd" + randHex(8),
 		"l": "vault-drop-" + randHex(6),
+		"m": f.mark,
 	}
 	armed := false
 	for _, ref := range refs {
@@ -344,11 +383,15 @@ func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillRe
 		}
 		var ans string
 		_ = json.Unmarshal(raw, &ans)
-		if ans == "wrong_site" {
+		switch ans {
+		case "wrong_site":
 			return st, result(backend.WrongSite, "arm"), false
-		}
-		if ans == "armed" {
+		case "tampered":
+			return st, result(backend.BackendUnavailable, "page_builtins"), false
+		case "armed":
 			armed = true
+		}
+		if armed {
 			break
 		}
 	}
@@ -374,13 +417,13 @@ func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillRe
 		case "submitted":
 			return st, backend.FillResult{}, true
 		case "wrong_site":
-			return st, result(backend.WrongSite, "page"), false
+			return st, result(backend.WrongSite, st.detail("page")), false
 		case "no_fields":
 			return st, result(backend.NoLoginForm, "no_fields"), false
 		case "no_submit":
-			return st, result(backend.NoLoginForm, "no_submit"), false
+			return st, result(backend.NoLoginForm, st.detail("no_submit")), false
 		case "error":
-			return st, result(backend.NoLoginForm, "page_error"), false
+			return st, result(backend.NoLoginForm, st.detail("page_error")), false
 		case "none":
 			// The slot is gone with the page: the form was sent and the browser left this origin's session.
 			st.P = true
@@ -405,7 +448,7 @@ func (f *fill) handOver(ctx context.Context, key []byte, ref string, cfg map[str
 	defer func() { _ = os.Remove(path) }()
 	f.touched = true
 	if _, err := f.c.call(ctx, "browser_upload", map[string]any{
-		"browserId": f.browser, "ref": ref, "filePaths": []string{path},
+		"browserId": f.tab, "ref": ref, "filePaths": []string{path},
 	}); err != nil {
 		return fail(err, "upload"), false
 	}
@@ -465,9 +508,9 @@ func (f *fill) read(ctx context.Context, cfg map[string]any, peek bool) roundSta
 	return st
 }
 
-// clear empties the password fields of the page.
+// clear empties every field vaultd filled and every password field of vaultd's tab (clear.js).
 func (f *fill) clear(ctx context.Context) {
-	if _, err := f.eval(ctx, clearJS, nil, ""); err != nil {
+	if _, err := f.eval(ctx, clearJS, map[string]any{"m": f.mark}, ""); err != nil {
 		f.b.log.Debug("paseo clear failed", "kind", kindOf(err))
 	}
 }
@@ -481,7 +524,7 @@ func (f *fill) eval(ctx context.Context, fn string, cfg map[string]any, ref stri
 		}
 		fn = strings.Replace(fn, cfgSlot, string(c), 1)
 	}
-	args := map[string]any{"browserId": f.browser, "function": fn}
+	args := map[string]any{"browserId": f.tab, "function": fn}
 	if ref != "" {
 		args["ref"] = ref
 	}
@@ -500,7 +543,7 @@ func (f *fill) eval(ctx context.Context, fn string, cfg map[string]any, ref stri
 
 func (f *fill) snapshot(ctx context.Context) (snapshot, error) {
 	var s snapshot
-	tr, err := f.c.call(ctx, "browser_snapshot", map[string]any{"browserId": f.browser})
+	tr, err := f.c.call(ctx, "browser_snapshot", map[string]any{"browserId": f.tab})
 	if err != nil {
 		return s, err
 	}

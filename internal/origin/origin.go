@@ -103,6 +103,33 @@ func normHost(h string) (string, error) {
 	return a, nil
 }
 
+// LoginURL is the login page the site text names: its first part as an absolute URL when that part has a path other
+// than "/" or a query, else "" (the site text names only an origin). The fragment is dropped. A part Parse would
+// refuse gives "".
+func LoginURL(site string) string {
+	parts := strings.FieldsFunc(site, separator)
+	if len(parts) == 0 {
+		return ""
+	}
+	part := parts[0]
+	o, err := One(part)
+	if err != nil {
+		return ""
+	}
+	if !strings.Contains(part, "://") {
+		part = "https://" + part
+	}
+	u, err := url.Parse(part)
+	if err != nil || (u.Path == "" || u.Path == "/") && u.RawQuery == "" {
+		return ""
+	}
+	out := o + u.EscapedPath()
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	return out
+}
+
 // Host is the host of an origin Parse or One made (without the scheme and the port).
 func Host(origin string) string {
 	_, rest, ok := strings.Cut(origin, "://")

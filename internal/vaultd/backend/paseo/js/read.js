@@ -1,5 +1,6 @@
 () => {
-  // Reads (and, once final, removes) the result slot of one fill round. Only a state word and two flags.
+  // Reads (and, once final, removes) the result slot of one fill round. Only a state word, two flags and a detail
+  // code.
   const CFG = __VAULTD_CFG__;
   let v = null;
   try { v = window[CFG.s] || null; } catch (e) { v = null; }
@@ -13,5 +14,6 @@
     try { delete window[CFG.s]; } catch (e) { /* ignore */ }
     try { window.sessionStorage.removeItem(CFG.s); } catch (e) { /* ignore */ }
   }
-  return v ? { s: String(v.s), l: !!v.l, p: !!v.p } : { s: 'none', l: false, p: false };
+  return v ? { s: String(v.s), l: !!v.l, p: !!v.p, d: typeof v.d === 'string' ? v.d : '' } :
+    { s: 'none', l: false, p: false, d: '' };
 }

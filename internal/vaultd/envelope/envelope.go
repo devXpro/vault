@@ -77,6 +77,7 @@ type Params struct {
 type Opened struct {
 	Target  string
 	Origins []string
+	URL     string // the record's login page (origin.LoginURL of the bound site), "" when it names none
 	Fields  backend.Fields
 	Device  []byte // the device signing key (65 bytes)
 	Pin     bool   // the first envelope after pairing: Device is to be pinned
@@ -132,6 +133,7 @@ func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 	return &Opened{
 		Target:  c.Target,
 		Origins: origins,
+		URL:     origin.LoginURL(site),
 		Fields:  backend.Fields{Login: []byte(login), Password: []byte(password)},
 		Device:  dev,
 		Pin:     pin,

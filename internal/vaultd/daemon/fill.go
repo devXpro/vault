@@ -91,8 +91,8 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	deadline := d.now().Add(backend.MaxFill)
 	fctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	res := b.Fill(fctx, backend.FillRequest{Target: opened.Target, Origins: opened.Origins, Fields: opened.Fields,
-		Deadline: deadline})
+	res := b.Fill(fctx, backend.FillRequest{Target: opened.Target, Origins: opened.Origins, URL: opened.URL,
+		Fields: opened.Fields, Deadline: deadline})
 	detail := res.Detail
 	if !wire.DetailCode.MatchString(detail) {
 		detail = ""
