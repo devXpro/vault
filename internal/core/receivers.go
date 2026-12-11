@@ -603,6 +603,11 @@ func (s *Service) repair(ctx context.Context, b wire.Body) (any, error) {
 				// Ours is pending, or another key replaced ours: a held call does not ask again on a wake-up.
 				return errSkip
 			}
+			if d := st.confirmRetry(now); d > 0 {
+				// The hub would refuse the confirmation: the receiver asks again once the budget has room.
+				refusal = apiLimited(d)
+				return errSkip
+			}
 			if !s.limits.allow("repairask|"+ticket, maxRepairAsks, limitWindow, now) {
 				refusal = apiLimited(limitWindow / maxRepairAsks)
 				return errSkip
@@ -667,6 +672,7 @@ func (s *Service) askRepair(st *State, rc *Receiver, pubText string, pub []byte,
 	rc.Repair = &Repair{Pub: pubText, Item: &item, Code: code, Created: now.Unix(), Expires: now.Add(repairLife).Unix(),
 		State: repairPending}
 	st.Outbox = append(st.Outbox, item)
+	st.Confirms = append(st.Confirms, now.Unix()) // the caller checked that the budget has room (confirmRetry)
 	if replaced != "" {
 		st.Outbox = append(st.Outbox, contract.OutboxItem{ID: "vault:rpx:" + randomB64(16), Account: st.acc,
 			Person: st.person, Kind: contract.NotifyAlert, Title: fmt.Sprintf("Vault: two re-pairs of “%s”", rc.Name),
@@ -679,9 +685,15 @@ func (s *Service) askRepair(st *State, rc *Receiver, pubText string, pub []byte,
 }
 
 // repairResult takes the person's decision on a re-pair: approved makes a new generation (a new id, so that the
-// phone asks to trust its new key), anything else revokes the receiver.
+// phone asks to trust its new key), anything else revokes the receiver. A confirmation the hub refused rate_limited
+// never reached the person, so nobody decided: the re-pair is dropped and the receiver's next call asks again.
 func (s *Service) repairResult(st *State, rc *Receiver, res contract.NotifyResult, now time.Time) {
 	t := now.Unix()
+	if res.State == contract.ResultRefused && res.Reason == contract.RefusedRateLimited {
+		s.log.Warn("the hub refused a re-pair confirmation: too many for the person", "receiver", rc.ID)
+		rc.Repair = nil
+		return
+	}
 	if res.State != contract.ResultApproved {
 		s.revoke(st, rc, whyRepair, t)
 		return

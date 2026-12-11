@@ -270,7 +270,7 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 			st.Recent = rec.ID
 			return tr(lang, "toast.use_next", rec.Alias), nil
 		case actShow:
-			if len(st.Shows) >= maxShows {
+			if len(st.Shows) >= maxShows || len(st.Confirms) >= maxConfirms {
 				return "", refShowLimit
 			}
 			st.Shows = append(st.Shows, t)

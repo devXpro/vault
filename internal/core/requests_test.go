@@ -196,7 +196,8 @@ func TestResults(t *testing.T) {
 		{contract.ResultFailed, contract.ReasonMismatch, statusFailed, contract.ReasonMismatch},
 		{contract.ResultFailed, contract.ReasonReceiverChanged, statusFailed, contract.ReasonReceiverChanged},
 		{contract.ResultFailed, "something", statusFailed, failInternal},
-		{contract.ResultRefused, contract.RefusedRateLimited, statusFailed, failInternal},
+		{contract.ResultRefused, contract.RefusedRateLimited, statusFailed, failConfirmLimit},
+		{contract.ResultRefused, contract.RefusedInvalid, statusFailed, failInternal},
 	} {
 		e, mac, _ := setup(t)
 		id, _ := e.login(e.alice, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
@@ -374,5 +375,125 @@ func TestWaitHolds(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("wait did not wake on the change")
+	}
+}
+
+// vault writes at most contract.ConfirmMaxPer10Min confirmations for a person in confirmWindow, the hub's own limit
+// (FX-H): a login past the budget is refused up front with the time to wait, a login whose confirmation comes due when
+// the budget is spent fails too_many_confirmations without writing one, a reveal sends nothing, and the screen's Show
+// is refused; a minute after the hub's window the budget has room again.
+func TestConfirmBudget(t *testing.T) {
+	e, mac, _ := setup(t)
+	a := e.alice
+	recID := e.state(a).Records[0].ID
+	for range maxConfirms - 1 {
+		id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+		it := confirmed(e, mac, id)
+		if err := e.svc.Result(e.ctx, a, contract.NotifyResult{ID: it.ID, State: contract.ResultDenied}); err != nil {
+			t.Fatal(err)
+		}
+		e.clock.add(time.Minute)
+		mac.poll()
+	}
+	// The last confirmation of the budget goes to a reveal while a login waits for its receiver's key.
+	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+	mac.answer(mac.poll())
+	if _, err := e.svc.Reveal(e.ctx, a, "example.com"); err != nil {
+		t.Fatal(err)
+	}
+	mac.answer(mac.poll())
+	w := e.wait(a, id)
+	if w["status"] != statusFailed || w["message"] != txtConfirmFailed ||
+		e.state(a).request(id).Fail != failConfirmLimit {
+		t.Fatalf("a login past the budget: %v", w)
+	}
+	shows := func() int {
+		n := 0
+		for _, it := range e.outbox() {
+			if it.ID == confirmID(id) {
+				t.Fatal("a confirmation past the budget was written")
+			}
+			if strings.HasPrefix(it.ID, "vault:show:") {
+				n++
+			}
+		}
+		return n
+	}
+	if n := shows(); n != 1 || len(e.state(a).Confirms) != maxConfirms {
+		t.Fatalf("%d reveals, %d confirmations counted", n, len(e.state(a).Confirms))
+	}
+	// Spent: the first counted confirmation leaves 6 minutes and a second from now, so the answer says 7.
+	_, err := e.svc.Login(e.ctx, a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+	if toolCode(err) != errRateLimited || !strings.Contains(err.Error(), txtConfirmLimit) ||
+		!strings.Contains(err.Error(), "Try again in 7 min.") {
+		t.Fatalf("a login with the budget spent: %v", err)
+	}
+	if _, err := e.svc.Reveal(e.ctx, a, "example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if shows() != 1 {
+		t.Fatal("a reveal past the budget was written")
+	}
+	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secLogins, Row: recID,
+		Action: actShow}); refusalCode(err) != "rate_limited" {
+		t.Fatalf("the screen's Show with the budget spent: %v", err)
+	}
+	// The first confirmation leaves the budget a minute after the hub's window.
+	e.clock.add(confirmWindow - 5*time.Minute)
+	mac.poll()
+	id, _ = e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+	if it := confirmed(e, mac, id); it.ID != confirmID(id) {
+		t.Fatal("no confirmation once the budget has room")
+	}
+}
+
+// A re-pair waits while the person's budget is spent, and a re-pair the hub refused rate_limited never reached the
+// person: it revokes nothing, and the receiver's next call asks again.
+func TestConfirmBudgetRepair(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	r := e.newReceiver()
+	r.pair(a, "srv", wire.ModeMemory)
+	r.poll()
+	restarted := e.newReceiver()
+	repair := func() error {
+		_, err := restarted.call(wire.OpRepair, wire.Repair{Old: r.rcv, Ticket: r.ticket, Name: "srv",
+			Pub: restarted.pub(), TS: e.clock.now().Unix(), N: wire.Nonce()})
+		return err
+	}
+	if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, now time.Time) error {
+		for range maxConfirms {
+			st.Confirms = append(st.Confirms, now.Unix())
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repair(); apiCode(err) != wire.ErrRateLimited {
+		t.Fatalf("a re-pair with the budget spent: %v", err)
+	}
+	if rc := e.state(a).receiver(r.rcv); rc.Repair != nil || rc.Revoked != 0 {
+		t.Fatalf("receiver %+v", rc)
+	}
+	e.clock.add(confirmWindow)
+	if err := repair(); err != nil {
+		t.Fatal(err)
+	}
+	rc := e.state(a).receiver(r.rcv)
+	if rc.Repair == nil || len(e.state(a).Confirms) != 1 {
+		t.Fatal("the re-pair was not asked, or not counted")
+	}
+	res := contract.NotifyResult{ID: rc.Repair.Item.ID, State: contract.ResultRefused, Reason: contract.RefusedRateLimited}
+	if err := e.svc.Result(e.ctx, a, res); err != nil {
+		t.Fatal(err)
+	}
+	if rc := e.state(a).receiver(r.rcv); rc.Revoked != 0 || rc.Repair != nil {
+		t.Fatalf("after the hub's refusal: %+v", rc)
+	}
+	if err := repair(); err != nil {
+		t.Fatal(err)
+	}
+	if rc := e.state(a).receiver(r.rcv); rc.Repair == nil || rc.Repair.Item.ID == res.ID {
+		t.Fatal("the next call did not ask again")
 	}
 }

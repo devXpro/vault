@@ -18,6 +18,9 @@ type State struct {
 	// Logins and Shows are the Unix seconds of the person's vault_login and reveal calls of the last 10 minutes.
 	Logins []int64 `json:"logins,omitempty"`
 	Shows  []int64 `json:"shows,omitempty"`
+	// Confirms are the Unix seconds of the confirmations vault wrote for the person in the last 10 minutes (logins,
+	// reveals and re-pairs): the hub takes at most contract.ConfirmMaxPer10Min of them (takeConfirm).
+	Confirms []int64 `json:"confirms,omitempty"`
 	// Lang is the language the person last read the screen in: the confirmations written away from a request use it.
 	Lang string `json:"lang,omitempty"`
 
@@ -163,6 +166,7 @@ const (
 	failReceiverRevoked = "receiver_revoked"
 	failNoReport        = "no_report"
 	failInternal        = "internal"
+	failConfirmLimit    = "too_many_confirmations" // the person's confirmation budget was spent (takeConfirm)
 )
 
 func (r *Request) open() bool {

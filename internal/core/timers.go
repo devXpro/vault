@@ -25,6 +25,7 @@ const (
 	seenEvery      = time.Minute // how often a poll stores the receiver's last-seen time
 	sweepInterval  = time.Second
 	sweepBatchSize = 100
+	confirmWindow  = limitWindow + time.Minute // the window of the confirmation budget (takeConfirm)
 )
 
 // expire applies every timeout due at now (PROTOCOL §7.1) and drops what is kept no longer. It changes st only.
@@ -62,6 +63,8 @@ func (s *Service) expire(st *State, now time.Time) {
 	cut := t - int64(limitWindow/time.Second)
 	st.Logins = slices.DeleteFunc(st.Logins, func(x int64) bool { return x <= cut })
 	st.Shows = slices.DeleteFunc(st.Shows, func(x int64) bool { return x <= cut })
+	cut = t - int64(confirmWindow/time.Second)
+	st.Confirms = slices.DeleteFunc(st.Confirms, func(x int64) bool { return x <= cut })
 }
 
 // due is the next Unix second at which expire changes st, 0 when nothing is pending.

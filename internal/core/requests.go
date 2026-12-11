@@ -34,7 +34,31 @@ const (
 	maxShows        = 5  // reveals per person in limitWindow
 	maxSiteArg      = 2048
 	showSeconds     = 30
+	// maxConfirms is how many confirmations vault writes for a person in confirmWindow: the hub's own limit per person
+	// and module, past which it refuses them rate_limited.
+	maxConfirms = contract.ConfirmMaxPer10Min
 )
+
+// takeConfirm counts a confirmation about to be written for the person at t, or reports that the budget is spent.
+// The hub takes contract.ConfirmMaxPer10Min confirmations of a person and module in 10 minutes; vault counts each a
+// minute longer (confirmWindow), for the time it waits in the outbox and for the two clocks, so that the hub does not
+// refuse what vault wrote.
+func (st *State) takeConfirm(t int64) bool {
+	if len(st.Confirms) >= maxConfirms {
+		return false
+	}
+	st.Confirms = append(st.Confirms, t)
+	return true
+}
+
+// confirmRetry is how long until the person's budget has room for another confirmation.
+func (st *State) confirmRetry(now time.Time) time.Duration {
+	if len(st.Confirms) < maxConfirms {
+		return 0
+	}
+	free := time.Unix(st.Confirms[len(st.Confirms)-maxConfirms], 0).Add(confirmWindow) // the oldest that counts leaves
+	return max(free.Sub(now)+time.Second, time.Second)
+}
 
 // ToolResult is a tool's answer: the sentence the assistant reads and the structured content.
 type ToolResult struct {
@@ -111,6 +135,9 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 		}
 		if len(st.Logins) >= maxLogins {
 			return toolErr(errRateLimited)
+		}
+		if len(st.Confirms) >= maxConfirms {
+			return toolErr(errRateLimited, "confirms", int((st.confirmRetry(now)+time.Minute-1)/time.Minute))
 		}
 		st.Logins = append(st.Logins, t)
 		req = Request{ID: newID("lr_"), Code: newCode(st.openCodes()), Receiver: rc.ID, Target: in.Target,
@@ -291,12 +318,18 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 		s.end(st, r, statusFailed, failInternal, t)
 		return
 	}
+	if !st.takeConfirm(t) {
+		s.log.Info("a login fails before its confirmation: the person's budget is spent", "request", r.ID)
+		s.end(st, r, statusFailed, failConfirmLimit, t)
+		return
+	}
 	r.Item = &item
 	r.State, r.Deadline = stConfirming, expires.Add(confirmSlack).Unix()
 	st.Outbox = append(st.Outbox, item)
 }
 
-// show writes a confirmation that shows a record on the phone that holds it, for 30 seconds (PROTOCOL §6.5).
+// show writes a confirmation that shows a record on the phone that holds it, for 30 seconds (PROTOCOL §6.5). With the
+// person's confirmation budget spent it writes nothing (the screen's Show checks the budget first).
 func (s *Service) show(st *State, rec *Record, now time.Time) {
 	lang := st.language()
 	lines := []string{cut(tr(lang, "confirm.site", rec.Origins[0]), contract.ConfirmMaxLine)}
@@ -312,6 +345,10 @@ func (s *Service) show(st *State, rec *Record, now time.Time) {
 			Show: showSeconds}}
 	if err := confirm.CheckItem(item); err != nil {
 		s.log.Error("a show confirmation breaks the contract", "err", err)
+		return
+	}
+	if !st.takeConfirm(now.Unix()) {
+		s.log.Info("a reveal sends no confirmation: the person's budget is spent")
 		return
 	}
 	st.Outbox = append(st.Outbox, item)
@@ -385,6 +422,9 @@ func waitResult(st *State, r *Request) ToolResult {
 		text = fmt.Sprintf(waitText[status], r.Code)
 	case statusFailed:
 		text = fmt.Sprintf(waitText[status], r.Fail)
+		if r.Fail == failConfirmLimit {
+			text = txtConfirmFailed
+		}
 	default:
 		text = waitText[status]
 	}
@@ -538,14 +578,31 @@ func (s *Service) loginResult(st *State, r *Request, res contract.NotifyResult, 
 		}
 		s.end(st, r, statusFailed, fail, t)
 	case contract.ResultRefused:
-		s.log.Error("the hub refused a confirmation", "request", r.ID, "reason", res.Reason)
-		s.end(st, r, statusFailed, failInternal, t)
+		s.end(st, r, statusFailed, s.refusedFail(r.ID, res.Reason), t)
 	default:
 		return
 	}
 	if !r.open() {
 		s.log.Info("login ended", "request", r.ID, "status", r.State)
 	}
+}
+
+// refusedFail is the failure code of a login whose confirmation the hub refused. rate_limited is the hub's limit of
+// confirmations per person and module (open at once, or in 10 minutes), which vault's budget keeps it under unless
+// the hub counts differently, e.g. after vault lost its state: the agent waits and tries again. Anything else is a
+// fault of vault's: invalid is also a confirmation whose times are outside the hub's clock bound, so vault's clock is
+// wrong.
+func (s *Service) refusedFail(req, reason string) string {
+	switch reason {
+	case contract.RefusedRateLimited:
+		s.log.Warn("the hub refused a confirmation: too many for the person", "request", req)
+		return failConfirmLimit
+	case contract.RefusedInvalid:
+		s.log.Error("the hub refused a confirmation as invalid: check the module's clock (NTP)", "request", req)
+	default:
+		s.log.Error("the hub refused a confirmation", "request", req, "reason", reason)
+	}
+	return failInternal
 }
 
 // keyRound handles a short-lived key that a receiver published for a request (PROTOCOL §8.6). It returns true when

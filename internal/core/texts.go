@@ -12,6 +12,10 @@ import (
 const (
 	txtNoReceivers = "No receiver is paired. The owner pairs one on the Vault screen of the Family Hub."
 	txtRevealSent  = "If a login named “%s” exists, the owner's phone asks to show it there. You will not see it."
+	// txtConfirmLimit: the hub sends a person at most contract.ConfirmMaxPer10Min approvals of one module in 10 minutes.
+	txtConfirmLimit = "The owner's phone already got the most approval requests the Family Hub sends in 10 minutes."
+	// txtConfirmFailed is vault_wait's sentence for a request that failed with failConfirmLimit.
+	txtConfirmFailed = txtConfirmLimit + " Nothing was sent to the phone. Wait a few minutes and try again."
 )
 
 var waitText = map[string]string{
@@ -63,8 +67,11 @@ func toolErr(code string, args ...any) *ToolError {
 		t = "Another login is already waiting on this tab or receiver. Wait for it with vault_wait first."
 	case errRateLimited:
 		t = "Too many login requests. Wait a few minutes and try again."
-		if len(args) > 0 && args[0] == "wait" {
+		switch {
+		case len(args) > 0 && args[0] == "wait":
 			t = "Too many vault_wait calls at once. Wait for the ones already running."
+		case len(args) > 1 && args[0] == "confirms":
+			t = fmt.Sprintf("%s Try again in %d min.", txtConfirmLimit, args[1])
 		}
 	case errRequestUnknown:
 		t = "No such login request."
