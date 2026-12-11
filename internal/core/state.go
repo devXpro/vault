@@ -41,8 +41,9 @@ type Record struct {
 	Updated int64    `json:"updated"`
 	Used    int64    `json:"used,omitempty"`
 	// Bound is the alias text the bundle carries bound in, exactly as the form sent it with the bundle: a rename keeps
-	// the bundle and so this text. Every confirmation of the record expects it (Record.expect). Empty only for a record
-	// saved before aliases were bound.
+	// the bundle and so this text. Every confirmation of the record expects it (Record.expect). Empty when the person
+	// left the alias empty (the domain is the alias) and for a record saved before aliases were bound: its
+	// confirmations expect the site only (see State.needsName).
 	Bound string `json:"bound,omitempty"`
 }
 
@@ -167,6 +168,7 @@ const (
 	failNoReport        = "no_report"
 	failInternal        = "internal"
 	failConfirmLimit    = "too_many_confirmations" // the person's confirmation budget was spent (takeConfirm)
+	failNeedsName       = "needs_name"             // the login has no alias of its own and another login shares its site
 )
 
 func (r *Request) open() bool {

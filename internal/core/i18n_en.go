@@ -105,4 +105,10 @@ var textsEN = map[string]string{
 	"confirm.repair_3":        "Approve only if you expect this.",
 	"confirm.repair_replaced": "It replaced a request with key %s: two copies may be running.",
 	"confirm.agent":           "Agent: %s",
+
+	"tab.needs_name":        "Needs a short name",
+	"tab.needs_name_sub":    "%s · another login exists for this site. Edit it to give it a short name.",
+	"form.edit_notice_name": "Another login exists for this site, so this one needs a short name. Fill in website, login, password and a short name.",
+	"ref.alias_needed":      "Another login exists for this site. Give this one a short name.",
+	"ref.login_needs_name":  "This login cannot be used yet: another login exists for this site. Edit it and give it a short name.",
 }

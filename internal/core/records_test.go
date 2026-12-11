@@ -34,8 +34,9 @@ func TestAddRecord(t *testing.T) {
 	for name, c := range map[string]struct {
 		site, alias, code, field string
 	}{
-		"no alias":       {"https://shop.example.co.uk", "", "required", "alias"},
-		"blank alias":    {"https://shop.example.co.uk", "  ", "required", "alias"},
+		"domain taken":   {"https://shop.example.co.uk", "", "alias_needed", "alias"},
+		"blank, taken":   {"https://shop.example.co.uk", "  ", "alias_needed", "alias"},
+		"same site":      {"https://www.example.co.uk", "", "alias_needed", "alias"},
 		"alias newline":  {"https://shop.example.co.uk", "shop\n", "alias_invalid", "alias"},
 		"taken typed":    {"https://other.example", "example.co.uk", "alias_taken", "alias"},
 		"recent":         {"https://other.example", "recent", "alias_invalid", "alias"},
@@ -231,10 +232,11 @@ func TestAliasIsExpected(t *testing.T) {
 		t.Fatalf("the reveal does not expect the bound alias: %+v", show)
 	}
 
-	// A new bundle needs an alias to carry: an edit that replaces it without one is refused on the alias field.
+	// Another login exists for the site: a new bundle needs an alias to carry, and an edit that replaces it without
+	// one is refused on the alias field.
 	values := map[string]string{"site": "https://example.com"}
 	var r *Refusal
-	if err := edit(values, e.phone.bundle(a, formEdit, values, "u3", "p3")); refusalCode(err) != "required" ||
+	if err := edit(values, e.phone.bundle(a, formEdit, values, "u3", "p3")); refusalCode(err) != "alias_needed" ||
 		!asRefusal(err, &r) || r.Field != "alias" {
 		t.Fatalf("a new bundle without an alias: %v", err)
 	}
@@ -406,5 +408,250 @@ func TestScreenDocument(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "dsealed") || strings.Contains(string(raw), mac.cap) {
 		t.Fatal("the screen shows a bundle or a capability")
+	}
+}
+
+// The owner's rule: the alias is optional and its default is the site's domain; only a second login for a taken
+// domain must be given an explicit alias. A login with no alias of its own expects the site only.
+func TestAliasDefaultsToDomain(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	e.addRecord(a, "https://www.example.com/login", "", "u", "p")
+	rec := e.state(a).Records[0]
+	if rec.Alias != "example.com" || rec.Bound != "" || !slices.Equal(rec.Origins, []string{"https://www.example.com"}) {
+		t.Fatalf("record %+v", rec)
+	}
+	if got := rec.expect(); len(got) != 1 || got["site"] != "https://www.example.com/login" {
+		t.Fatalf("expect %v", got)
+	}
+	// The same domain on another host is taken: the form wants an alias of its own, not alias_taken.
+	if _, err := e.submitAdd(a, "https://login.example.com", "", "u", "p"); refusalCode(err) != "alias_needed" {
+		t.Fatalf("a taken domain: %v", err)
+	}
+	if _, err := e.submitAdd(a, "https://login.example.com", "example.com", "u", "p"); refusalCode(err) != "alias_taken" {
+		t.Fatalf("a typed alias that is taken: %v", err)
+	}
+	// A login for another domain has none of this.
+	e.addRecord(a, "https://other.example", "", "u", "p")
+	if got := e.state(a).Records[1]; got.Alias != "other.example" || got.Bound != "" {
+		t.Fatalf("second record %+v", got)
+	}
+	if e.state(a).needsName(&rec) {
+		t.Fatal("a lone login needs no name")
+	}
+}
+
+// The swap gap: a login with no alias of its own cannot be used once another login exists for its site, until it is
+// saved again with a short name.
+func TestNeedsName(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	mac := e.newReceiver()
+	mac.pair(a, "mac", wire.ModeKeychain)
+	e.addRecord(a, "https://example.com", "", "u", "p")
+	work := e.state(a).Records[0]
+	know := func(ids ...string) {
+		t.Helper()
+		if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, _ time.Time) error {
+			st.receiver(mac.rcv).Known = ids
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mac.poll()
+	}
+	know(work.ID)
+
+	// Alone, it is used as before, expecting the site only.
+	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+	it := confirmed(e, mac, id)
+	if len(it.Bundle.Expect) != 1 || it.Bundle.Expect["site"] != "https://example.com" {
+		t.Fatalf("expect %v", it.Bundle.Expect)
+	}
+	e.phone.approve(it, e.clock.now())
+	if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, now time.Time) error {
+		e.svc.end(st, st.request(id), statusDenied, "", now.Unix()) // done with it: the tab is free again
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second login for the site comes in a form that wants an alias; the first one now needs a name.
+	if _, err := e.submitAdd(a, "https://example.com", "", "u2", "p2"); refusalCode(err) != "alias_needed" {
+		t.Fatalf("a second login without an alias: %v", err)
+	}
+	e.addRecord(a, "https://example.com", "home", "u2", "p2")
+	home := e.state(a).Records[1]
+	if st := e.state(a); !st.needsName(&st.Records[0]) || st.needsName(&st.Records[1]) {
+		t.Fatal("the login without an alias should need a name, the other not")
+	}
+
+	// The screen: a badge, the sentence, and Edit and Delete only.
+	doc, err := e.svc.Tab(e.ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row *contract.TabRow
+	for _, sec := range doc.Sections {
+		for i := range sec.Rows {
+			if sec.ID == secLogins && sec.Rows[i].ID == work.ID {
+				row = &sec.Rows[i]
+			}
+		}
+	}
+	if row == nil || row.Badge == nil || row.Badge.Text != textsEN["tab.needs_name"] ||
+		row.Subtitle != tr("en", "tab.needs_name_sub", "example.com") || len(row.Actions) != 2 ||
+		row.Actions[0].ID != actEdit || row.Actions[0].Form != formEdit || row.Actions[1].ID != actDelete {
+		t.Fatalf("row %+v", row)
+	}
+	for _, sec := range doc.Sections {
+		for _, r := range sec.Rows {
+			if sec.ID == secLogins && r.ID == home.ID && (len(r.Actions) != 4 || r.Badge != nil && r.Badge.Text == row.Badge.Text) {
+				t.Fatalf("the other row %+v", r)
+			}
+		}
+	}
+
+	// To the model: a login by the alias or by the site is refused with the sentence; nothing is counted.
+	for _, in := range []LoginIn{{Alias: "example.com"}, {Site: "https://example.com"}, {Alias: aliasRecent}} {
+		in.Receiver, in.Target = "mac", target
+		if in.Alias == aliasRecent {
+			if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, _ time.Time) error { st.Recent = work.ID; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := e.svc.Login(e.ctx, a, in)
+		var te *ToolError
+		if !errors.As(err, &te) || te.Code != errNeedsName || te.Text != txtNeedsName ||
+			!strings.Contains(te.Text, "Give this login a short name: another login exists for this site") {
+			t.Fatalf("login %+v: %v", in, err)
+		}
+	}
+	if n := len(e.state(a).Logins); n != 1 {
+		t.Fatalf("a refused login was counted: %d", n)
+	}
+
+	// On the screen: Show is refused with the person's sentence, so is picking the login.
+	var ref *Refusal
+	_, err = e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secLogins, Row: work.ID, Action: actShow})
+	if !asRefusal(err, &ref) || ref.Code != "login_needs_name" || ref.Message != textsEN["ref.login_needs_name"] {
+		t.Fatalf("show: %v", err)
+	}
+	pid, _ := e.login(a, LoginIn{Alias: "home", Receiver: "mac", Target: target}) // home is not known: a pick
+	mac.answer(mac.poll())
+	_, err = e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + pid, Row: work.ID, Action: actPick})
+	if refusalCode(err) != "login_needs_name" {
+		t.Fatalf("pick: %v", err)
+	}
+	if got := e.state(a).request(pid).State; got != stPicking {
+		t.Fatalf("a refused pick moved the request to %s", got)
+	}
+	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + pid, Row: home.ID, Action: actPick}); err != nil {
+		t.Fatal(err)
+	}
+	mac.answer(mac.poll())
+	if it := e.item(confirmID(pid)); it.Bundle.Expect["alias"] != "home" || it.Bundle.Expect["site"] != "https://example.com" {
+		t.Fatalf("home expect %v", it.Bundle.Expect)
+	}
+	if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, now time.Time) error {
+		e.svc.end(st, st.request(pid), statusDenied, "", now.Unix())
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A reveal answers as for any alias, and tells the person on the phone instead of showing the login.
+	res, err := e.svc.Reveal(e.ctx, a, "example.com")
+	if err != nil || res.Text != fmt.Sprintf(txtRevealSent, "example.com") {
+		t.Fatalf("reveal: %+v %v", res, err)
+	}
+	var alert *contract.OutboxItem
+	for _, x := range e.outbox() {
+		if strings.HasPrefix(x.ID, "vault:show:") {
+			t.Fatalf("a login that needs a name was shown: %+v", x)
+		}
+		if strings.HasPrefix(x.ID, "vault:noshow:") {
+			alert = &x
+		}
+	}
+	if alert == nil || alert.Kind != contract.NotifyAlert || alert.Body != textsEN["ref.login_needs_name"] {
+		t.Fatalf("alert %+v", alert)
+	}
+
+	// The edit form opens with the alias empty and says why; a rename alone, or a new bundle without an alias, is refused.
+	fs, err := e.svc.FormGet(e.ctx, a, formEdit, contract.TabActionRequest{Section: secLogins, Row: work.ID, Action: actEdit})
+	if _, has := fs.Values["alias"]; err != nil || has || fs.Notice != textsEN["form.edit_notice_name"] {
+		t.Fatalf("form: %+v %v", fs, err)
+	}
+	fs, err = e.svc.FormGet(e.ctx, a, formEdit, contract.TabActionRequest{Section: secLogins, Row: home.ID, Action: actEdit})
+	if err != nil || fs.Values["alias"] != "home" || fs.Notice != textsEN["form.edit_notice"] {
+		t.Fatalf("the other form: %+v %v", fs, err)
+	}
+	post := func(values map[string]string, bundle string) error {
+		_, err := e.svc.FormPost(e.ctx, a, formEdit, contract.FormRequest{Values: values, Section: secLogins,
+			Row: work.ID, Action: actEdit, Bundle: bundle})
+		return err
+	}
+	if err := post(map[string]string{"alias": "work"}, ""); refusalCode(err) != "alias_needed" {
+		t.Fatalf("a rename alone: %v", err)
+	}
+	if err := post(map[string]string{}, ""); refusalCode(err) != "alias_needed" {
+		t.Fatalf("an empty edit: %v", err)
+	}
+	values := map[string]string{"site": "https://example.com", "alias": ""}
+	if err := post(values, e.phone.bundle(a, formEdit, values, "u3", "p3")); refusalCode(err) != "alias_needed" {
+		t.Fatalf("a new bundle with an empty alias: %v", err)
+	}
+	if err := post(map[string]string{"site": "https://example.com"}, e.phone.bundle(a, formEdit,
+		map[string]string{"site": "https://example.com"}, "u3", "p3")); refusalCode(err) != "alias_needed" {
+		t.Fatalf("a new bundle without the alias field: %v", err)
+	}
+	values["alias"] = "home"
+	if err := post(values, e.phone.bundle(a, formEdit, values, "u3", "p3")); refusalCode(err) != "alias_taken" {
+		t.Fatalf("an alias another login has: %v", err)
+	}
+	values["alias"] = "work"
+	if err := post(values, e.phone.bundle(a, formEdit, values, "u3", "p3")); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.state(a); st.Records[0].Alias != "work" || st.Records[0].Bound != "work" || st.needsName(&st.Records[0]) {
+		t.Fatalf("after the edit: %+v", st.Records[0])
+	}
+	know(work.ID, home.ID)
+	id, _ = e.login(a, LoginIn{Alias: "work", Receiver: "mac", Target: target})
+	if it := confirmed(e, mac, id); it.Bundle.Expect["alias"] != "work" || it.Bundle.Expect["site"] != "https://example.com" {
+		t.Fatalf("expect after the edit %v", it.Bundle.Expect)
+	}
+}
+
+// A request that was already on its way when the second login came in fails at its confirmation, unwritten.
+func TestNeedsNameFailsAnOpenRequest(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	mac := e.newReceiver()
+	mac.pair(a, "mac", wire.ModeKeychain)
+	e.addRecord(a, "https://example.com", "", "u", "p")
+	if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, _ time.Time) error {
+		st.receiver(mac.rcv).Known = []string{st.Records[0].ID}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mac.poll()
+	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+	e.addRecord(a, "https://example.com", "home", "u2", "p2")
+	mac.answer(mac.poll())
+	mac.answer(mac.poll())
+	r := e.state(a).request(id)
+	if r.State != statusFailed || r.Fail != failNeedsName || r.Item != nil {
+		t.Fatalf("request %+v", r)
+	}
+	if res := e.wait(a, id); res["message"] != txtNeedsName || res["status"] != statusFailed {
+		t.Fatalf("wait %v", res)
+	}
+	for _, x := range e.outbox() {
+		if x.ID == confirmID(id) {
+			t.Fatal("a confirmation was written")
+		}
 	}
 }

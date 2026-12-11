@@ -103,4 +103,10 @@ var textsFR = map[string]string{
 	"confirm.repair_3":        "N’approuvez que si vous vous y attendez.",
 	"confirm.repair_replaced": "Remplace une demande avec la clé %s : deux copies tournent peut-être.",
 	"confirm.agent":           "Agent : %s",
+
+	"tab.needs_name":        "Nom court requis",
+	"tab.needs_name_sub":    "%s · un autre identifiant existe pour ce site. Modifiez-le pour lui donner un nom court.",
+	"form.edit_notice_name": "Un autre identifiant existe pour ce site : celui-ci a donc besoin d’un nom court. Remplissez le site, l’identifiant, le mot de passe et le nom court.",
+	"ref.alias_needed":      "Un autre identifiant existe déjà pour ce site. Donnez un nom court à celui-ci.",
+	"ref.login_needs_name":  "Cet identifiant n’est pas encore utilisable : un autre identifiant existe pour ce site. Modifiez-le et donnez-lui un nom court.",
 }

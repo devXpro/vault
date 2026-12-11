@@ -103,4 +103,10 @@ var textsES = map[string]string{
 	"confirm.repair_3":        "Aprueba solo si lo esperabas.",
 	"confirm.repair_replaced": "Reemplazó una solicitud con la clave %s: puede haber dos copias activas.",
 	"confirm.agent":           "Agente: %s",
+
+	"tab.needs_name":        "Necesita nombre corto",
+	"tab.needs_name_sub":    "%s · existe otro acceso para este sitio. Edítalo para darle un nombre corto.",
+	"form.edit_notice_name": "Existe otro acceso para este sitio, así que este necesita un nombre corto. Rellena el sitio, el usuario, la contraseña y el nombre corto.",
+	"ref.alias_needed":      "Ya existe otro acceso para este sitio. Dale un nombre corto a este.",
+	"ref.login_needs_name":  "Este acceso aún no se puede usar: existe otro acceso para este sitio. Edítalo y dale un nombre corto.",
 }

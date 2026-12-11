@@ -103,4 +103,10 @@ var textsNL = map[string]string{
 	"confirm.repair_3":        "Keur alleen goed als je dit verwacht.",
 	"confirm.repair_replaced": "Verving een verzoek met sleutel %s: er draaien misschien twee kopieën.",
 	"confirm.agent":           "Agent: %s",
+
+	"tab.needs_name":        "Korte naam nodig",
+	"tab.needs_name_sub":    "%s · er bestaan andere inloggegevens voor deze site. Wijzig ze om een korte naam te geven.",
+	"form.edit_notice_name": "Er bestaan al andere inloggegevens voor deze site, dus deze hebben een korte naam nodig. Vul site, login, wachtwoord en korte naam in.",
+	"ref.alias_needed":      "Er bestaan al andere inloggegevens voor deze site. Geef deze een korte naam.",
+	"ref.login_needs_name":  "Deze inloggegevens zijn nog niet bruikbaar: er bestaan andere inloggegevens voor deze site. Wijzig ze en geef ze een korte naam.",
 }

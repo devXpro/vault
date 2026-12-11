@@ -49,11 +49,11 @@ func TestCatalogs(t *testing.T) {
 			case strings.HasPrefix(key, "act."):
 				limit = contract.TabMaxActionTitle
 			case strings.HasPrefix(key, "tab.") && strings.Contains(key, "online") || key == "tab.offline" ||
-				key == "tab.revoked" || key == "tab.untrusted" || key == "tab.recent_badge":
+				key == "tab.revoked" || key == "tab.untrusted" || key == "tab.recent_badge" || key == "tab.needs_name":
 				limit = contract.TabMaxBadge
 			case strings.HasPrefix(key, "ref."):
 				limit = contract.FormMaxMessage
-			case key == "form.edit_notice":
+			case key == "form.edit_notice" || key == "form.edit_notice_name":
 				limit = contract.FormMaxNotice
 			case strings.HasPrefix(key, "toast."):
 				limit = contract.TabMaxToast

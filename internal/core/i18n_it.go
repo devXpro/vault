@@ -103,4 +103,10 @@ var textsIT = map[string]string{
 	"confirm.repair_3":        "Approva solo se te lo aspettavi.",
 	"confirm.repair_replaced": "Ha sostituito una richiesta con la chiave %s: forse girano due copie.",
 	"confirm.agent":           "Agente: %s",
+
+	"tab.needs_name":        "Serve un nome breve",
+	"tab.needs_name_sub":    "%s · esiste un altro accesso per questo sito. Modificalo per dargli un nome breve.",
+	"form.edit_notice_name": "Esiste un altro accesso per questo sito, quindi questo ha bisogno di un nome breve. Compila sito, login, password e nome breve.",
+	"ref.alias_needed":      "Esiste già un altro accesso per questo sito. Dai un nome breve a questo.",
+	"ref.login_needs_name":  "Questo accesso non si può ancora usare: esiste un altro accesso per questo sito. Modificalo e dagli un nome breve.",
 }

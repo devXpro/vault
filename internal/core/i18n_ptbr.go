@@ -103,4 +103,10 @@ var textsPTBR = map[string]string{
 	"confirm.repair_3":        "Aprove só se você esperava isso.",
 	"confirm.repair_replaced": "Substituiu um pedido com a chave %s: talvez haja duas cópias ativas.",
 	"confirm.agent":           "Agente: %s",
+
+	"tab.needs_name":        "Precisa de nome curto",
+	"tab.needs_name_sub":    "%s · existe outro login para este site. Edite para dar um nome curto.",
+	"form.edit_notice_name": "Existe outro login para este site, então este precisa de um nome curto. Preencha site, login, senha e nome curto.",
+	"ref.alias_needed":      "Já existe outro login para este site. Dê um nome curto a este.",
+	"ref.login_needs_name":  "Este login ainda não pode ser usado: existe outro login para este site. Edite-o e dê um nome curto.",
 }

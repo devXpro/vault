@@ -103,4 +103,10 @@ var textsTR = map[string]string{
 	"confirm.repair_3":        "Yalnızca bunu bekliyorsanız onaylayın.",
 	"confirm.repair_replaced": "%s anahtarlı bir isteğin yerini aldı: iki kopya çalışıyor olabilir.",
 	"confirm.agent":           "Ajan: %s",
+
+	"tab.needs_name":        "Kısa ad gerekli",
+	"tab.needs_name_sub":    "%s · bu site için başka bir giriş bilgisi var. Kısa ad vermek için düzenleyin.",
+	"form.edit_notice_name": "Bu site için başka bir giriş bilgisi var, bu yüzden bunun kısa bir ada ihtiyacı var. Siteyi, kullanıcı adını, parolayı ve kısa adı doldurun.",
+	"ref.alias_needed":      "Bu site için zaten başka bir giriş bilgisi var. Buna bir kısa ad verin.",
+	"ref.login_needs_name":  "Bu giriş bilgisi henüz kullanılamaz: bu site için başka bir giriş bilgisi var. Düzenleyip kısa bir ad verin.",
 }

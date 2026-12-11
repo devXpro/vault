@@ -103,4 +103,10 @@ var textsDE = map[string]string{
 	"confirm.repair_3":        "Bestätige nur, wenn du damit rechnest.",
 	"confirm.repair_replaced": "Ersetzt eine Anfrage mit Schlüssel %s: Vielleicht laufen zwei Kopien.",
 	"confirm.agent":           "Agent: %s",
+
+	"tab.needs_name":        "Kurzname nötig",
+	"tab.needs_name_sub":    "%s · für diese Website gibt es einen weiteren Eintrag. Ändere ihn und gib ihm einen Kurznamen.",
+	"form.edit_notice_name": "Für diese Website gibt es einen weiteren Eintrag, daher braucht dieser einen Kurznamen. Fülle Website, Login, Passwort und Kurznamen aus.",
+	"ref.alias_needed":      "Für diese Website gibt es schon einen anderen Eintrag. Gib diesem einen Kurznamen.",
+	"ref.login_needs_name":  "Dieser Eintrag ist noch nicht nutzbar: Für diese Website gibt es einen weiteren Eintrag. Ändere ihn und gib ihm einen Kurznamen.",
 }

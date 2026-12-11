@@ -180,7 +180,6 @@ forms:
           "zh-Hans": "简称"
           "zh-Hant": "簡稱"
         type: text
-        required: true
       - key: hint
         label:
           en: "Hint shown on your phone"

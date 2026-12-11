@@ -136,6 +136,10 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 		if len(st.Logins) >= maxLogins {
 			return toolErr(errRateLimited)
 		}
+		direct := st.direct(rc, in.Alias, asked)
+		if direct != nil && st.needsName(direct) {
+			return toolErr(errNeedsName)
+		}
 		if len(st.Confirms) >= maxConfirms {
 			return toolErr(errRateLimited, "confirms", int((st.confirmRetry(now)+time.Minute-1)/time.Minute))
 		}
@@ -144,8 +148,8 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 			Client: c.Client, Alias: in.Alias, Site: asked, State: stProbing, Round: 1, Created: t,
 			KeyNA: t + int64(keyLife/time.Second), Deadline: t + int64(probeTimeout/time.Second)}
 		// Direct only for a login the receiver already used; everything else is picked by the person.
-		if rec := st.direct(rc, in.Alias, asked); rec != nil {
-			req.Record = rec.ID
+		if direct != nil {
+			req.Record = direct.ID
 		} else {
 			req.Pick = true
 		}
@@ -294,6 +298,11 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 		s.end(st, r, statusFailed, failRecordGone, t)
 		return
 	}
+	if st.needsName(rec) {
+		s.log.Info("a login fails before its confirmation: the record needs a short name", "request", r.ID)
+		s.end(st, r, statusFailed, failNeedsName, t)
+		return
+	}
 	expires := now.Add(confirmLife)
 	ctxJSON, _ := json.Marshal(loginContext{V: 1, Req: r.ID, Rcv: rc.ID, Alias: rec.Alias, Target: r.Target,
 		Exp: expires.Unix() + int64(envelopeLife/time.Second)})
@@ -422,8 +431,11 @@ func waitResult(st *State, r *Request) ToolResult {
 		text = fmt.Sprintf(waitText[status], r.Code)
 	case statusFailed:
 		text = fmt.Sprintf(waitText[status], r.Fail)
-		if r.Fail == failConfirmLimit {
+		switch r.Fail {
+		case failConfirmLimit:
 			text = txtConfirmFailed
+		case failNeedsName:
+			text = txtNeedsName
 		}
 	default:
 		text = waitText[status]
@@ -505,6 +517,13 @@ func (s *Service) Reveal(ctx context.Context, c Caller, alias string) (ToolResul
 		}
 		st.Shows = append(st.Shows, now.Unix())
 		if rec := st.recordByAlias(alias); rec != nil {
+			if st.needsName(rec) {
+				// The assistant's answer stays the same (it must not tell whether a login exists); the person is told.
+				st.Outbox = append(st.Outbox, contract.OutboxItem{ID: "vault:noshow:" + randomB64(16), Account: st.acc,
+					Person: st.person, Kind: contract.NotifyAlert, Title: "Vault",
+					Body: tr(st.language(), "ref.login_needs_name"), CreatedAt: now.UTC().Format(time.RFC3339)})
+				return nil
+			}
 			s.show(st, rec, now)
 			return nil
 		}

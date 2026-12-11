@@ -16,6 +16,10 @@ const (
 	txtConfirmLimit = "The owner's phone already got the most approval requests the Family Hub sends in 10 minutes."
 	// txtConfirmFailed is vault_wait's sentence for a request that failed with failConfirmLimit.
 	txtConfirmFailed = txtConfirmLimit + " Nothing was sent to the phone. Wait a few minutes and try again."
+	// txtNeedsName is what an assistant reads about a login that cannot be used until it has a short name: another login
+	// exists for the same site and this one's bundle carries no alias to tell them apart (needsName).
+	txtNeedsName = "Give this login a short name: another login exists for this site. Ask the owner to edit it on the " +
+		"Vault screen of the Family Hub and save it with a short name. Until then it cannot be used."
 )
 
 var waitText = map[string]string{
@@ -42,6 +46,7 @@ const (
 	errBusy            = "busy"
 	errRateLimited     = "rate_limited"
 	errRequestUnknown  = "request_unknown"
+	errNeedsName       = "needs_name"
 )
 
 // ToolError is a refusal of a tool, in the fixed words an assistant passes on.
@@ -75,6 +80,8 @@ func toolErr(code string, args ...any) *ToolError {
 		}
 	case errRequestUnknown:
 		t = "No such login request."
+	case errNeedsName:
+		t = txtNeedsName
 	}
 	return &ToolError{Code: code, Text: t}
 }
@@ -99,7 +106,8 @@ var (
 	refHintInvalid  = newRefusal(422, "hint_invalid", "hint")
 	refSiteRequired = newRefusal(422, "required", "site")
 	refPassRequired = newRefusal(422, "required", "password")
-	refAliasNeeded  = newRefusal(422, "required", "alias")
+	refAliasNeeded  = newRefusal(422, "alias_needed", "alias")
+	refNeedsName    = newRefusal(422, "login_needs_name", "")
 	refTooMany      = newRefusal(422, "too_many_records", "")
 	refGone         = newRefusal(404, "gone", "")
 	refUpdateApp    = newRefusal(400, "update_app", "")

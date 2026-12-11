@@ -96,9 +96,13 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 			Title:  tr(lang, "tab.pick_title", rc.Name, cut(asked, 64), r.Code),
 			Footer: tr(lang, "tab.pick_footer", in(now, r.Deadline, lang))}
 		for _, rec := range st.candidates(r) {
-			sec.Rows = append(sec.Rows, contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: hosts(rec.Origins),
+			row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: hosts(rec.Origins),
 				Detail:  cut(rec.Hint, contract.TabMaxDetail),
-				Actions: []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use")}}})
+				Actions: []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use")}}}
+			if st.needsName(rec) {
+				row.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
+			}
+			sec.Rows = append(sec.Rows, row)
 		}
 		sec.Rows = append(sec.Rows, contract.TabRow{ID: rowNone, Title: tr(lang, "tab.none"),
 			Actions: []contract.TabAction{{ID: actDecline, Title: tr(lang, "act.decline"), Style: contract.ActionDestructive}}})
@@ -190,13 +194,20 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 	room := contract.TabMaxRows - rows - len(receivers.Rows) - len(requests.Rows)
 	sorted := st.sortedRecords()
 	for _, rec := range sorted[:min(len(sorted), max(0, room))] {
+		edit := contract.TabAction{ID: actEdit, Title: tr(lang, "act.edit"), Form: formEdit}
+		del := contract.TabAction{ID: actDelete, Title: tr(lang, "act.delete"), Style: contract.ActionDestructive,
+			Confirm: tr(lang, "tab.delete_q")}
 		row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: hosts(rec.Origins),
 			Detail: cut(rec.Hint, contract.TabMaxDetail),
 			Actions: []contract.TabAction{{ID: actUseNext, Title: tr(lang, "act.use_next")},
-				{ID: actShow, Title: tr(lang, "act.show")}, {ID: actEdit, Title: tr(lang, "act.edit"), Form: formEdit},
-				{ID: actDelete, Title: tr(lang, "act.delete"), Style: contract.ActionDestructive,
-					Confirm: tr(lang, "tab.delete_q")}}}
-		if rec.ID == st.Recent {
+				{ID: actShow, Title: tr(lang, "act.show")}, edit, del}}
+		switch {
+		case st.needsName(rec):
+			// It cannot be used until it is saved again with a short name: Edit first, nothing that would be refused.
+			row.Subtitle = cut(tr(lang, "tab.needs_name_sub", hosts(rec.Origins)), contract.TabMaxSubtitle)
+			row.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
+			row.Actions = []contract.TabAction{edit, del}
+		case rec.ID == st.Recent:
 			row.Badge = &contract.TabBadge{Text: tr(lang, "tab.recent_badge"), Tone: contract.ToneAccent}
 		}
 		logins.Rows = append(logins.Rows, row)
@@ -270,6 +281,9 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 			st.Recent = rec.ID
 			return tr(lang, "toast.use_next", rec.Alias), nil
 		case actShow:
+			if st.needsName(rec) {
+				return "", refNeedsName
+			}
 			if len(st.Shows) >= maxShows || len(st.Confirms) >= maxConfirms {
 				return "", refShowLimit
 			}
@@ -307,6 +321,9 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 		case q.Action == actPick:
 			for _, rec := range st.candidates(r) {
 				if rec.ID == q.Row {
+					if st.needsName(rec) {
+						return "", refNeedsName
+					}
 					r.Record, r.State, r.Round = rec.ID, stKeying, 2
 					r.KeyNA, r.Deadline = t+int64(keyLife/time.Second), t+int64(probeTimeout/time.Second)
 					st.dropOutbox(pickID(r.ID))

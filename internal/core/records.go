@@ -60,10 +60,11 @@ func checkHint(h string) *Refusal {
 
 // pickAlias is the alias a record gets: the one typed, else the registrable domain of its first origin; unique among
 // the person's other records, both their aliases and the aliases their bundles carry bound in (Record.Bound), so no
-// two bundles of a person name the same alias.
+// two bundles of a person name the same alias. A domain that is already taken needs a typed alias (alias_needed).
 func (st *State) pickAlias(typed string, origins []string, self string) (string, *Refusal) {
 	a := strings.TrimSpace(typed)
-	if a == "" {
+	defaulted := a == ""
+	if defaulted {
 		a = origin.DefaultAlias(origins)
 	}
 	if a == aliasRecent || !reAlias.MatchString(a) {
@@ -71,29 +72,55 @@ func (st *State) pickAlias(typed string, origins []string, self string) (string,
 	}
 	for _, r := range st.Records {
 		if (r.Alias == a || strings.TrimSpace(r.Bound) == a) && r.ID != self {
+			if defaulted {
+				return "", refAliasNeeded
+			}
 			return "", refAliasTaken
 		}
 	}
 	return a, nil
 }
 
-// boundAlias is the alias text a submission with a new bundle binds into it: the alias as the form sent it, which the
-// app bound into the bundle with the other text fields (an empty one is left out of a bundle). A new bundle needs one:
-// the confirmations expect it, so the phone refuses another of the person's bundles in its place.
-func boundAlias(req contract.FormRequest) (string, *Refusal) {
+// sharesSite reports whether a record of the person other than self has an origin among origins: another login for
+// the same site.
+func (st *State) sharesSite(origins []string, self string) bool {
+	for i := range st.Records {
+		if r := &st.Records[i]; r.ID != self && slices.ContainsFunc(r.Origins, func(o string) bool { return slices.Contains(origins, o) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// needsName reports whether a record must be saved again with an explicit alias before it is used: its bundle carries
+// no alias (the person left it empty, or it was saved before aliases were bound), so its confirmations expect the site
+// only, and another login exists for the same site, whose bundle a lying hub could hand over in its place.
+func (st *State) needsName(rec *Record) bool {
+	return rec.Bound == "" && st.sharesSite(rec.Origins, rec.ID)
+}
+
+// boundAlias is the alias text a submission binds into its bundle: the alias as the form sent it, which the app bound
+// into the bundle with the other text fields (an empty one is left out of a bundle). Empty means no explicit alias:
+// the record's alias is the site's domain and its confirmations expect the site only. A person's other login for
+// the same site then needs the explicit alias, so the two bundles tell each other apart (needsName).
+func boundAlias(req contract.FormRequest, st *State, origins []string, self string) (string, *Refusal) {
 	typed := req.Values["alias"]
 	switch {
-	case strings.TrimSpace(typed) == "":
-		return "", refAliasNeeded
 	case len(typed) > maxSiteText || !clean(typed):
 		return "", refAliasInvalid
+	case strings.TrimSpace(typed) == "":
+		if st.sharesSite(origins, self) {
+			return "", refAliasNeeded
+		}
+		return "", nil
 	}
 	return typed, nil
 }
 
-// expect is what a confirmation of rec asks the phone to find bound in its bundle (PROTOCOL §7.2): the site text and
-// the alias as the form sent them. Together they tell the person's records apart, so a bundle of another record (two
-// logins of one site, of one form) fails with mismatch. A record saved before aliases were bound has only the site.
+// expect is what a confirmation of rec asks the phone to find bound in its bundle (PROTOCOL §7.2): the site text and,
+// when the bundle carries one, the alias as the form sent them. Together they tell the person's records apart, so a
+// bundle of another record (two logins of one site, of one form) fails with mismatch. A record without an explicit
+// alias has the site only, and is used only while it is the person's one login for the site (needsName).
 func (rec *Record) expect() map[string]string {
 	m := map[string]string{"site": rec.Site}
 	if rec.Bound != "" {
@@ -141,11 +168,15 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 		return contract.FormState{}, nil
 	}
 	v := map[string]string{"alias": rec.Alias}
+	notice := tr(lang, "form.edit_notice")
+	if st.needsName(rec) {
+		delete(v, "alias") // empty, to type
+		notice = tr(lang, "form.edit_notice_name")
+	}
 	if rec.Hint != "" {
 		v["hint"] = rec.Hint
 	}
-	return contract.FormState{Values: v,
-		Notice: tr(lang, "form.edit_notice")}, nil
+	return contract.FormState{Values: v, Notice: notice}, nil
 }
 
 // FormPost takes a submitted form (POST /hub/v1/forms/{form}). Records change only here, from the iPhone app (R5): the
@@ -189,7 +220,7 @@ func (st *State) add(req contract.FormRequest, now time.Time, lang string) (stri
 	if ref := checkBundle(req.Bundle); ref != nil {
 		return "", ref
 	}
-	bound, ref := boundAlias(req)
+	bound, ref := boundAlias(req, st, origins, "")
 	if ref != nil {
 		return "", ref
 	}
@@ -210,10 +241,14 @@ func (st *State) add(req contract.FormRequest, now time.Time, lang string) (stri
 }
 
 // edit renames a record, or, with a new site and new login and password, replaces its bundle too. A new bundle makes
-// every receiver forget the record: its first use asks the person to pick it again.
+// every receiver forget the record: its first use asks the person to pick it again. A record that needs a name
+// (needsName) is only mended by a new bundle that carries one, so a rename alone is refused.
 func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time, lang string) (string, error) {
 	site := req.Values["site"]
 	replace := site != "" || req.Bundle != ""
+	if !replace && st.needsName(rec) {
+		return "", refAliasNeeded
+	}
 	origins, bound := rec.Origins, rec.Bound
 	if replace {
 		var ref *Refusal
@@ -223,7 +258,7 @@ func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time, lang
 		if ref := checkBundle(req.Bundle); ref != nil {
 			return "", ref
 		}
-		if bound, ref = boundAlias(req); ref != nil {
+		if bound, ref = boundAlias(req, st, origins, rec.ID); ref != nil {
 			return "", ref
 		}
 	}

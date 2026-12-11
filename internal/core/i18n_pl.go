@@ -103,4 +103,10 @@ var textsPL = map[string]string{
 	"confirm.repair_3":        "Zatwierdź tylko wtedy, gdy się tego spodziewasz.",
 	"confirm.repair_replaced": "Zastąpił prośbę z kluczem %s: mogą działać dwie kopie.",
 	"confirm.agent":           "Agent: %s",
+
+	"tab.needs_name":        "Potrzebna krótka nazwa",
+	"tab.needs_name_sub":    "%s · dla tej strony istnieje inny login. Zmień, aby nadać krótką nazwę.",
+	"form.edit_notice_name": "Dla tej strony istnieje inny login, więc ten potrzebuje krótkiej nazwy. Wypełnij stronę, login, hasło i krótką nazwę.",
+	"ref.alias_needed":      "Dla tej strony istnieje już inny login. Nadaj temu krótką nazwę.",
+	"ref.login_needs_name":  "Tego loginu nie można jeszcze używać: dla tej strony istnieje inny login. Zmień go i nadaj krótką nazwę.",
 }

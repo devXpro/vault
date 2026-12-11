@@ -103,4 +103,10 @@ var textsZHHans = map[string]string{
 	"confirm.repair_3":        "仅在你预期会这样时才批准。",
 	"confirm.repair_replaced": "它替换了密钥为 %s 的请求：可能有两个副本在运行。",
 	"confirm.agent":           "代理：%s",
+
+	"tab.needs_name":        "需要简称",
+	"tab.needs_name_sub":    "%s · 此网站已有另一条登录信息。请编辑并为其设置简称。",
+	"form.edit_notice_name": "此网站已有另一条登录信息，因此这条需要简称。请填写网站、用户名、密码和简称。",
+	"ref.alias_needed":      "此网站已有另一条登录信息。请为这条设置简称。",
+	"ref.login_needs_name":  "这条登录信息暂时无法使用：此网站已有另一条登录信息。请编辑并为其设置简称。",
 }

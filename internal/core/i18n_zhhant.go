@@ -103,4 +103,10 @@ var textsZHHant = map[string]string{
 	"confirm.repair_3":        "僅在你預期會這樣時才核准。",
 	"confirm.repair_replaced": "它取代了金鑰為 %s 的請求：可能有兩個副本在執行。",
 	"confirm.agent":           "代理：%s",
+
+	"tab.needs_name":        "需要簡稱",
+	"tab.needs_name_sub":    "%s · 此網站已有另一筆登入資訊。請編輯並為其設定簡稱。",
+	"form.edit_notice_name": "此網站已有另一筆登入資訊，因此這筆需要簡稱。請填寫網站、使用者名稱、密碼和簡稱。",
+	"ref.alias_needed":      "此網站已有另一筆登入資訊。請為這筆設定簡稱。",
+	"ref.login_needs_name":  "這筆登入資訊暫時無法使用：此網站已有另一筆登入資訊。請編輯並為其設定簡稱。",
 }
