@@ -222,12 +222,18 @@ Everything of 4.4, plus:
   agent in as B. The signature cannot tell (it binds the person and the form, not the record), and the hub cannot
   change a confirmation's `expect` without the module's `confirm.VerifyAnswer` refusing the answer. So every
   confirmation expects the record's `site` and `alias` as the form sent them, and the phone fails `mismatch` on a
-  bundle that does not carry both (PROTOCOL §4.2, §7.2): every bundle carries an alias (required whenever a bundle is
-  saved) that no other bundle of the person carries (an alias a bundle carries stays taken after a rename).
+  bundle that does not carry both (PROTOCOL §4.2, §7.2). The alias is optional (the owner's rule: the site's domain is
+  the alias by default), and a bundle saved without one carries none, so its record expects the site only, and another
+  login's bundle for the same site would pass that check. That gap is closed in vault: while another login exists for
+  a site, a login without an alias of its own is **not used** (login, reveal, pick, show) until it is saved again
+  with one, and a second login for a site is added only with an explicit alias (PROTOCOL §4.3). Every bundle that
+  can be used therefore carries an alias that no other bundle of the person carries (an alias a bundle carries stays
+  taken after a rename), or is the person's only login for its site.
   Residual: a bundle of the **same** alias, site and form saved earlier can still be handed over, e.g. the old
   password of a login saved again, or a deleted login re-added under the same name for another account of the same
   site. The harm is a login to the person's own older or other account on that site; nothing leaves the site. A
-  record saved before aliases were bound expects its site only.
+  record saved before aliases were bound, or saved with an empty alias, expects its site only; while it is the
+  person's only login for its site that leaves nothing to swap with except such older bundles, the same residual.
 
 ### 4.6 Stolen capability, identity key or ticket
 
@@ -320,7 +326,9 @@ the owner's rights can bind any target (the control socket is the user's, 4.19).
 `vault_login` and `vault_reveal` answer the same, with the same timing, whether an alias or a site exists. An unknown
 alias goes to the person's phone as a pick; nothing comes back to the assistant but `waiting`, then `denied` or
 `expired` or the outcome of the login the person chose. `vault_aliases` lists only logins already used with that
-receiver.
+receiver. The one difference, `needs_name` for a login the receiver already knows that cannot be used until it has a
+short name (PROTOCOL §4.3), says nothing `vault_aliases` has not already told; `vault_reveal` answers the same for it
+and tells the person on the phone.
 
 ### 4.16 Leaks through logs, files and memory
 

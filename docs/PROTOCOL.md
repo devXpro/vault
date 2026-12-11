@@ -141,7 +141,7 @@ Details of the envelope and the decision are in family-hub's `docs/CONTRACT.md` 
 | `origins` | vault (derived) | 1–5 origins |
 | `hint` | vault (encrypted at rest) | optional, at most 40 characters, typed by the person, e.g. `a•••@mail` or `work`. Shown on the screen and in the confirmation, **never** in an MCP answer |
 | `bundle` | vault, opaque | the device-sealed bundle of one form submission (§3): `login`, `password` sealed, `site`, `alias` and `hint` bound in (H1). The record also stores which form (`add` or `edit`) produced it: the confirm names that form. |
-| `bound` | vault (encrypted at rest) | the `alias` text the bundle carries bound in, exactly as the form sent it with the bundle. A rename keeps the bundle and so this text; every confirmation of the record expects it (§7.2). Empty only for a record saved before aliases were bound (its confirmations expect the site only) |
+| `bound` | vault (encrypted at rest) | the `alias` text the bundle carries bound in, exactly as the form sent it with the bundle: the record's **explicit alias**. A rename keeps the bundle and so this text; every confirmation of the record expects it (§7.2). Empty when the person left the alias empty (the domain is the alias) and for a record saved before aliases were bound: its confirmations expect the site only, and it is used only while it is the person's one login for its site (§4.3) |
 | `device` | vault (not shown) | `confirm.BundleKID(bundle)`: the kid of the device key the bundle is sealed to (H9); only that device can approve |
 | `created_at`, `updated_at`, `last_used_at` | vault | |
 
@@ -180,17 +180,20 @@ Form `add` ("Add a login"), opened from the screen's document action "Add":
 | `site` | Website | text, bound into the bundle (H1), at most 512 bytes | `url` | yes |
 | `login` | Login | sealed to the device | `username` | yes |
 | `password` | Password | sealed to the device | `current-password` | yes |
-| `alias` | Short name | text, bound; every confirmation expects it (§7.2) | — | yes |
+| `alias` | Short name | text, bound; a confirmation expects it when it is given (§7.2) | — | no; empty means the site's domain (§4.3), and is refused `alias_needed` when another login exists for the site or the domain is taken |
 | `hint` | Hint shown on your phone | text, bound, at most 40 characters | — | no |
 
 Form `edit` ("Change login"), opened from a record row's "Edit" action: the same fields for that record (H3: a form
-opened from a row knows the row), none of them required. `alias` and `hint` are prefilled (H3).
+opened from a row knows the row), none of them required. `alias` and `hint` are prefilled (H3), except the `alias` of
+a login that needs a name (§4.3): that one is empty, to type, and the form's notice says why.
 
 - `site`, `login` and `password` all empty: only `alias` and `hint` change (a rename); the bundle stays.
 - Any of the three given: all three are required (`required` on the empty ones), and a new bundle replaces the old one
   (AutoFill makes `login` and `password` one tap). There is no way to keep a secret value without entering it: the
-  module cannot read the old bundle to merge it. The new bundle needs an `alias` to carry, as on `add` (it is
-  prefilled; cleared, the form is refused `required` on `alias`).
+  module cannot read the old bundle to merge it. The alias is as on `add` (prefilled; optional unless another login
+  exists for the site, §4.3).
+- A login that needs a name (§4.3) is changed only by a new bundle that carries an alias: a rename alone is refused
+  `alias_needed`.
 
 The module cannot open a bundle, so it checks that a valid bundle is present (`confirm.ValidBundle`) and leaves it to
 the app to enforce `required` on the sealed fields; a password-only bundle is therefore possible and `vaultd` handles it
@@ -204,20 +207,26 @@ unreachable through the form.
 Field errors (C1's field-level refusal): `alias` `alias_taken` "Another login already has this name. Choose
 another.", `alias` `alias_invalid` "Use lowercase letters, digits, dots and dashes.", `site` `site_invalid` "Enter
 the website's address, e.g. https://example.com.", `site` `too_many_sites` "At most five addresses.", `login` /
-`password` / `alias` `required` "Required.", form-level `too_many_records` "You have 500 logins, the most a person
+`password` `required` "Required.", `alias` `alias_needed` "Another login exists for this site. Give this one a short
+name." (the alias is empty and another login has the site, or the site's domain is already the alias of another
+login), form-level `too_many_records` "You have 500 logins, the most a person
 can keep." An `alias` with control or format characters (around the name too, e.g. a newline) is `alias_invalid`: the
 text travels as an `expect` value. Editing with a new `login`/`password`/`site` removes the record from every
 receiver's `known` (the next use is picked again); a rename keeps it known. In a rename, absent `alias`/`hint` keep the
 old value and an empty `alias` means the default (§4.3).
 
-**Why the alias is required (SR1/SR2 M1, FX-M1's follow-up).** The phone's bundle signature proves that a bundle is one
-the phone sealed, for this hub, module, account, person and form, but not which of the person's records it was saved
-as: whoever hands vault a bundle (the hub, at the form's POST) could hand over another authentic bundle of the same
-person and form. Every confirmation therefore expects the record's `site` **and** `alias` text, and the phone refuses a
-bundle that does not carry both bound (`mismatch`). That works only if every bundle carries an alias that no other
-bundle of the person carries: the app binds only text fields the person sent, so the alias is required whenever a
-bundle is saved, and an alias that a record's bundle carries stays taken (`alias_taken`) after a rename until that
-bundle is replaced or deleted.
+**Why an alias in the bundle matters (SR1/SR2 M1, FX-M1's follow-up).** The phone's bundle signature proves that a
+bundle is one the phone sealed, for this hub, module, account, person and form, but not which of the person's records
+it was saved as: whoever hands vault a bundle (the hub, at the form's POST) could hand over another authentic bundle
+of the same person and form. Every confirmation therefore expects the record's `site` text and, when its bundle
+carries one, the `alias` text, and the phone refuses a bundle that does not carry them bound (`mismatch`). The app
+binds only the text fields the person sent, so an alias that the person left empty (the owner's rule: **the site's
+domain is the alias by default**) is not in the bundle, and that record expects the site only. Two logins of one site
+whose bundles carry no alias cannot be told apart, and neither can a login with the site only from one with a site
+and an alias: the other's bundle passes the site-only check. That is the swap gap, closed by §4.3: whenever another
+login exists for a site, a login that carries no alias of its own is not used until it is saved again with one, and a
+second login for a site is added only with one. An alias that a record's bundle carries stays taken (`alias_taken`)
+after a rename until that bundle is replaced or deleted.
 
 Delete: a row action "Delete" (destructive, with the question "Delete this login? Assistants can no longer use
 it."). It deletes the record, removes it from every receiver's `known`, and clears `recent` if it pointed there.
@@ -225,14 +234,36 @@ Open requests for it end as `failed` (`record_gone`).
 
 ### 4.3 Alias rules
 
-- Typed by the person whenever a bundle is saved (§4.2). Default, only for a rename with the alias emptied: the
-  **registrable domain** (eTLD+1, `golang.org/x/net/publicsuffix.EffectiveTLDPlusOne`) of the first origin's host,
+- Optional, typed by the person (§4.2). **The default is the site's domain** (the owner's rule: every login has an
+  alias, by default the domain): empty, the alias is the **registrable domain** (eTLD+1, `golang.org/x/net/publicsuffix.EffectiveTLDPlusOne`) of the first origin's host,
   lower-case, punycode for IDN. For an IP address or `localhost` the host itself (`127.0.0.1`).
 - Unique per person among their records' aliases **and the aliases their bundles carry** (`bound`, §4.1); otherwise
-  `alias_taken` on the `alias` field (the form stays open with the other values intact where C1 allows). The alias is
+  `alias_taken` on the `alias` field for a typed alias, and `alias_needed` for the default (the person left it empty:
+  the domain is taken, so the form asks for an alias of its own) (the form stays open with the other values intact where C1 allows). The alias is
   stored trimmed of spaces; `bound` keeps the text as sent.
 - The syntax of §3; `recent` is refused (`alias_invalid`).
 - An alias is renamed only through `edit`. Receivers know records by id, so a rename keeps them known.
+- **A second login for a site needs an explicit alias.** A form that would save a bundle with no alias while another
+  login of the person has one of its origins (or the default alias is taken) is refused `alias_needed`.
+- **A login that needs a name** (swap gap, §4.2): a record whose `bound` is empty while another record of the person
+  shares one of its origins. This happens when the second login is added later, and for a record saved before aliases
+  were bound. vault does not use it until it is saved again with an explicit alias (a new bundle: the bundle carries
+  the alias, so only a re-save can fix it):
+  - `vault_login` by its alias, by `recent`, or by a site that goes straight to it: refused `needs_name`, text `Give
+    this login a short name: another login exists for this site. Ask the owner to edit it on the Vault screen of the
+    Family Hub and save it with a short name. Until then it cannot be used.` Nothing is counted against the limits.
+    (An alias the receiver does not know goes to a pick like any other and gives the assistant nothing; §6.2.)
+  - The screen's **Use** on a pick, and **Show**: refused `422 login_needs_name` with the person's sentence `This
+    login cannot be used yet: another login exists for this site. Edit it and give it a short name.` A pick stays
+    open.
+  - A request that was already on its way when the second login was added, and reaches its confirmation: `failed`
+    with `needs_name` (the same text for `vault_wait`); nothing is written.
+  - `vault_reveal` answers as always (it must not tell whether a login exists, §6.5); the person gets an alert with
+    the same sentence on the phone instead of the login.
+  - On the screen its row has the badge `Needs a short name` (warning), the subtitle `<host> · another login exists
+    for this site. Edit it to give it a short name.` and only the actions **Edit** and **Delete**; **Edit** opens
+    the form with the alias empty and the notice `Another login exists for this site, so this one needs a short name.
+    Fill in website, login, password and a short name.`
 
 ### 4.4 From `site` to origins (shared code, `internal/origin`)
 
@@ -276,13 +307,16 @@ Sections, in order, each only when non-empty:
    title `<receiver> asks for “<requested>” · code <code>`, footer `Expires in 4 min. Use opens the approval on your
    phone.`; rows: the candidate records (row id = record id; title alias, subtitle host, `detail` the hint), each with
    the action **Use** (id `pick`); last row `none` "None of these" with the destructive action **Decline** (id
-   `decline`). Then the section `repairs`: a row per pending re-pair, title `Receiver “<name>” restarted`, subtitle
+   `decline`; a candidate that needs a name, §4.3, has the badge `Needs a short name` and its **Use** is refused).
+   Then the section `repairs`: a row per pending re-pair, title `Receiver “<name>” restarted`, subtitle
    `New key <fingerprint>. Approve on your phone (code <code>).` (no action: the confirm item carries the decision).
 2. **Pairing** (id `pairing`): when a code is open: one row `code`, title the code `XXXXX-XXXXX`, subtitle
    `Hub: https://hub.example.com · valid in 9 min`, footer `Type the code into vaultd pair or the Paseo plugin. It
    works once.`, action **Cancel** (id `cancel`).
 3. **Logins** (id `logins`): one row per record, sorted by alias. Title alias; subtitle the first origin's host (and
-   `+N` more); `detail` the hint; badge `Recent` (accent) on `recent`. Actions (a row has at most 4): **Use next** (id
+   `+N` more); `detail` the hint; badge `Recent` (accent) on `recent`, or `Needs a short name` (warning) for a login that
+   needs a name (§4.3: its subtitle is then the sentence, and its actions are **Edit** and **Delete** only). Actions
+   (a row has at most 4): **Use next** (id
    `use_next`, marks `recent`), **Show** (id `show`, §6.5), **Edit** (id `edit`, form `edit`), **Delete** (id `delete`).
 4. **Receivers** (id `receivers`): one row per receiver that is not revoked, row id = receiver id. Title the name;
    subtitle `Key <fingerprint> · seen 2 min ago`; badge `online` (success) / `offline` (neutral) / `not trusted yet`
@@ -348,11 +382,13 @@ person; `target` has the target syntax (§3). For a Paseo tab the agent calls th
 agent it names made it with `vault_target` in the last 30 minutes (§9.6, SR2 L6): a hand-built string ends as
 `target_gone` (detail `unbound`).
 
-Order of checks (each failure is an error of §6.6, and none looks at records): shape → receiver exists and is not
-revoked (`receiver_unknown`) → the receiver is online (`receiver_offline`, §8.5) → the target's backend prefix is one
-the receiver declared at pairing (`target_invalid`) → limits (`busy`, `rate_limited`) → create the request.
+Order of checks (each failure is an error of §6.6, and none but the last looks at records): shape → receiver exists
+and is not revoked (`receiver_unknown`) → the receiver is online (`receiver_offline`, §8.5) → the target's backend
+prefix is one the receiver declared at pairing (`target_invalid`) → limits (`busy`, `rate_limited`) → the login the
+request would go straight to, one the receiver already knows (§7.1), needs a name (`needs_name`, §4.3) → create the
+request. The last check tells an assistant only about a login that `vault_aliases` already lists for that receiver.
 
-Answer (identical for a known alias, an unknown alias, `recent`, any site):
+Answer (identical for a known alias, an unknown alias, `recent`, any site; but for a known login that needs a name):
 
 ```json
 {"request_id": "lr_x9…", "code": "4821", "status": "waiting"}
@@ -394,7 +430,7 @@ held at once, a fifth gets `rate_limited` (L4).
 | `failed` | `The login could not be completed (<code>). Nothing more was tried. Tell the owner.` |
 
 `<code>` in `failed` is one of the fixed codes of §9.7 (`backend_unavailable`, `timeout`, `envelope_invalid`,
-`record_gone`, `receiver_revoked`, `no_report`, `internal`), or one of the phone's failure reasons (`mismatch`,
+`record_gone`, `receiver_revoked`, `no_report`, `needs_name`, `internal`), or one of the phone's failure reasons (`mismatch`,
 `receiver_changed`, `receiver_key`, `open`, `too_large`, see §7.2 step 4). `failed` with code
 `too_many_confirmations` (the person's confirmation budget, §6.4) has its own text: `The owner's phone already got the
 most approval requests the Family Hub sends in 10 minutes. Nothing was sent to the phone. Wait a few minutes and try
@@ -431,9 +467,10 @@ not see it.`
 
 When the record exists: vault writes a `confirm` with the **show** request (H8) for the record's bundle: the phone,
 after Face ID, shows the opened `login` and `password` for 30 seconds and returns nothing to anyone. When it does not:
-an ordinary alert to the person, `No login named “bank.example” to show.` Rate: 5 per person in 10 minutes, and the
+an ordinary alert to the person, `No login named “bank.example” to show.` When it needs a name (§4.3): no confirmation,
+an alert to the person with the sentence of §4.3, and the same answer to the assistant. Rate: 5 per person in 10 minutes, and the
 confirmation budget (§6.4) (then the same answer, nothing sent). The screen's row action **Show** does the same for
-that row (refused `rate_limited` past either limit).
+that row (refused `rate_limited` past either limit, and `login_needs_name` for a login that needs a name, §4.3).
 
 ### 6.6 Errors
 
@@ -446,6 +483,7 @@ that row (refused `rate_limited` past either limit).
 | `busy` | `Another login is already waiting on this tab or receiver. Wait for it with vault_wait first.` |
 | `rate_limited` | `Too many login requests. Wait a few minutes and try again.` (`vault_login`); `The owner's phone already got the most approval requests the Family Hub sends in 10 minutes. Try again in <n> min.` (`vault_login`, the confirmation budget, §6.4); `Too many vault_wait calls at once. Wait for the ones already running.` (`vault_wait`, §6.3) |
 | `request_unknown` | `No such login request.` |
+| `needs_name` | `Give this login a short name: another login exists for this site. Ask the owner to edit it on the Vault screen of the Family Hub and save it with a short name. Until then it cannot be used.` (`vault_login` by an alias or a site that goes straight to a login that needs a name, §4.3) |
 
 ## 7. Login requests
 
@@ -495,11 +533,13 @@ A request ends at its own deadline (not at the next sweep) and is kept 24 h afte
    - `bundle`: `form` the form that produced the record's bundle (`add` or `edit`); `value` the record's bundle, byte
      for byte as the form brought it (vault never opens or re-encodes a bundle, so whatever the phone put in it, its
      FX-M1 signature included, reaches the phone unchanged);
-     `expect` `{"site": "<the site text exactly as the form sent it>", "alias": "<the record's bound alias>"}` (H4:
+     `expect` `{"site": "<the site text exactly as the form sent it>", "alias": "<the record's bound alias>"}`, the alias
+     only when the record's bundle carries one (§4.1) (H4:
      the phone compares the bound text byte for byte, and fails `mismatch` on a bundle of another record, §4.2; the
      sheet shows both under "Checked"; `alias` is the text the bundle carries, which a rename does not change, so
      after a rename the title's alias and the checked one differ until the record is saved with a new bundle; a
-     record saved before aliases were bound has the site only); `receiver` `{id, name, identity, key, key_exp, key_nonce, key_sig}` (the §3 key statement, with
+     record without an explicit alias has the site only, and is never confirmed while another login exists for its
+     site, §4.3); `receiver` `{id, name, identity, key, key_exp, key_nonce, key_sig}` (the §3 key statement, with
      `key_nonce` = the request id); `context` (below).
 4. The hub's result (`POST /hub/v1/notify/result`) for `vault:<request id>`:
    - `approved` + envelope: vault checks the answer with `confirm.VerifyAnswer` (a forged approval fails the request
@@ -1088,7 +1128,7 @@ notify: [alert, confirm]
 tab: {title: {en: Vault}, icon: wallet}
 forms:
   add:  {site: text url required; login: sealed seal=device username required; password: sealed seal=device
-         current-password required; alias: text; hint: text}
+         current-password required; alias: text (optional: empty is the site's domain); hint: text}
   edit: {the same five fields, none required}
 limits: {memory: 256m, cpus: 0.5, pids: 128}
 ```
@@ -1164,9 +1204,16 @@ module). What only the live system can show, to be checked by the coordinator (s
 7. The plugin on a real Paseo (installing from a tag with `--ref`, the hook on open agents, `vault_target` binding a
    target and the agent's title reaching the phone's confirmation).
 8. When the Paseo daemon gets a password (THREATS 4.19): how `vaultd` gets a token for the agent MCP endpoint.
-9. The real app and the alias (§4.2, §7.2): the add form does not send without a Short name; the text the app binds is
-   the text it posts in `values` (no trimming of one but not the other), so a login confirmation passes `expect` and
-   shows `site` and `alias` under "Checked"; after a rename, the sheet's checked alias is the old one; a bundle of a
-   second login of the same site, put in the first one's place in the store, is refused `mismatch` on the phone.
+9. The real app and the alias (§4.2, §4.3, §7.2): the add form sends with the Short name empty, and the app leaves an
+   empty text field out of the bundle (the confirmation then expects the site only and the sheet shows `site` alone
+   under "Checked"); a first login saved this way, then a second for the same site: the second form is refused
+   `alias_needed` until a Short name is typed, and the first login then shows the badge `Needs a short name` with
+   only Edit and Delete; its Edit form opens with the Short name empty and the notice, and saving website, login,
+   password and a name mends it. The text the app binds is the text it posts in `values` (no trimming of one but not
+   the other), so a login confirmation passes `expect` and shows `site` and `alias` under "Checked"; after a rename,
+   the sheet's checked alias is the old one; a bundle of a second login of the same site, put in the first one's place
+   in the store, is refused `mismatch` on the phone. A bundle of a login with an alias put in place of a login without
+   one passes the phone's check (the site matches): that is why a login without an alias is not used while its site
+   is shared (§4.3), and the live check is that it is refused before anything is sent.
 10. The hub's confirmation limits against vault's budget (§6.4): seven logins in ten minutes on the real hub end the
     seventh `too_many_confirmations` with nothing pushed; a re-pair while the budget is spent waits and then asks.
