@@ -49,6 +49,7 @@ const (
 	LabelDeviceKeys  = "fh-device-keys/v1"      // KeysStatement
 	LabelReceiverKey = "fh-receiver-key/v1"     // ReceiverKeyStatement
 	LabelDeviceSeal  = "fh-dsealed/v1"          // DeviceInfo
+	LabelBundleSig   = "fh-dsealed-sig/v1"      // BundleStatement
 	LabelRequest     = "fh-confirm/v1"          // RequestHash
 	LabelDecision    = "fh-confirm-decision/v1" // Decision.Statement
 	LabelEnvelope    = "fh-envelope/v1"         // EnvelopeInfo

@@ -46,7 +46,7 @@ func (r *runner) notify(ctx context.Context) {
 	if err == nil {
 		var box contract.Outbox
 		if err = decodeJSON(a, &box); err == nil {
-			err = checkOutbox(box, r.cfg.Manifest.Notify)
+			err = checkOutbox(box, r.cfg.Manifest.Notify, r.cfg.Now())
 		}
 	}
 	r.result("outbox: get", err)
@@ -89,8 +89,14 @@ func (r *runner) tab(ctx context.Context) {
 	}
 	if err == nil {
 		// The module must answer in 10 s; the suite's call timeout is the looser bound of the first byte.
-		if _, perr := contract.ParseTabDocument(a.body); perr != nil {
+		doc, perr := contract.ParseTabDocument(a.body)
+		if perr == nil {
+			perr = contract.CheckTabForms(doc, r.cfg.Manifest.Forms)
+		}
+		if perr != nil {
 			err = fmt.Errorf("the document breaks a rule: %w", perr)
+		} else {
+			r.tabDoc = &doc
 		}
 	}
 	r.result("tab: get", err)
@@ -120,8 +126,9 @@ func jsonBody(v any) ([]byte, error) { return json.Marshal(v) }
 func jsonHeader() http.Header { return http.Header{"Content-Type": {"application/json"}} }
 
 // checkOutbox checks the answer of GET /hub/v1/outbox against the rules of contract.OutboxItem: at most
-// contract.OutboxMaxItems items, oldest first, each well formed and of a kind the manifest declares.
-func checkOutbox(box contract.Outbox, kinds []string) error {
+// contract.OutboxMaxItems items, oldest first, each well formed and of a kind the manifest declares. A confirmation
+// also lives within the hub's clock (confirm.CheckClock at now).
+func checkOutbox(box contract.Outbox, kinds []string, now time.Time) error {
 	if len(box.Items) > contract.OutboxMaxItems {
 		return fmt.Errorf("%d items, at most %d", len(box.Items), contract.OutboxMaxItems)
 	}
@@ -129,6 +136,11 @@ func checkOutbox(box contract.Outbox, kinds []string) error {
 	for i, it := range box.Items {
 		if err := checkItem(it, kinds); err != nil {
 			return fmt.Errorf("items[%d]: %w", i, err)
+		}
+		if it.Kind == contract.NotifyConfirm {
+			if err := confirm.CheckClock(it, now); err != nil {
+				return fmt.Errorf("items[%d]: %w", i, err)
+			}
 		}
 		created, _ := time.Parse(time.RFC3339, it.CreatedAt)
 		if created.Before(last) {

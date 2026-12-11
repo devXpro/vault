@@ -67,6 +67,30 @@ func CheckItem(it contract.OutboxItem) error {
 	return nil
 }
 
+// CheckClock reports whether confirmation it (already well formed, CheckItem) lives within the hub's clock at now:
+// created_at at most contract.ConfirmClockSkew seconds ahead of it, and expires_at at most that far past
+// contract.ConfirmLifeMax seconds from it. CheckItem alone bounds only the span between the two times, so a module
+// could write times a year ahead and keep a confirmation open (and approvable) for that long. The strings stay as
+// written: the phone hashes them.
+func CheckClock(it contract.OutboxItem, now time.Time) error {
+	created, err := time.Parse(time.RFC3339, it.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("created_at is not RFC 3339")
+	}
+	expires, err := time.Parse(time.RFC3339, it.ExpiresAt)
+	if err != nil {
+		return fmt.Errorf("expires_at is required and must be RFC 3339")
+	}
+	skew := contract.ConfirmClockSkew * time.Second
+	if created.After(now.Add(skew)) {
+		return fmt.Errorf("created_at is in the future")
+	}
+	if expires.After(now.Add(contract.ConfirmLifeMax*time.Second + skew)) {
+		return fmt.Errorf("expires_at is more than %d seconds ahead", contract.ConfirmLifeMax)
+	}
+	return nil
+}
+
 func checkBundle(b contract.ConfirmBundle) error {
 	switch {
 	case !reKey.MatchString(b.Form):

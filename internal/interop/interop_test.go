@@ -134,7 +134,8 @@ func newWorld(t *testing.T) *world {
 type phone struct {
 	t     *testing.T
 	agree *ecdh.PrivateKey
-	sign  *ecdsa.PrivateKey
+	sign  *ecdsa.PrivateKey // the device signing key: decisions and envelopes
+	bkey  *ecdsa.PrivateKey // the bundle key: never registered, signs the bundles this phone seals (FX-M1)
 }
 
 func newPhone(t *testing.T) *phone {
@@ -146,7 +147,11 @@ func newPhone(t *testing.T) *phone {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &phone{t: t, agree: agree, sign: sign}
+	bkey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &phone{t: t, agree: agree, sign: sign, bkey: bkey}
 }
 
 // approve opens the bundle of a login confirmation, checks expect and the receiver's key statement against the hub's
@@ -156,7 +161,7 @@ func (p *phone) approve(item contract.OutboxItem) contract.NotifyResult {
 	if err := confirm.CheckItem(item); err != nil {
 		p.t.Fatalf("the item breaks the contract: %v", err)
 	}
-	b, err := confirm.OpenBundle(p.agree, item.Bundle.Value, issuer, wire.Module, item.Account, item.Person, item.Bundle.Form)
+	b, err := confirm.OpenBundle(p.agree, confirm.PublicKey(p.bkey), item.Bundle.Value, issuer, wire.Module, item.Account, item.Person, item.Bundle.Form)
 	if err != nil {
 		p.t.Fatalf("the bundle does not open: %v", err)
 	}
@@ -211,7 +216,7 @@ func (w *world) pairingCode() string {
 func (w *world) addRecord() {
 	w.t.Helper()
 	values := map[string]string{"site": site, "alias": "", "hint": ""}
-	b, err := confirm.SealBundle(w.phone.agree.PublicKey().Bytes(), confirm.Bundle{V: 1,
+	b, err := confirm.SealBundle(w.phone.bkey, w.phone.agree.PublicKey().Bytes(), confirm.Bundle{V: 1,
 		Values: map[string]string{"login": login, "password": password}, Bound: map[string]string{"site": site}},
 		issuer, wire.Module, w.alice.Acc, w.alice.Sub, "add")
 	if err != nil {

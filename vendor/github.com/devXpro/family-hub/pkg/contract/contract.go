@@ -103,6 +103,9 @@ const (
 	// FieldSealed is encrypted in the person's browser to a public key the module publishes (SetupState.Key), so the
 	// hub, the tunnel and every log only ever carry ciphertext. Package sealed has the format and a Go helper.
 	FieldSealed = "sealed"
+	// FieldDatetime is a date and time the apps pick with a date-time picker in the person's time zone, sent as RFC
+	// 3339 with the UTC offset, seconds optional (ParseDatetime). Only a form field may have it, never a setup field.
+	FieldDatetime = "datetime"
 )
 
 // Scopes of a module's setup (Manifest.SetupScope).
@@ -189,7 +192,7 @@ type Storage struct {
 type SetupField struct {
 	Key      string            `yaml:"key" json:"key"`
 	Label    map[string]string `yaml:"label" json:"label"` // language code ("ru", "en") -> label
-	Type     string            `yaml:"type" json:"type"`   // FieldText, FieldSecret or FieldSealed
+	Type     string            `yaml:"type" json:"type"`   // FieldText, FieldSecret or FieldSealed; FieldDatetime in a form
 	Required bool              `yaml:"required,omitempty" json:"required,omitempty"`
 	Step     string            `yaml:"step,omitempty" json:"step,omitempty"` // the SetupStep.ID it belongs to, with setup_steps
 	// Seal is where a FieldSealed value is sealed: SealModule (the default, also when empty) or SealDevice (the

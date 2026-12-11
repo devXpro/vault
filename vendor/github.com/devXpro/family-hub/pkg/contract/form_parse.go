@@ -10,7 +10,8 @@ import (
 )
 
 // TabRuleValue is the rule a prefilled value of a FormState breaks: a key the form does not have, a field that is not
-// FieldText, or too long. The other rules of a FormState are TabRuleSize, TabRuleJSON and TabRuleLength.
+// FieldText or FieldDatetime, too long, or a date-time ParseDatetime refuses. The other rules of a FormState are
+// TabRuleSize, TabRuleJSON and TabRuleLength.
 const TabRuleValue = "value"
 
 // ParseFormState parses and checks the answer of GET /hub/v1/forms/{form} for form, the manifest's declaration. Like
@@ -39,11 +40,15 @@ func ParseFormState(raw []byte, form Form) (FormState, error) {
 		switch typ, ok := types[k]; {
 		case !ok:
 			return FormState{}, &TabError{Rule: TabRuleValue, Path: "values", Msg: "a key the form does not have"}
-		case typ != FieldText:
-			return FormState{}, &TabError{Rule: TabRuleValue, Path: "values." + k, Msg: "only a text field is prefilled"}
+		case typ != FieldText && typ != FieldDatetime:
+			return FormState{}, &TabError{Rule: TabRuleValue, Path: "values." + k,
+				Msg: "only a text or datetime field is prefilled"}
 		case len(v) > FormMaxValueBytes:
 			return FormState{}, &TabError{Rule: TabRuleValue, Path: "values." + k,
 				Msg: fmt.Sprintf("at most %d bytes", FormMaxValueBytes)}
+		case typ == FieldDatetime && !ValidDatetime(v):
+			return FormState{}, &TabError{Rule: TabRuleValue, Path: "values." + k,
+				Msg: "a datetime field takes an RFC 3339 date-time with a UTC offset"}
 		}
 		st.Values[k] = CleanTabText(v)
 	}

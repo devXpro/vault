@@ -32,7 +32,7 @@ type Record struct {
 	Origins []string `json:"origins"`
 	Hint    string   `json:"hint,omitempty"`
 	Form    string   `json:"form"`   // the form whose submission the bundle is (add or edit)
-	Bundle  string   `json:"bundle"` // dsealed.v1.<kid>.<ct>
+	Bundle  string   `json:"bundle"` // dsealed.v2.<kid>.<ct>.<sig>, kept byte for byte
 	Device  string   `json:"device"` // the kid of the phone key the bundle is sealed to
 	Created int64    `json:"created"`
 	Updated int64    `json:"updated"`

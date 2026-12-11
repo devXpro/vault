@@ -9,9 +9,13 @@ import (
 )
 
 // validateAutocomplete checks a field's autofill hint: empty, or one of AutocompleteTokens; a password hint only on a
-// field whose value is not shown.
+// field whose value is not shown; none on a date-time, which the apps fill with a picker.
 func validateAutocomplete(ps *problems, code, field string, f SetupField) {
 	if f.Autocomplete == "" {
+		return
+	}
+	if f.Type == FieldDatetime {
+		ps.add(code, field, "a %q field takes no autofill hint", FieldDatetime)
 		return
 	}
 	if _, ok := AutocompleteTokens[f.Autocomplete]; !ok {
@@ -60,8 +64,9 @@ func validateForms(ps *problems, m Manifest) {
 				ps.add("form.field.duplicate", fpath+".key", "%q appears more than once", ff.Key)
 			}
 			seen[ff.Key] = true
-			if ff.Type != FieldText && ff.Type != FieldSecret && ff.Type != FieldSealed {
-				ps.add("form.field.type", fpath+".type", "must be %q, %q or %q", FieldText, FieldSecret, FieldSealed)
+			if ff.Type != FieldText && ff.Type != FieldSecret && ff.Type != FieldSealed && ff.Type != FieldDatetime {
+				ps.add("form.field.type", fpath+".type", "must be %q, %q, %q or %q", FieldText, FieldSecret, FieldSealed,
+					FieldDatetime)
 			}
 			validateFormTexts(ps, "form.field.label", fpath+".label", ff.Label, FormMaxLabel, true)
 			if ff.Step != "" {

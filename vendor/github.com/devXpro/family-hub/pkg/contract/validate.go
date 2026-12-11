@@ -224,7 +224,13 @@ func validateSetup(ps *problems, m Manifest) {
 			ps.add("setup.duplicate", field+".key", "%q appears more than once", f.Key)
 		}
 		seen[f.Key] = true
-		if f.Type != FieldText && f.Type != FieldSecret && f.Type != FieldSealed {
+		switch {
+		case f.Type == FieldDatetime:
+			// Setup sheets older than forms draw a type they do not know as a text input or not at all, so a
+			// date-time stays in forms, which only clients that know the rule for unknown types ever draw.
+			ps.add("setup.type", field+".type", "%q is for form fields only; a setup field must be %q, %q or %q",
+				FieldDatetime, FieldText, FieldSecret, FieldSealed)
+		case f.Type != FieldText && f.Type != FieldSecret && f.Type != FieldSealed:
 			ps.add("setup.type", field+".type", "must be %q, %q or %q", FieldText, FieldSecret, FieldSealed)
 		}
 		if strings.TrimSpace(f.Label["en"]) == "" {

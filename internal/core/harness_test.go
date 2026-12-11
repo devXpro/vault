@@ -100,7 +100,8 @@ func (e *env) state(c Caller) *State {
 type phone struct {
 	t     *testing.T
 	agree *ecdh.PrivateKey
-	sign  *ecdsa.PrivateKey
+	sign  *ecdsa.PrivateKey // the device signing key: decisions and envelopes
+	bkey  *ecdsa.PrivateKey // the bundle key: never registered, signs the bundles this phone seals (FX-M1)
 }
 
 func newPhone(t *testing.T) *phone {
@@ -112,7 +113,11 @@ func newPhone(t *testing.T) *phone {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &phone{t: t, agree: agree, sign: sign}
+	bkey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &phone{t: t, agree: agree, sign: sign, bkey: bkey}
 }
 
 // bundle seals a login and a password for a form, with the submission's text fields bound in, as the app does.
@@ -124,7 +129,7 @@ func (p *phone) bundle(c Caller, form string, values map[string]string, login, p
 			bound[k] = v
 		}
 	}
-	b, err := confirm.SealBundle(p.agree.PublicKey().Bytes(), confirm.Bundle{V: 1,
+	b, err := confirm.SealBundle(p.bkey, p.agree.PublicKey().Bytes(), confirm.Bundle{V: 1,
 		Values: map[string]string{"login": login, "password": password}, Bound: bound}, hub, wire.Module, c.Acc, c.Sub, form)
 	if err != nil {
 		p.t.Fatal(err)
@@ -139,7 +144,7 @@ func (p *phone) approve(item contract.OutboxItem, now time.Time) contract.Notify
 	if err := confirm.CheckItem(item); err != nil {
 		p.t.Fatalf("the item breaks the contract: %v", err)
 	}
-	b, err := confirm.OpenBundle(p.agree, item.Bundle.Value, hub, wire.Module, item.Account, item.Person, item.Bundle.Form)
+	b, err := confirm.OpenBundle(p.agree, confirm.PublicKey(p.bkey), item.Bundle.Value, hub, wire.Module, item.Account, item.Person, item.Bundle.Form)
 	if err != nil {
 		p.t.Fatalf("the bundle does not open: %v", err)
 	}

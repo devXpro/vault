@@ -1,6 +1,7 @@
 // Package conformance checks a running module against the module contract (docs/CONTRACT.md): health, the
 // identity refusals, MCP initialize and tools/list against the manifest, status, setup (with its steps and sealing
-// key, when declared), person delete (when declared), the outbox and result endpoints (with notify), the tab (with tab) and delete, each hub-only endpoint with its own bad identities. It speaks raw
+// key, when declared), person delete (when declared), the outbox and result endpoints (with notify), the tab (with tab),
+// each form (with forms) and delete, each hub-only endpoint with its own bad identities. It speaks raw
 // JSON-RPC over HTTP, so it tests what goes over the wire and not what an SDK hides. hubctl and the deployer's
 // sandbox run it.
 package conformance
@@ -131,6 +132,9 @@ func Run(ctx context.Context, cfg Config) Report {
 	}
 	if cfg.Manifest.Tab != nil {
 		r.tab(ctx)
+		if len(cfg.Manifest.Forms) > 0 {
+			r.forms(ctx)
+		}
 	}
 	r.delete(ctx)
 	return r.report
@@ -179,6 +183,8 @@ type runner struct {
 	kid      string
 	wrongKey ed25519.PrivateKey
 	nextID   int
+
+	tabDoc *contract.TabDocument // the tab document "tab: get" read, for the forms its actions open
 }
 
 func (r *runner) pass(name string) {

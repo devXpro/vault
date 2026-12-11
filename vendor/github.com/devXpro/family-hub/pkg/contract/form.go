@@ -1,11 +1,17 @@
 package contract
 
+import (
+	"errors"
+	"regexp"
+	"time"
+)
+
 // Forms (docs/CONTRACT.md, "Forms"): a module declares forms in its manifest (Manifest.Forms), and an action of its tab
 // names one (TabAction.Form). The hub's apps then draw that form natively, with the fields of the manifest (the
-// setup form's own field types, sealed ones included, and autofill hints), ask the module what the form needs now
+// setup form's own field types, sealed ones included, a date-time, and autofill hints), ask the module what the form needs now
 // (GET /hub/v1/forms/{form}) and send it the values (POST /hub/v1/forms/{form}). The module describes, the hub draws.
 //
-// This file holds the wire types and names only.
+// This file holds the wire types and names, and the parser of a date-time field's value.
 
 // ScopeForm is the scope of GET and POST /hub/v1/forms/{form}: clt hub, acc, sub, name and role of the person who
 // fills the form in, as for ScopeTab.
@@ -43,8 +49,9 @@ type Form struct {
 	// Submit is the label of the submit button, language code -> 1..FormMaxSubmit characters, with an "en" entry when
 	// present. Absent: the hub's own "Save", in the person's language.
 	Submit map[string]string `yaml:"submit,omitempty" json:"submit,omitempty"`
-	// Fields are 1..FormMaxFields fields of the setup form's own kind: FieldText, FieldSecret or FieldSealed, with
-	// labels of at most FormMaxLabel characters, an optional Autocomplete hint and no Step.
+	// Fields are 1..FormMaxFields fields of the setup form's own kind: FieldText, FieldSecret, FieldSealed or (in a
+	// form only) FieldDatetime, with labels of at most FormMaxLabel characters, an optional Autocomplete hint (none on
+	// a FieldDatetime) and no Step.
 	Fields []SetupField `yaml:"fields" json:"fields"`
 }
 
@@ -56,8 +63,9 @@ type FormState struct {
 	// (sealed.FormLabel), never the setup label. A form whose sealed fields are all sealed to the device (SealDevice)
 	// needs no key: the phone seals them to its own.
 	Key *SealKey `json:"key,omitempty"`
-	// Values prefill fields of type FieldText only, e.g. the row being edited: key -> value, at most
-	// FormMaxValueBytes each. A value for a secret or sealed field, or for a key the form does not have, is refused.
+	// Values prefill fields of type FieldText or FieldDatetime only, e.g. the row being edited: key -> value, at most
+	// FormMaxValueBytes each, a FieldDatetime value one that ParseDatetime takes. A value for a secret or sealed
+	// field, or for a key the form does not have, is refused.
 	Values map[string]string `json:"values,omitempty"`
 	// Notice is a short plain text shown above the fields (at most FormMaxNotice characters), in the language of
 	// Accept-Language.
@@ -76,10 +84,13 @@ type FormRequest struct {
 	Row     string            `json:"row"`
 	Action  string            `json:"action"`
 	// Bundle holds the submission's fields sealed to the device (SealDevice), "" when the form has none or the person
-	// filled none of them: one bundle string (confirm.ValidBundle) that the iPhone app sealed to its own key, with
-	// every text field of Values bound in. The hub refuses a bundle that is not valid, one for a form without such a
-	// field, and one whose key id (confirm.BundleKID) is not the agree key of a device of the person. The module
-	// cannot open it: it stores it and names it in a confirmation (ConfirmBundle).
+	// filled none of them: one bundle string (confirm.ValidBundle) that the iPhone app sealed to its own key and signed
+	// with its own bundle key, with every text field of Values bound in. The hub refuses a bundle that is not valid
+	// (an unsigned one included), one for a form without such a field, one with no room for the text fields it binds
+	// (confirm.BundleHolds), and one whose key id (confirm.BundleKID) is not the agree key of a device of the person; it
+	// takes such a form from its app only. It cannot verify the signature or compare the bound values with Values: the
+	// phone does both, at a confirmation. The module cannot open it: it stores the string byte for byte (never through
+	// a struct that re-encodes it) and names it in a confirmation (ConfirmBundle).
 	Bundle string `json:"bundle,omitempty"`
 }
 
@@ -99,6 +110,38 @@ type FormRefusal struct {
 // (sealed.ErrUnknownKey): the app reads the form again for a fresh key, keeps what the person typed in the other
 // fields, empties the sealed ones and shows the message.
 const FormErrorKeyExpired = "key_expired"
+
+// reDatetime is the shape of a FieldDatetime value: an RFC 3339 date-time with a UTC offset ("Z" or ±hh:mm), the
+// seconds optional and no fraction of a second.
+var reDatetime = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-9]{2})$`)
+
+// ParseDatetime parses the value of a FieldDatetime field, e.g. "2026-12-12T09:00:00+01:00" or "2026-12-12T09:00Z":
+// an RFC 3339 date-time with its UTC offset, the seconds optional, no fraction of a second, and every part in range.
+// The offset is the one the person's device had for that moment; the returned time keeps it.
+func ParseDatetime(s string) (time.Time, error) {
+	if !reDatetime.MatchString(s) {
+		return time.Time{}, errors.New("contract: not an RFC 3339 date-time with a UTC offset")
+	}
+	layout := "2006-01-02T15:04:05Z07:00"
+	if len(s) > 16 && s[16] != ':' { // no seconds: "2006-01-02T15:04" and the offset
+		layout = "2006-01-02T15:04Z07:00"
+	}
+	t, err := time.Parse(layout, s)
+	if err != nil {
+		return time.Time{}, errors.New("contract: a date-time out of range")
+	}
+	return t, nil
+}
+
+// ValidDatetime reports whether s may be sent for a FieldDatetime field: "" (no value, as for every field) or a
+// value ParseDatetime takes.
+func ValidDatetime(s string) bool {
+	if s == "" {
+		return true
+	}
+	_, err := ParseDatetime(s)
+	return err == nil
+}
 
 // Autofill hints of a setup or form field (SetupField.Autocomplete).
 const (

@@ -72,8 +72,11 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/field",
-        "not": { "required": ["seal"], "properties": { "seal": { "const": "device" } } },
-        "description": "seal: device only in a module form: the web app fills the setup, and it cannot seal to a device."
+        "allOf": [
+          { "not": { "required": ["seal"], "properties": { "seal": { "const": "device" } } } },
+          { "not": { "required": ["type"], "properties": { "type": { "const": "datetime" } } } }
+        ],
+        "description": "Setup refuses seal: device (the web app fills the setup, and it cannot seal to a device) and type datetime (forms only)."
       }
     },
     "setup_scope": {
@@ -168,7 +171,7 @@
             "minItems": 1,
             "maxItems": 20,
             "items": { "$ref": "#/$defs/field", "not": { "required": ["step"] } },
-            "description": "Fields of the setup form's kind, without step; labels of at most 60 characters."
+            "description": "Fields of the setup form's kind, without step, or of type datetime (RFC 3339 with the UTC offset, no autocomplete); labels of at most 60 characters."
           }
         }
       }
@@ -181,6 +184,8 @@
       "additionalProperties": false,
       "required": ["key", "label", "type"],
       "description": "A field of the setup form or of a module form.",
+      "if": { "required": ["type"], "properties": { "type": { "const": "datetime" } } },
+      "then": { "not": { "required": ["autocomplete"] } },
       "properties": {
         "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
         "label": {
@@ -188,7 +193,7 @@
           "required": ["en"],
           "additionalProperties": { "type": "string" }
         },
-        "type": { "enum": ["text", "secret", "sealed"] },
+        "type": { "enum": ["text", "secret", "sealed", "datetime"], "description": "datetime only in a form, never in setup." },
         "required": { "type": "boolean" },
         "step": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "One of setup_steps[].id; only in setup, and only with setup_steps." },
         "seal": { "enum": ["module", "device"], "description": "Only with type sealed: sealed to the module's key (module, the default) or to the person's own phone (device, only in a module form)." },
