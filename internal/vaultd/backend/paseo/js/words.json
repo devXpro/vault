@@ -1,0 +1,8 @@
+{
+  "_source": "PLACEHOLDER on the v114-go branch; the real lists come from the v114-js branch at merge",
+  "triggerText": "^(?:log ?in|sign in)$",
+  "triggerAttr": "(?:^| )(?:login|signin|auth)(?: |$)",
+  "stop": "(?:log ?out|sign ?out|sign ?up|register|forgot|reset)",
+  "loginField": "(?:login|user|e-?mail|phone)",
+  "searchField": "(?:^(?:q|s|query|search)$|search)"
+}

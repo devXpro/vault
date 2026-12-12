@@ -131,7 +131,7 @@ functions' text, snapshots, Paseo's error texts and Paseo's local credential are
 ## Fills (the Paseo backend)
 
 A fill has 45 s from the envelope ([PROTOCOL.md](PROTOCOL.md) §9.6): at most 10 s for the login page in `vaultd`'s tab
-and 10 s more for it to finish loading, 500 ms of quiet, then a round (the page function fills like a password
+and 10 s more for it to finish loading, 500 ms of quiet, then the login opener (v1.1.4), then a round (the page function fills like a password
 manager, checks that the values took and clicks the form's submit control; up to 5 s for its result), then a watch of
 the page from outside of at most 15 s (a probe every 500 ms, an early end when two readings agree), then maybe the
 password round and its watch. A watch ends 3 s before the deadline, so the clear, the hand-over and the report still
@@ -146,6 +146,17 @@ gets `vaultd`'s tab, unless its URL carries the password (then the tab is closed
 `no_login_form`/`form_method`) or cannot be read (closed, the outcome stands). The page functions strip every `data-*`
 attribute of the fields they fill when they empty them, so a page's own scripts that read their `data-*` (a mask helper,
 unobtrusive validation) may fail in the handed-over tab.
+
+**Pop-up logins and search boxes (v1.1.4).** Before round 1 only, `open.js` checks whether the page shows a field a
+fill can take. When it does not (the login form of a pop-up login site is behind a control such as "Log in"), it
+looks for exactly one login control of the allowed site by its label and its code attributes (the word lists
+`js/words.json`, with stop words for log out, sign up, forgotten passwords and social logins), clicks it, once per
+fill, and `vaultd` waits up to 6 s for the login field, then 300–700 ms more before round 1. No control: the outcome is
+`no_login_form`/`no_trigger`; several: `no_login_form`/`many_triggers` (nothing clicked); a click after which no login
+field shows: `no_login_form`/`trigger_no_form`. A link to another origin is never clicked, and nothing is uploaded and no
+value is in the page while this runs. The log says `opened the login pop-up` at INFO, without the control's label. Both
+`open.js` and `arm.js` treat a search field (`type=search`, a search role or form, a name or placeholder such as
+`q`, `search`, "Szukaj") as never a login field: it is never filled.
 
 **Paseo 0.21 and its local credential (v1.1.2).** Paseo 0.21 answers `401` to every call of its agent endpoint that does
 not authenticate; until 0.20.3 a local process could act as an agent by naming it. Before each fill `vaultd` reads
@@ -189,13 +200,16 @@ login-only drop file without the password; `TestURLBackstop` the URL check befor
 forms) the local credential, with the fake's `Token` and `WriteHome` playing Paseo 0.21, and the
 daemon's `TestPaseoAuth` the `paseo_auth` last error). No Go
 test calls the real Paseo daemon or opens a browser. `make pagetest` (`internal/vaultd/backend/paseo/pagetest`) runs the
-real `arm.js`, `probe.js`, `clear.js` and `read.js` in a headless Chromium of its own (a temporary profile, two local
+real `open.js`, `arm.js`, `probe.js`, `clear.js` and `read.js` in a headless Chromium of its own (a temporary profile, two local
 origins, fake credentials): the SR2 C1 attacks (a popup watching `window.opener`, a form moved to another origin, a
 GET form, replaced builtins) and H1 (an SPA that hides its form, a code step in the same document with hidden copies),
 with a control test that shows the old in-tab fill leaking; and SR3 M1 (a classic login page the browser keeps in its
 back-forward cache comes back empty when the agent goes back), with a control that shows the cache bringing a
 password back. Those two run in Playwright's Chromium in the new headless mode without Playwright's
 `--disable-back-forward-cache`: the headless shell never keeps a page in that cache.
+`TestOpenerReady`, `TestOpenerNoForm`, `TestOpenerClicked`, `TestOpenerNeverReady`, `TestOpenerOnlyBeforeRound1` and
+`TestOpenPause` cover the login opener with the fake's `Popup` script (by default `open.js` answers `ready`): one click
+attempt per fill at most, none in round 2, nothing uploaded when no login field shows, the word lists passed unchanged.
 `TestNoLeak` runs whole logins with a marker password and looks for it in the logs, every body sent to vault, every
 Paseo tool argument, the status and every file left behind.
 `calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's
