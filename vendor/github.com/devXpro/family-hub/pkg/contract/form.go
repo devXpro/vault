@@ -65,7 +65,8 @@ type FormState struct {
 	Key *SealKey `json:"key,omitempty"`
 	// Values prefill fields of type FieldText or FieldDatetime only, e.g. the row being edited: key -> value, at most
 	// FormMaxValueBytes each, a FieldDatetime value one that ParseDatetime takes. A value for a secret or sealed
-	// field, or for a key the form does not have, is refused.
+	// field, or for a key the form does not have, is refused. A module never prefills a field that has Pins: the hub
+	// drops such a value (and logs it), and the conformance suite fails a module that sends one.
 	Values map[string]string `json:"values,omitempty"`
 	// Notice is a short plain text shown above the fields (at most FormMaxNotice characters), in the language of
 	// Accept-Language.

@@ -90,6 +90,12 @@ func (r *runner) formGet(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("the form state breaks a rule: %w", err)
 	}
+	for _, f := range form.Fields {
+		if f.Pins != "" && st.Values[f.Key] != "" {
+			return fmt.Errorf("the form state prefills %q, a field with pins: a module never prefills it (the hub drops "+
+				"the value; the phone keeps only what the person entered)", f.Key)
+		}
+	}
 	needed := slices.ContainsFunc(form.Fields, func(f contract.SetupField) bool {
 		return f.Type == contract.FieldSealed && f.Seal != contract.SealDevice
 	})

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
+Needs family-hub v1.12.0 (the hub refuses this manifest before it) and the Family Hub iPhone app 0.8.0 to pair.
+vaultd builds from v1.0.0 must update: the v1 pairing is gone. Paseo plugin 1.1.0.
+
 - **Paseo plugin: a hermetic build.** The builder runs `go` with `GOENV=off`, `GOWORK=off`, `GOFLAGS=-mod=vendor`, the
   default `GOPROXY` and `GOSUMDB` and `GOTOOLCHAIN=auto`, so the user's go env file, a parent `go.work` and settings
   such as `GOSUMDB=off` or `-toolexec` cannot change what is built or turn off the toolchain's checksum check. The
