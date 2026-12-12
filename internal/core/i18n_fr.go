@@ -81,6 +81,9 @@ var textsFR = map[string]string{
 	"status.receiver_offline": "récepteur hors ligne",
 	"status.no_device":        "aucun téléphone",
 	"status.failed":           "échec",
+	"status.login_sent":       "identifiant envoyé, mot de passe non demandé",
+	"status.login_rejected":   "identifiant refusé",
+	"status.not_accepted":     "le formulaire ne l'a pas pris",
 	"status.done_left":        "connecté, puis autre site",
 
 	"confirm.login_title":     "Se connecter à %s ?",

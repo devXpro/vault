@@ -59,7 +59,10 @@ export const uk = {
   outcome: {
     done: "успішно",
     needs_code: "потрібен код",
+    login_sent: "логін надіслано, пароль не запитано",
     rejected: "сайт відмовив",
+    login_rejected: "логін відхилено",
+    not_accepted: "форма не прийняла введення",
     wrong_site: "не той сайт",
     no_login_form: "немає форми входу",
     target_gone: "вкладку закрито",

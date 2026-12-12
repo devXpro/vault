@@ -41,7 +41,10 @@ export const FAILS = ["no_checkout", "unsupported_arch", "go_download", "go_chec
 export const OUTCOMES = [
   "done",
   "needs_code",
+  "login_sent",
   "rejected",
+  "login_rejected",
+  "not_accepted",
   "wrong_site",
   "no_login_form",
   "target_gone",

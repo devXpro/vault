@@ -81,6 +81,9 @@ var textsNL = map[string]string{
 	"status.receiver_offline": "ontvanger offline",
 	"status.no_device":        "geen telefoon",
 	"status.failed":           "mislukt",
+	"status.login_sent":       "login verstuurd, geen wachtwoord gevraagd",
+	"status.login_rejected":   "login geweigerd",
+	"status.not_accepted":     "formulier nam het niet aan",
 	"status.done_left":        "ingelogd, daarna andere site",
 
 	"confirm.login_title":     "Inloggen op %s?",

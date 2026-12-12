@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PluginStatus, VaultdStatus } from "../shared/contracts";
-import { clock, hostOf, keyOf, secondsLeft, timeOf, viewOf, PROBLEMS } from "../shared/view";
+import { clock, hostOf, keyOf, secondsLeft, timeOf, viewOf, OUTCOMES, PROBLEMS } from "../shared/view";
 
 const vaultd: VaultdStatus = {
   state: "unpaired",
@@ -142,5 +142,7 @@ describe("helpers", () => {
   it("maps codes to keys", () => {
     expect(keyOf(PROBLEMS, "store")).toBe("store");
     expect(keyOf(PROBLEMS, "nope")).toBe("other");
+    for (const o of ["login_sent", "login_rejected", "not_accepted"]) expect(keyOf(OUTCOMES, o)).toBe(o);
+    expect(keyOf(OUTCOMES, "login_only")).toBe("other");
   });
 });

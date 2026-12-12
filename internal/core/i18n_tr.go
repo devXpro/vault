@@ -81,6 +81,9 @@ var textsTR = map[string]string{
 	"status.receiver_offline": "alıcı çevrimdışı",
 	"status.no_device":        "telefon yok",
 	"status.failed":           "başarısız",
+	"status.login_sent":       "giriş gönderildi, parola istenmedi",
+	"status.login_rejected":   "giriş reddedildi",
+	"status.not_accepted":     "form kabul etmedi",
 	"status.done_left":        "giriş yapıldı, sonra başka site",
 
 	"confirm.login_title":     "%s sitesine giriş yapılsın mı?",

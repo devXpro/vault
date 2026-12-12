@@ -143,7 +143,7 @@ type Request struct {
 	Deadline int64                `json:"deadline,omitempty"` // when the current open state times out
 	Ended    int64                `json:"ended,omitempty"`
 
-	// Tab is the receiver's own tab the site's session continues in, handed to the agent (done and needs_code only).
+	// Tab is the receiver's own tab the site's session continues in, handed to the agent (done, needs_code and login_sent only).
 	Tab string `json:"tab,omitempty"`
 }
 
@@ -164,7 +164,10 @@ const (
 	statusFilling         = "filling" // the screen only: an assistant sees statusWaiting
 	statusDone            = "done"
 	statusNeedsCode       = "needs_code"
+	statusLoginSent       = "login_sent"
 	statusRejected        = "rejected"
+	statusLoginRejected   = "login_rejected"
+	statusNotAccepted     = "not_accepted"
 	statusDenied          = "denied"
 	statusExpired         = "expired"
 	statusWrongSite       = "wrong_site"
