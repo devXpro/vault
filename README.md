@@ -21,7 +21,7 @@ turns it against the person: approve logins for such agents only for tasks you s
 |---|---|---|
 | `vault` | The hub module: logins, receivers, login requests, MCP tools, a public API for receivers, its screen | repo root (`hub-module.yaml`, `Dockerfile`, `cmd/vault`) |
 | `vaultd` | The receiver daemon. Fill backends: a Paseo browser tab (Mac), a browser module's fill API (server, later) | `cmd/vaultd` |
-| Paseo plugin | Thin: a settings screen for `vaultd` and the `vault_target` tool that names the calling agent's tab | `paseo-plugin/` |
+| Paseo plugin | Builds `vaultd` from this checkout and runs it, pairs it with a QR on a compact screen, and gives agents the `vault_target` tool that names the calling agent's tab | `paseo-plugin/` |
 
 Status: the module (`cmd/vault`, `internal/core`, `internal/server`, `internal/store`), `vaultd` (`cmd/vaultd`,
 `internal/vaultd`) and the plugin are implemented. The module needs a hub with module forms, `seal: device` and

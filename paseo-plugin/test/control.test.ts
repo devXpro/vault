@@ -3,7 +3,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { callControl, parseAnswer, socketPath } from "../server/control";
+import { answers, callControl, parseAnswer, socketPath } from "../server/control";
 
 let dir: string;
 let server: net.Server | undefined;
@@ -59,13 +59,20 @@ function listen(answer: (line: string) => string | null): Promise<string> {
 const goStatus = {
   state: "paired",
   mode: "keychain",
-  name: "mac",
+  version: "v1.1.0",
   hub: "https://hub.example.com",
+  name: "macbook-pro",
   fingerprint: "AAAA BBBB CCCC DDDD",
   online: true,
-  device_fingerprints: null,
-  version: "test",
+  last_error: "",
   recent: null,
+};
+
+const pairingStatus = {
+  ...goStatus,
+  state: "pairing",
+  online: false,
+  pairing: { code: "YEKP ZFYQ 5X32 FGLV", qr_png: "iVBORw0KGgo=", expires_at: 1765480120, phase: "scan" },
 };
 
 describe("callControl", () => {
@@ -75,25 +82,48 @@ describe("callControl", () => {
     expect(seen).toEqual(['{"op":"status"}']);
     expect(r.running).toBe(true);
     expect(r.error).toBeUndefined();
-    expect(r.status).toMatchObject({ state: "paired", name: "mac", online: true, last_error: "", refused_device: "" });
-    expect(r.status?.device_fingerprints).toEqual([]);
+    expect(r.status).toMatchObject({ state: "paired", name: "macbook-pro", online: true, last_error: "", pairing: null });
     expect(r.status?.recent).toEqual([]);
   });
 
-  it("sends a pair request with the fields vaultd reads", async () => {
-    const sock = await listen(() => `${JSON.stringify({ ...goStatus, state: "unpaired" })}\n`);
-    await callControl(sock, { op: "pair", hub: "https://hub.example.com", name: "mac", code: "ABCDE-12345" });
-    expect(JSON.parse(seen[0] ?? "")).toEqual({
-      op: "pair",
-      hub: "https://hub.example.com",
-      name: "mac",
-      code: "ABCDE-12345",
-    });
+  it("reads a pairing with its QR, and the alias of recent logins", async () => {
+    const st = { ...pairingStatus, recent: [{ req: "lr_1", outcome: "done", at: 5, alias: "fakebank" }, { req: "lr_2", outcome: "done", at: 6 }] };
+    const sock = await listen(() => `${JSON.stringify(st)}\n`);
+    const r = await callControl(sock, { op: "status" });
+    expect(r.status?.pairing).toEqual(pairingStatus.pairing);
+    expect(r.status?.recent).toEqual([
+      { req: "lr_1", outcome: "done", at: 5, alias: "fakebank" },
+      { req: "lr_2", outcome: "done", at: 6, alias: "" },
+    ]);
+  });
+
+  it("drops a pairing outside the pairing state, and refuses a QR that is not base64", () => {
+    expect(parseAnswer(JSON.stringify({ ...pairingStatus, state: "paired" })).status?.pairing).toBeNull();
+    const bad = { ...pairingStatus, pairing: { ...pairingStatus.pairing, qr_png: '"><script>' } };
+    expect(parseAnswer(JSON.stringify(bad))).toEqual({ running: true, error: "bad_answer" });
+  });
+
+  it("sends pair with the hub only and pair_cancel, and takes {} as a success", async () => {
+    const sock = await listen(() => "{}\n");
+    expect(await callControl(sock, { op: "pair", hub: "https://hub.example.com" })).toEqual({ running: true });
+    expect(await callControl(sock, { op: "pair_cancel" })).toEqual({ running: true });
+    expect(seen.map((l) => JSON.parse(l) as unknown)).toEqual([
+      { op: "pair", hub: "https://hub.example.com" },
+      { op: "pair_cancel" },
+    ]);
+  });
+
+  it("does not take {} as a status", async () => {
+    const sock = await listen(() => "{}\n");
+    expect(await callControl(sock, { op: "status" })).toEqual({ running: true, error: "bad_answer" });
   });
 
   it("returns the socket's error code", async () => {
-    const sock = await listen(() => '{"error":"name_taken"}\n');
-    expect(await callControl(sock, { op: "unpair" })).toEqual({ running: true, error: "name_taken" });
+    const sock = await listen(() => '{"error":"already_paired"}\n');
+    expect(await callControl(sock, { op: "pair", hub: "https://hub.example.com" })).toEqual({
+      running: true,
+      error: "already_paired",
+    });
   });
 
   it("says vaultd is not running when the socket is missing or refuses", async () => {
@@ -109,7 +139,7 @@ describe("callControl", () => {
   });
 
   it("gives up on an answer that never ends", async () => {
-    const sock = await listen(() => "x".repeat(70_000));
+    const sock = await listen(() => "x".repeat(300_000));
     expect(await callControl(sock, { op: "status" })).toEqual({ running: true, error: "bad_answer" });
   });
 
@@ -133,10 +163,12 @@ describe("callControl", () => {
 });
 
 describe("parseAnswer", () => {
-  it("refuses a status without a state and an empty error", () => {
-    expect(parseAnswer("{}")).toEqual({ running: true, error: "bad_answer" });
+  it("refuses a status without a state, an empty error, and what is not an object", () => {
+    expect(parseAnswer("{}", true)).toEqual({ running: true, error: "bad_answer" });
     expect(parseAnswer('{"error":""}')).toEqual({ running: true, error: "bad_answer" });
     expect(parseAnswer("null")).toEqual({ running: true, error: "bad_answer" });
+    expect(parseAnswer("[]")).toEqual({ running: true, error: "bad_answer" });
+    expect(parseAnswer('{"state":""}')).toEqual({ running: true, error: "bad_answer" });
   });
 });
 
@@ -151,18 +183,23 @@ describe("socketPath", () => {
   });
 });
 
-describe("device and target ops", () => {
-  it("reads the pin fields and sends the new ops as vaultd reads them", async () => {
-    const st = { ...goStatus, unconfirmed_devices: ["AAAA BBBB CCCC DDDD"], expected_devices: null, pins_suspect: true };
-    const sock = await listen(() => `${JSON.stringify(st)}\n`);
-    const r = await callControl(sock, { op: "target", target: "paseo:agent-1/tab_1", label: "Fix the build" });
-    expect(r.status).toMatchObject({ unconfirmed_devices: ["AAAA BBBB CCCC DDDD"], expected_devices: [], pins_suspect: true });
-    await callControl(sock, { op: "trust_device", fingerprint: "AAAA BBBB CCCC DDDD", replace: true });
-    await callControl(sock, { op: "forget_device", fingerprint: "AAAA BBBB CCCC DDDD" });
+describe("target and liveness", () => {
+  it("sends the target op as vaultd reads it", async () => {
+    const sock = await listen(() => `${JSON.stringify(goStatus)}\n`);
+    await callControl(sock, { op: "target", target: "paseo:agent-1/tab_1", label: "Fix the build" });
     expect(seen.map((l) => JSON.parse(l) as unknown)).toEqual([
       { op: "target", target: "paseo:agent-1/tab_1", label: "Fix the build" },
-      { op: "trust_device", fingerprint: "AAAA BBBB CCCC DDDD", replace: true },
-      { op: "forget_device", fingerprint: "AAAA BBBB CCCC DDDD" },
     ]);
+  });
+
+  it("says a vaultd answers only when it gives a status", async () => {
+    const sock = await listen(() => `${JSON.stringify(goStatus)}\n`);
+    expect(await answers(sock)).toBe(true);
+    expect(await answers(path.join(dir, "none.sock"))).toBe(false);
+  });
+
+  it("does not count a listener that answers junk", async () => {
+    const sock = await listen(() => "junk\n");
+    expect(await answers(sock)).toBe(false);
   });
 });

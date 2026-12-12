@@ -28,6 +28,12 @@ describe("vault_target", () => {
     expect(tool.description).toMatch(/never ask the person to type a password/i);
   });
 
+  it("says vaultd hands its own tab over after the login", () => {
+    const { tool } = setup();
+    expect(tool.description).toMatch(/closes your login tab and hands you its own tab/);
+    expect(tool.description).toMatch(/browser_list_tabs/);
+  });
+
   it("returns the target of the calling agent and binds it with the agent's title", async () => {
     const { bound, tool } = setup();
     const r = await tool.execute({ browserId: "tab_1" }, ctx("agent-7"));

@@ -1,8 +1,8 @@
 {
   "name": "vault-paseo-plugin",
   "private": true,
-  "version": "1.0.0",
-  "description": "Paseo plugin for vaultd: the vault_target agent tool and the pairing screen",
+  "version": "1.1.0",
+  "description": "Paseo plugin for vaultd: builds and runs vaultd, the vault_target agent tool and the pairing screen",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",

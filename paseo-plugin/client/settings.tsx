@@ -1,329 +1,353 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import { Text } from "react-native";
+// The settings screen (PLAN section 10, "The plugin screen"): one compact card per state, one main button, a
+// problem as one sentence with its fix. No name, code or fingerprint fields: the Mac names itself, the phone scans.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Image, Text, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useRpc, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
 import {
-  SettingsAction,
-  SettingsCard,
-  SettingsInput,
-  SettingsRow,
-  SettingsSection,
-  type SettingsInputHandle,
-} from "@getpaseo/plugin/client/ui";
-import {
-  forgetDeviceRpc,
+  installCltRpc,
+  pairCancelRpc,
   pairRpc,
+  rebuildRpc,
   statusRpc,
-  trustDeviceRpc,
   unpairRpc,
   type ControlResult,
-  type VaultdStatus,
+  type Pairing,
+  type PluginStatus,
 } from "../shared/contracts";
 import {
-  NOT_RUNNING_HINT,
-  canPair,
-  canUnpair,
-  confirmsFingerprint,
-  describeError,
-  describeLastError,
-  describeState,
-  describeTime,
-  refusedHint,
-} from "../shared/describe";
+  ERRORS,
+  FAILS,
+  OUTCOMES,
+  PROBLEMS,
+  clock,
+  keyOf,
+  secondsLeft,
+  timeOf,
+  viewOf,
+  type View as ScreenView,
+} from "../shared/view";
+import { messages } from "./i18n";
+import type { en } from "./i18n/en";
 
 const STATUS_KEY = ["vault", "status"] as const;
-const REFRESH_MS = 5_000;
+const SLOW_MS = 5_000;
+const FAST_MS = 1_500;
 
-function Status({ status }: { status: VaultdStatus }) {
-  return (
-    <SettingsCard>
-      <SettingsRow label="State" hint={describeState(status)} />
-      {status.name ? <SettingsRow label="Receiver name" hint={status.name} /> : null}
-      {status.hub ? <SettingsRow label="Hub" hint={status.hub} /> : null}
-      {status.fingerprint ? (
-        <SettingsRow label="Key fingerprint" hint={`${status.fingerprint}. Compare it with the vault screen.`} />
-      ) : null}
-      {status.last_error ? <SettingsRow label="Last problem" hint={describeLastError(status.last_error)} /> : null}
-      {status.version ? <SettingsRow label="vaultd version" hint={status.version} /> : null}
-    </SettingsCard>
-  );
+type T = ReturnType<typeof useTranslation<typeof en>>["t"];
+type Colors = PluginSurfaceProps["theme"]["colors"];
+
+/** Ticks every second while `active`. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => {
+      setNow(Date.now());
+    }, 1_000);
+    return () => {
+      clearInterval(id);
+    };
+  }, [active]);
+  return now;
 }
 
-function Devices({
-  status,
-  onTrust,
-  onForget,
-  onMismatch,
+function problemText(t: T, code: string): string {
+  const k = keyOf(PROBLEMS, code);
+  return k === "other" ? t("problem.other", { code }) : t(`problem.${k}`);
+}
+
+function errorText(t: T, code: string): string {
+  const k = keyOf(ERRORS, code);
+  return k === "other" ? t("error.other", { code }) : t(`error.${k}`);
+}
+
+function outcomeText(t: T, outcome: string): string {
+  const k = keyOf(OUTCOMES, outcome);
+  return k === "other" ? t("outcome.other", { outcome }) : t(`outcome.${k}`);
+}
+
+function Preparing({
+  view,
+  t,
   busy,
+  onInstall,
+  onRetry,
 }: {
-  status: VaultdStatus;
-  onTrust: (fp: string, replace: boolean) => void;
-  onForget: (fp: string) => void;
-  onMismatch: () => void;
+  view: Extract<ScreenView, { kind: "prepare" }>;
+  t: T;
   busy: boolean;
+  onInstall: () => void;
+  onRetry: () => void;
 }) {
-  const typed = useRef("");
-  const field = useRef<SettingsInputHandle>(null);
-  const setTyped = useCallback((t: string) => {
-    typed.current = t;
-  }, []);
-  const decide = useCallback(
-    (replace: boolean) => {
-      // A tap alone never trusts a device: the person types the start of the fingerprint the app shows.
-      if (!confirmsFingerprint(typed.current, status.refused_device)) {
-        onMismatch();
-        return;
-      }
-      onTrust(status.refused_device, replace);
-      typed.current = "";
-      field.current?.replaceText("");
-    },
-    [onTrust, onMismatch, status.refused_device],
-  );
-  const replace = useCallback(() => {
-    decide(true);
-  }, [decide]);
-  const add = useCallback(() => {
-    decide(false);
-  }, [decide]);
-  if (status.device_fingerprints.length === 0 && !status.refused_device && status.expected_devices.length === 0) {
-    return null;
+  if (view.state === "needs_clt") {
+    return (
+      <SettingsAction label={t("prepare.needs_clt")} actionLabel={t("prepare.install")} disabled={busy} onPress={onInstall} />
+    );
   }
+  if (view.state === "failed") {
+    const k = keyOf(FAILS, view.reason);
+    const reason = k === "other" ? t("fail.other", { detail: view.detail }) : t(`fail.${k}`);
+    return (
+      <SettingsAction
+        label={t("prepare.failed", { reason })}
+        hint={t("prepare.buildLog", { path: view.buildLog })}
+        actionLabel={t("prepare.retry")}
+        disabled={busy}
+        onPress={onRetry}
+      />
+    );
+  }
+  return <SettingsRow label={t(`prepare.${view.state}`)} />;
+}
+
+function NotPaired({
+  hub,
+  problem,
+  t,
+  busy,
+  onConnect,
+}: {
+  hub: string;
+  problem: string;
+  t: T;
+  busy: boolean;
+  onConnect: (hub: string) => void;
+}) {
+  const [typed, setTyped] = useState(hub);
+  const connect = useCallback(() => {
+    onConnect(typed);
+  }, [onConnect, typed]);
   return (
-    <SettingsSection title="Phone keys">
-      <SettingsCard>
-        {status.expected_devices.map((fp) => (
-          <SettingsRow key={`x-${fp}`} label="Expected phone" hint={`${fp}. Only this phone's first login is trusted.`} />
-        ))}
-        {status.device_fingerprints.map((fp) =>
-          status.unconfirmed_devices.includes(fp) ? (
-            <SettingsAction
-              key={fp}
-              label="Trusted on first use, not confirmed"
-              hint={`${fp}. Confirm it only if the iPhone app shows the same fingerprint; otherwise forget it.`}
-              actionLabel="Confirm"
-              disabled={busy}
-              onPress={() => {
-                onTrust(fp, false);
-              }}
-            />
-          ) : (
-            <SettingsAction
-              key={fp}
-              label="Trusted device"
-              hint={fp}
-              actionLabel="Forget"
-              disabled={busy}
-              onPress={() => {
-                onForget(fp);
-              }}
-            />
-          ),
-        )}
-        {status.refused_device ? (
-          <>
-            <SettingsInput
-              ref={field}
-              label="Refused device"
-              hint={`${refusedHint(status)} Type its first four characters to trust it.`}
-              placeholder="ABCD"
-              onChangeText={setTyped}
-              disabled={busy}
-            />
-            <SettingsAction
-              label="Replace the trusted devices"
-              hint="This phone only: the trusted devices above are forgotten."
-              actionLabel="Replace"
-              disabled={busy}
-              onPress={replace}
-            />
-            <SettingsAction
-              label="Add as another phone"
-              hint="Both are your phones."
-              actionLabel="Add"
-              disabled={busy}
-              onPress={add}
-            />
-          </>
-        ) : null}
-      </SettingsCard>
-    </SettingsSection>
+    <>
+      <SettingsRow label={t("unpaired.lead")} error={problem ? problemText(t, problem) : null} />
+      <SettingsInput
+        label={t("unpaired.hub")}
+        initialValue={hub}
+        placeholder="https://hub.example.com"
+        onChangeText={setTyped}
+        disabled={busy}
+      />
+      <SettingsAction
+        label={t("unpaired.connectHint")}
+        actionLabel={t("unpaired.connect")}
+        disabled={busy || typed.trim() === ""}
+        onPress={connect}
+      />
+    </>
   );
 }
 
-function PairForm({
-  onPair,
+function PairingCard({
+  pairing,
+  t,
+  colors,
   busy,
+  onCancel,
 }: {
-  onPair: (hub: string, name: string, code: string, device: string) => void;
+  pairing: Pairing;
+  t: T;
+  colors: Colors;
   busy: boolean;
+  onCancel: () => void;
 }) {
-  const device = useRef("");
-  const setDevice = useCallback((t: string) => {
-    device.current = t;
-  }, []);
-  const hub = useRef("");
-  const name = useRef("");
-  const code = useRef("");
-  const codeField = useRef<SettingsInputHandle>(null);
-  const setHub = useCallback((t: string) => {
-    hub.current = t;
-  }, []);
-  const setName = useCallback((t: string) => {
-    name.current = t;
-  }, []);
-  const setCode = useCallback((t: string) => {
-    code.current = t;
-  }, []);
-  const press = useCallback(() => {
-    onPair(hub.current, name.current, code.current, device.current);
-    // The code works once: never keep it in the field, whatever the answer.
-    code.current = "";
-    codeField.current?.replaceText("");
-  }, [onPair]);
+  const now = useNow(true);
+  const left = secondsLeft(pairing.expires_at, now);
+  const phase = pairing.phase === "confirm" ? t("pairing.phase_confirm") : t("pairing.phase_scan");
+  const uri = `data:image/png;base64,${pairing.qr_png}`;
   return (
-    <SettingsSection title="Pair this Mac">
-      <SettingsCard>
-        <SettingsInput
-          label="Hub"
-          hint="The address of your hub, as the vault screen shows it."
-          placeholder="https://hub.example.com"
-          onChangeText={setHub}
-          disabled={busy}
-        />
-        <SettingsInput
-          label="Name"
-          hint="Lower case letters, digits and dashes, for example mac."
-          placeholder="mac"
-          onChangeText={setName}
-          disabled={busy}
-        />
-        <SettingsInput
-          ref={codeField}
-          label="Code"
-          hint="The pairing code from the vault screen. It works once."
-          placeholder="XXXXX-XXXXX"
-          onChangeText={setCode}
-          disabled={busy}
-        />
-        <SettingsInput
-          label="Phone fingerprint"
-          hint="Optional: the fingerprint the iPhone app shows for itself. Then only that phone's first login is trusted."
-          placeholder="ABCD EFGH IJKL MNOP"
-          onChangeText={setDevice}
-          disabled={busy}
-        />
-        <SettingsAction label="Pair" actionLabel="Pair" disabled={busy} onPress={press} />
-      </SettingsCard>
-    </SettingsSection>
+    <>
+      <SettingsRow label={t("pairing.scan")} />
+      <View style={{ alignItems: "center", paddingVertical: 12, gap: 8 }}>
+        {pairing.qr_png ? (
+          <Image
+            source={{ uri }}
+            accessibilityLabel={t("pairing.qr")}
+            style={{ width: 208, height: 208, borderRadius: 6 }}
+            resizeMode="contain"
+          />
+        ) : null}
+        <Text selectable style={{ color: colors.foreground, fontFamily: "Menlo", fontSize: 15, letterSpacing: 1 }}>
+          {t("pairing.orType", { code: pairing.code })}
+        </Text>
+      </View>
+      <SettingsAction
+        label={left > 0 ? `${phase} · ${clock(left)}` : t("pairing.expired")}
+        actionLabel={t("pairing.cancel")}
+        disabled={busy}
+        onPress={onCancel}
+      />
+    </>
   );
+}
+
+function PairedCard({
+  view,
+  t,
+  busy,
+  onUnpair,
+}: {
+  view: Extract<ScreenView, { kind: "paired" }>;
+  t: T;
+  busy: boolean;
+  onUnpair: () => void;
+}) {
+  const [more, setMore] = useState(false);
+  const toggle = useCallback(() => {
+    setMore((m) => !m);
+  }, []);
+  const who = [view.host, view.name].filter((s) => s !== "").join(" · ");
+  const last = view.last
+    ? t("paired.lastLogin", {
+        alias: view.last.alias,
+        time: timeOf(view.last.at),
+        outcome: outcomeText(t, view.last.outcome),
+      })
+    : t("paired.noLogins");
+  return (
+    <>
+      <SettingsAction
+        label={who}
+        hint={view.repairing ? t("paired.repairing") : last}
+        actionLabel={t("paired.more")}
+        onPress={toggle}
+      />
+      {view.problem && view.pairAgain ? (
+        <SettingsAction
+          label={problemText(t, view.problem)}
+          actionLabel={t("paired.pairAgain")}
+          disabled={busy}
+          onPress={onUnpair}
+        />
+      ) : view.problem ? (
+        <SettingsRow label="" error={problemText(t, view.problem)} />
+      ) : null}
+      {more ? (
+        <>
+          <SettingsAction
+            label={t("paired.unpair")}
+            hint={t("paired.unpairHint")}
+            actionLabel={t("paired.unpair")}
+            disabled={busy}
+            onPress={onUnpair}
+          />
+          {view.fingerprint ? <SettingsRow label={t("paired.fingerprint")} hint={view.fingerprint} /> : null}
+          <SettingsRow
+            label={t("paired.version")}
+            hint={t("paired.versionValue", { vaultd: view.version || "?", plugin: view.pluginVersion })}
+          />
+          <SettingsRow label={t("paired.logFile")} hint={view.log} />
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/** The dot and word at the section's right edge. */
+function Trailing({ view, t, colors }: { view: ScreenView; t: T; colors: Colors }) {
+  if (view.kind === "paired") {
+    return (
+      <Text style={{ color: view.online ? colors.statusSuccess : colors.foregroundMuted }}>
+        {view.online ? t("paired.online") : t("paired.offline")}
+      </Text>
+    );
+  }
+  return null;
+}
+
+/** Polls faster while something is about to change. */
+function interval(data: PluginStatus | undefined): number {
+  if (!data) return SLOW_MS;
+  const kind = viewOf(data).kind;
+  return kind === "paired" || kind === "unpaired" ? SLOW_MS : FAST_MS;
 }
 
 export function VaultSettings({ theme }: PluginSurfaceProps) {
+  const { t } = useTranslation(messages);
   const queryClient = useQueryClient();
   const status = useRpc(statusRpc);
   const pair = useRpc(pairRpc);
+  const pairCancel = useRpc(pairCancelRpc);
   const unpair = useRpc(unpairRpc);
-  const trust = useRpc(trustDeviceRpc);
-  const forget = useRpc(forgetDeviceRpc);
+  const installClt = useRpc(installCltRpc);
+  const rebuild = useRpc(rebuildRpc);
   const [message, setMessage] = useState<string | null>(null);
-  const textStyle = useMemo(() => ({ color: theme.colors.foreground }), [theme]);
+  const muted = useMemo(() => ({ color: theme.colors.foregroundMuted }), [theme]);
+  const alert = useMemo(() => ({ color: theme.colors.statusDanger }), [theme]);
 
   const query = useQuery({
     queryKey: STATUS_KEY,
     queryFn: () => status({}),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: (q) => interval(q.state.data),
   });
 
   const act = useMutation({
     mutationFn: async (run: () => Promise<ControlResult>) => run(),
     onSuccess: (result) => {
-      setMessage(result.error ? describeError(result.error) : null);
+      setMessage(result.error ? errorText(t, result.error) : null);
       void queryClient.invalidateQueries({ queryKey: STATUS_KEY });
     },
     onError: () => {
-      setMessage("The plugin could not reach Paseo's daemon.");
+      setMessage(t("noDaemon"));
     },
   });
   const { mutate } = act;
+  const busy = act.isPending;
 
-  const onPair = useCallback(
-    (hub: string, name: string, code: string, device: string) => {
-      mutate(() => pair(device.trim() ? { hub, name, code, device } : { hub, name, code }));
+  const onConnect = useCallback(
+    (hub: string) => {
+      mutate(() => pair({ hub }));
     },
     [mutate, pair],
   );
+  const onCancel = useCallback(() => {
+    mutate(() => pairCancel({}));
+  }, [mutate, pairCancel]);
   const onUnpair = useCallback(() => {
     mutate(() => unpair({}));
   }, [mutate, unpair]);
-  const onTrust = useCallback(
-    (fingerprint: string, replace: boolean) => {
-      mutate(() => trust(replace ? { fingerprint, replace } : { fingerprint }));
-    },
-    [mutate, trust],
-  );
-  const onForget = useCallback(
-    (fingerprint: string) => {
-      mutate(() => forget({ fingerprint }));
-    },
-    [mutate, forget],
-  );
-  const onMismatch = useCallback(() => {
-    setMessage(describeError("mismatch"));
-  }, []);
+  const onInstall = useCallback(() => {
+    mutate(() => installClt({}));
+  }, [mutate, installClt]);
+  const onRetry = useCallback(() => {
+    mutate(() => rebuild({}));
+  }, [mutate, rebuild]);
 
-  if (query.isPending) return <Text style={textStyle}>Loading the vaultd status…</Text>;
-  const result = query.data;
-  if (!result) return <Text style={textStyle}>The plugin could not reach Paseo's daemon.</Text>;
+  if (query.isPending) return <Text style={muted}>{t("loading")}</Text>;
+  if (!query.data) return <Text style={alert}>{t("noDaemon")}</Text>;
+  const view = viewOf(query.data);
 
-  const busy = act.isPending;
-  const s = result.status;
+  let body;
+  switch (view.kind) {
+    case "prepare":
+      body = <Preparing view={view} t={t} busy={busy} onInstall={onInstall} onRetry={onRetry} />;
+      break;
+    case "starting":
+      body = <SettingsRow label={view.waiting ? t("waiting") : t("starting")} hint={t("log", { path: view.log })} />;
+      break;
+    case "error":
+      body = <SettingsRow label="" error={errorText(t, view.code)} />;
+      break;
+    case "unpaired":
+      body = <NotPaired key={view.hub} hub={view.hub} problem={view.problem} t={t} busy={busy} onConnect={onConnect} />;
+      break;
+    case "pairing":
+      body = <PairingCard pairing={view.pairing} t={t} colors={theme.colors} busy={busy} onCancel={onCancel} />;
+      break;
+    case "paired":
+      body = <PairedCard view={view} t={t} busy={busy} onUnpair={onUnpair} />;
+      break;
+  }
+
   return (
-    <>
-      <SettingsSection title="vaultd">
-        {!result.running ? (
-          <SettingsCard>
-            <SettingsRow label="vaultd is not running" hint={NOT_RUNNING_HINT} />
-          </SettingsCard>
-        ) : s ? (
-          <Status status={s} />
-        ) : (
-          <SettingsCard>
-            <SettingsRow label="No status" hint={describeError(result.error ?? "bad_answer")} />
-          </SettingsCard>
-        )}
-        {message ? (
-          <Text accessibilityRole="alert" style={textStyle}>
-            {message}
-          </Text>
-        ) : null}
-      </SettingsSection>
-      {s ? (
-        <Devices status={s} onTrust={onTrust} onForget={onForget} onMismatch={onMismatch} busy={busy} />
+    <SettingsSection title="Vault" trailing={<Trailing view={view} t={t} colors={theme.colors} />}>
+      <SettingsCard>{body}</SettingsCard>
+      {message ? (
+        <Text accessibilityRole="alert" style={alert}>
+          {message}
+        </Text>
       ) : null}
-      {s && canPair(s) ? <PairForm onPair={onPair} busy={busy} /> : null}
-      {s && canUnpair(s) ? (
-        <SettingsSection title="Pairing">
-          <SettingsCard>
-            <SettingsAction
-              label="Unpair"
-              hint="Tells vault and forgets the pairing on this Mac."
-              actionLabel="Unpair"
-              disabled={busy}
-              onPress={onUnpair}
-            />
-          </SettingsCard>
-        </SettingsSection>
-      ) : null}
-      {s && s.recent.length > 0 ? (
-        <SettingsSection title="Recent logins">
-          <SettingsCard>
-            {s.recent.map((f) => (
-              <SettingsRow key={`${f.req}-${f.at}`} label={f.outcome} hint={`${describeTime(f.at)}  ${f.req}`} />
-            ))}
-          </SettingsCard>
-        </SettingsSection>
-      ) : null}
-    </>
+    </SettingsSection>
   );
 }
