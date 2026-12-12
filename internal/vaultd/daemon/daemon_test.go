@@ -659,6 +659,84 @@ func TestNoLeak(t *testing.T) {
 	}
 }
 
+// waitLastError waits until d's last error is want.
+func waitLastError(t *testing.T, d *daemon.Daemon, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for d.Status().LastError != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("last error %q, want %q", d.Status().LastError, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Paseo 0.21 refuses vaultd without its local credential: the fill ends backend_unavailable/paseo_auth and the status
+// says paseo_auth. Once the credential is in Paseo's home the next fill works and clears it; a Paseo that is down
+// then says paseo_unavailable. The credential appears in no log line and not in the status.
+func TestPaseoAuth(t *testing.T) {
+	fp := paseotest.New(t.TempDir())
+	defer fp.Close()
+	tok := strings.Repeat("Ab3_-", 8) + "xyz" // a made-up credential of Paseo's form
+	fp.Token = tok
+	home := t.TempDir()
+	blogs := &syncBuf{} // the backend's own debug log
+	pb, err := paseo.New(fp.Server.URL, slog.New(slog.NewTextHandler(blogs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb.PageWait, pb.Watch, pb.ResultWait, pb.Step, pb.UploadWait = 300*time.Millisecond, 300*time.Millisecond,
+		200*time.Millisecond, 5*time.Millisecond, 200*time.Millisecond
+	pb.Home = home
+	e := newEnv(t, store.NewMemory(""), pb)
+	r := e.pair(t)
+	e.start(t)
+	if err := e.d.BindTarget(fp.Target(), "Fix the build"); err != nil {
+		t.Fatal(err)
+	}
+	fillOnce := func(req string) vaulttest.Report {
+		k := login(t, e, r.ID, req)
+		e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
+			Envelope: e.v.Seal(e.dev, k, site, markerLogin, markerPassword, fp.Target(), exp())})
+		return report(t, e.v)
+	}
+
+	if rep := fillOnce("lr_MMMMMMMMMMMMMMMMMMMMMM"); rep.Outcome != "backend_unavailable" || rep.Detail != "paseo_auth" {
+		t.Fatalf("without the credential: %+v", rep)
+	}
+	waitLastError(t, e.d, "paseo_auth")
+
+	if err := os.WriteFile(filepath.Join(home, paseo.CredentialFile), []byte(tok+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rep := fillOnce("lr_NNNNNNNNNNNNNNNNNNNNNN"); rep.Outcome != "done" {
+		t.Fatalf("with the credential: %+v", rep)
+	}
+	waitLastError(t, e.d, "")
+
+	fp.Lock()
+	fp.Down = true
+	fp.Unlock()
+	fp.Reset()
+	fp.ReopenAgentTab()
+	if rep := fillOnce("lr_PPPPPPPPPPPPPPPPPPPPPP"); rep.Outcome != "backend_unavailable" || rep.Detail != "list_tabs" {
+		t.Fatalf("Paseo down: %+v", rep)
+	}
+	waitLastError(t, e.d, "paseo_unavailable")
+	e.halt()
+
+	status, _ := json.Marshal(e.d.Status())
+	for where, s := range map[string]string{"logs": e.logs.String(), "backend logs": blogs.String(),
+		"status": string(status)} {
+		if strings.Contains(s, tok) {
+			t.Errorf("the credential leaked into the %s", where)
+		}
+	}
+	if !strings.Contains(e.logs.String(), "fill finished") || !strings.Contains(blogs.String(), "auth=local_credential") {
+		t.Fatal("the logs are not captured")
+	}
+}
+
 // Polls that come back at once and empty mean that another copy is polling: vaultd says so and slows down.
 func TestSupersededPolls(t *testing.T) {
 	v := vaulttest.New()
