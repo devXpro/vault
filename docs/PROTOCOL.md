@@ -527,7 +527,7 @@ receiver answers each round once with a new key and echoes `round` in `key` (§8
 | `keying` | 10 s without a valid key | `receiver_offline` |
 | `confirming` | the confirm's `expires_at`: 2 min | `expired` (or the hub's result) |
 | `approved` | 60 s without the envelope being taken | `receiver_offline` |
-| `filling` | 60 s without a report | `failed` (`no_report`) |
+| `filling` | 75 s without a report (`vaultd`'s 45 s fill, its 5 s finish and a 15 s report attempt) | `failed` (`no_report`) |
 
 `vault_wait` shows every open state as `waiting`: the moment a fill starts never shows to an assistant (SR2 C1; earlier
 versions showed `approved` and `filling` as `filling`). The person's screen still shows `filling`.
@@ -1055,7 +1055,7 @@ Calm polling (the hub allows a module's public sub-path 30 calls a minute per ad
 5. Take `site` from the envelope's `bound` text fields (C2 binds every text field) and `login`, `password` from its
    `values`; `origin.Parse(site)` → allowed origins. `login` may be absent (C2 leaves empty fields out of a bundle): a
    password-only fill. `password` missing, a NUL byte, or an unparsable site → `envelope_invalid`.
-6. Call the backend (§9.6) with a deadline of 45 s (vault waits 60 s for the report). Then wipe: overwrite the value
+6. Call the backend (§9.6) with a deadline of 45 s (vault waits 75 s for the report). Then wipe: overwrite the value
    buffers, drop the references.
 
 Values are handled as `[]byte` from the opened envelope on and overwritten after use. C2's `Envelope.Values` is a
@@ -1146,13 +1146,20 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
    the form and button `action`/`method` getters, `requestSubmit`, `click`, `focus`, `blur`, `removeAttribute`,
    `getAttributeNames`) before any value exists and refuses with `tampered` (`backend_unavailable`, detail
    `page_builtins`) when one of them is not native code; adds an off-screen file input (a 2 px box, opacity 1: elements with opacity 0 or no box get
-   no ref in Paseo's snapshots) with that label; registers a one-shot `change` handler; returns `armed`. In the page's
+   no ref in Paseo's snapshots) with that label; registers a one-shot `change` handler; returns **the round's type**:
+   `armed_password` when a password field it can fill (visible, enabled, not read-only) is shown at that moment (a
+   password round: it fills the password, and the login too in round 1 or when the login field is empty), else `armed`
+   (a login-only round). `vaultd` takes the round's type from this answer only, never from a reading of the page or
+   from the slot (step 7); round 2 answered `armed` (the page asked for a password but shows no field a fill can take)
+   ends `no_login_form`, detail `no_fields`, before any upload, so the login never goes out twice. In the page's
    main world (the only one Paseo's tools reach) a script that ran before can still hide a replacement from that check;
    THREATS 4.2 says what that leaves.
 5. **Hand over.** `browser_snapshot` → the ref of the input labelled with the random label. Write the file
    `<workspace>/.vaultd-drop/<16 random bytes hex>.json` (directory `0700` holding a `.gitignore` with `*`; file opened
    `O_CREAT|O_EXCL`, `0600`) with `{"iv": base64, "ct": base64}`: AES-256-GCM of `{"u": login, "p": password}` under
-   the round's key. `browser_upload` it; the page reports that it has read it and the file is deleted at once (at most
+   the round's key. **The file of a login-only round carries the login only** (`p` is the empty string), so a
+   login-only page, its scripts and any hook in it never receive the password; the plaintext buffer is overwritten
+   once the file is written. `browser_upload` it; the page reports that it has read it and the file is deleted at once (at most
    3 s), in a `finally` either way. The file alone is useless (no key); the key alone (in the function text that passed
    through Paseo) is useless (no file).
 6. **In the page** (the `change` handler): reads and removes the input; checks the origins again; decrypts with the
@@ -1160,8 +1167,9 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
    because Paseo's snapshots name an input without a label, placeholder or title by its value (THREATS 4.2); picks the
    fields: password = the first visible, enabled `input[type=password]`; login = `autocomplete~=username`, else
    `type=email`, else the visible text input before the password field in the same form (a password-less first step:
-   the visible `username`/`email`/text input). Round 1 fills the login only when no password field is visible, login
-   and password when one is.
+   the visible `username`/`email`/text input). The handler keeps to the round's type of step 4: a login-only round
+   fills the login and never a password field (one that appeared meanwhile is left alone, and its file holds no
+   password anyway); a password round with no password field at fill time records `no_fields`.
    **The fill of one field** (the login, then the password; the same for both) is what 1Password and Bitwarden do for
    an autofill the person picked: `click()` on the field and `focus()` (when the field did not become the active
    element, a background document, it dispatches `focus` and `focusin` on it); `keydown`, `keypress`, `keyup` with no
@@ -1175,17 +1183,28 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
    **The submit control** of the password field (else of the login field): in its form, a visible
    `button[type=submit]`, `input[type=submit]`, `input[type=image]` or `button` without a type; else, in a form without
    one, its single visible `button`, `input[type=button]` or `[role=button]`; else `requestSubmit()` on the form; with
-   no form, the nearest ancestor's submit control or single visible button (5 levels; a heuristic that can pick the
-   wrong button: the origin checks still hold, but where the page's script sends the values cannot be checked). It
-   waits until the control is enabled (not `disabled`, `aria-disabled` not `"true"`), every 100 ms for up to 2 s; still
-   disabled → it empties the fields and records `not_accepted` with detail `button_disabled`, nothing sent. With
-   nothing to click it empties what it set and records `no_submit`. No synthetic Enter: browsers do not submit on
-   untrusted key events.
+   no form, the nearest ancestor's submit control (all 5 levels are searched for one first), else its single visible
+   button. In the last two rules a control inside the field's own wrapper (its parent element) or inside a `label`
+   holding it, one with `aria-pressed`, or one whose `aria-controls` names the field never counts (a show-password
+   toggle; SR4 M1), and a form whose only button is such a control is sent with `requestSubmit()`. Clicking a
+   `type=button` (inside a form or not) hands the submission to the page's own script: where it sends the values cannot
+   be checked (a page that calls the native `form.submit()` of a GET form puts them in the URL; step 9's URL check
+   catches that before a hand-over). It waits until the control is enabled (not `disabled`, `aria-disabled` not
+   `"true"`), every 100 ms for up to 2 s, and finds the control again when the one it found is no longer in the
+   document; still disabled → it empties the fields and records `not_accepted` with detail `button_disabled`, nothing
+   sent. A form whose constraint validation fails (and neither the form has `noValidate` nor the control
+   `formNoValidate`) is not clicked: `not_accepted`, detail `form_invalid`. With nothing to click it empties what it
+   set and records `no_submit`. No synthetic Enter: browsers do not submit on untrusted key events.
    **Before sending a form** it checks where it goes: the submit button's `formaction` (and `formmethod`) when it sets
    one, else the form's own `action`, read through the prototypes' getters (a field named `action` cannot stand in);
    not on the origins → it empties what it set and records `wrong_site` with detail `form_action`. It then adds a
-   one-shot `submit` listener on the window (it runs after the page's own handlers), records `submitted` and clicks
-   the control (or calls `requestSubmit`): when the page does not take the submission over itself (`preventDefault`,
+   one-shot `submit` listener on the window (it runs after the page's own handlers), stores the top page's
+   `location.href` under the mark's name on the top window (the probe's `mv`, step 8), records `submitted` and clicks
+   the control (or calls `requestSubmit`). Right after the click, in the same task: when a filled password field is no
+   longer `type=password` the click hit a visibility toggle (a submission never changes the type): it empties the
+   fields and records `not_accepted`, detail `wrong_control`. It strips the fields' `value` and `data-*` copies at once
+   (they are never submitted), and when a native submission went through (not prevented, allowed origin, POST) it
+   empties the filled fields too (the browser built the entry list before the click returned). When the page does not take the submission over itself (`preventDefault`,
    an SPA that posts with `fetch`), the listener checks again at that moment and stops it (`preventDefault`, values
    emptied) unless it goes to an allowed origin **by POST** (`wrong_site`/`form_action`, or `no_login_form` with detail
    `form_method` for a GET, which would put the password in the URL). It records its result (a state word, the flags
@@ -1199,19 +1218,23 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
    helpers keep the previous value there), and sets `''` once more without events when the page put a value back.
 7. **Read the result** with `browser_evaluate` (`read.js`), polling every 250 ms for at most 5 s (the page function may
    take about 2.5 s: the value check and a disabled control): `submitted` → the watch; `not_accepted` →
-   `not_accepted` with the slot's detail; `no_submit`, `wrong_site`, `no_fields`, `error` → their outcomes (§9.7); no
-   slot any more (the page left the origin's session) → sent, and a password went out when the page showed a password
-   field before the round (round 2 always).
+   `not_accepted` with the slot's detail (`value_reset`, `button_disabled`, `wrong_control`, `form_invalid`);
+   `no_submit`, `wrong_site`, `no_fields`, `error` → their outcomes (§9.7); no slot any more (the page left the
+   origin's session) → sent. Whether a password went out is the round's type from the arm answer (step 4) in every
+   case; the slot's flags `l` and `p` are not read.
 8. **The watch.** `probe.js` reads the page from outside, booleans only, in the page and its same-origin frames,
    because snapshots do not show input types: `o` (the top origin is allowed), `pw` (a visible password field), `otp`
-   (a one-time-code field: `autocomplete=one-time-code`, or a single short numeric input), `lg` (a visible marked input
-   that is not a password field: the login `vaultd` filled is still shown), `err` (a visible marked input with
-   `aria-invalid="true"`), `kept` (a marked input is still in a document, visible or not), `rs` (the top document's
-   `readyState` is `complete`). After every round, with `afterPassword` = the round sent a password (the slot's `p`):
-   the watch starts 1 s after the round and probes every 500 ms for at most 15 s, cut 3 s before the fill's deadline
-   (so the clear, the hand-over and the report still fit). A failed probe gives no reading; a reading with `rs` false
-   is kept but never decides early. It decides **early** once two readings in a row agree on everything but `rs` and
-   the last has `rs`:
+   (a one-time-code field: `autocomplete=one-time-code`, or a single short numeric input; a field `vaultd` filled
+   never counts, so a numeric customer number is not a code field), `lg` (a visible marked input that is not a password
+   field: the login `vaultd` filled is still shown, or a password field a toggle turned into text), `err` (a visible
+   marked input with `aria-invalid="true"`), `kept` (a marked input is still in a document, visible or not), `rs` (the
+   top document's `readyState` is `complete`), `mv` (the top page moved since the submission: the property step 6
+   stored is missing, a new document, or differs from `location.href`, a navigation or an SPA route change; false
+   without a mark). After every round, with `afterPassword` = the round's type from the arm answer (step 4): the watch
+   starts 1 s after the round and probes every 500 ms for at most 15 s, cut 3 s before the fill's deadline (so the
+   clear, the hand-over and the report still fit). A failed probe gives no reading; a reading with `rs` false is kept
+   but never decides early. It decides **early** once two readings in a row agree on everything but `rs` and the last
+   has `rs`:
 
    | round | reading (in this order) | outcome |
    |---|---|---|
@@ -1223,21 +1246,33 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
    | password | `otp` | `needs_code` |
    | password | `err` | `rejected`, `password_error` |
    | password | `pw` and not `kept` (a new page asks again) | `rejected`, `asked_again` |
-   | password | not `pw`, not `otp` | `done`; when `kept` (the filled form is hidden, not gone: a site at work may show it again with an error) only after 6 equal readings (3 s) |
+   | password | `pw` or `lg`, and `kept` (a filled field is still shown: the site may be at work) | keep watching |
+   | password | nothing asked (not `pw`, `lg`, `otp`, `err`) and `mv` | `done` |
+   | password | nothing asked, not `mv` (the same document: an SPA may unmount its form while it signs in and show it again with an error) | `done` only after 10 equal readings (5 s) |
 
    Otherwise it decides **at the end** by the last reading, settled or not: no reading at all → `timeout`, detail
    `watch`; after a login-only round `!o` → `wrong_site`/`next_step_origin`, `pw` → round 2, `otp` → `needs_code`,
    `err` → `login_rejected`/`login_error`, `lg` (the login field stayed) → `login_rejected`/`login_stays`, else (the
    login field is gone and nothing is asked: an e-mail link, a confirmation in an app) → `login_sent`; after a password
-   round `!o` → `done`/`left_origin`, `otp` → `needs_code`, `err` → `rejected`/`password_error`, `pw` → `rejected`,
-   else `done`. **`done` only when a password went out**; a login-only round never ends `done`. At most two rounds,
-   one attempt, no retries (a third step ends `no_login_form`, detail `rounds`). The whole fill has 45 s (`MaxFill`):
+   round `!o` → `done`/`left_origin`, `otp` → `needs_code`, `err` → `rejected`/`password_error`, `pw` or `lg` →
+   `rejected`, else (nothing asked) `done` when the last reading has `rs` or `mv`, and otherwise `timeout`, detail
+   `watch` (the page never settled and never moved: the watch could not tell, and the tab is closed). **`done` only
+   when a password went out**; a login-only round never ends `done`. At most two rounds, one attempt, no retries: no
+   round ever follows a password round, and a third step ends `no_login_form`, detail `rounds`. The whole fill has 45 s (`MaxFill`):
    when the deadline passes, `done`, `needs_code` and `login_sent` stand and every other outcome becomes `timeout`,
    detail `deadline`.
 9. **After every outcome** (SR2 H1), once a value may have reached the page: `clear.js` empties, in `vaultd`'s tab and
    its same-origin frames, every field carrying the fill's mark (copies made with `cloneNode` carry it too), every
    `input[type=password]` (hidden and disabled ones included) and every hidden input whose name, id or autocomplete says
    password. Then:
+   - **the URL check** (SR4 L2), before any hand-over: `vaultd` reads its tab's URL from `browser_list_tabs` (what
+     the agent would see) and compares it, in Go, with the login and the password it holds until `Fill` returns: as
+     is, and after percent-decoding the URL once with `+` read as a space and once without (so a raw value,
+     `url.QueryEscape`, `url.PathEscape`, a browser's form encoding and either hex case all match); a login shorter
+     than 4 characters is not compared. A match: `vaultd`'s tab is closed, nothing is handed over and the outcome is
+     `no_login_form`, detail `form_method` (the page sent the values by GET with its own script). A URL it cannot read
+     (the call failed, the tab is not listed): nothing is handed over, as when `clear.js` could not run, and the
+     outcome stands. Nothing of the URL or the values is logged;
    - after `done`, `needs_code` or `login_sent` (the hand-over, D4): `vaultd`'s tab stays open, emptied, and
      `browser_close_tab` closes **the agent's login tab** (as the agent; the tab the target names). The result carries
      `Tab` = `vaultd`'s tab's `browserId` and the report's `tab` is that id, so the agent continues in it
@@ -1286,15 +1321,17 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `login_sent` | a login-only step was sent and the site moved on without asking for a password or a code (an e-mail link, an app confirmation); the report carries `tab` like `done` (v1.1.1) | no | handed over | `login_sent` |
 | `rejected` | the password was sent and the site still asks for it, or marked it invalid (every filled field is emptied after every outcome, §9.6 step 9); detail `password_error` (an error mark), `asked_again` (a new page asks again), or none (still asked at the end of the watch) | yes | closed | `rejected` |
 | `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1) | no | closed | `login_rejected` |
-| `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), or the submit control stayed disabled (`button_disabled`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
+| `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), the submit control stayed disabled (`button_disabled`), the click hit a show-password toggle (`wrong_control`), or the browser found the form invalid (`form_invalid`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
-| `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`) | no | closed | `no_login_form` |
+| `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the login or the password, §9.6 step 9: the tab is closed) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
 | `backend_unavailable` | Paseo (or the browser module) did not answer, could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
-| `timeout` | the 45 s deadline passed (`deadline`), or no reading of the page at all during a watch (`watch`) | maybe | closed | `failed` |
+| `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved) | maybe | closed | `failed` |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values | no | closed | `failed` |
 
 `vault` marks the record as used and known to the receiver only for `done` and `needs_code` (a password went out). A
+v1.1.0 `vaultd` reports a round that sent the login only as `done` with detail `login_only`; vault (v1.1.1) takes that
+as `login_sent` (its `tab` kept, the record not marked used or known, the `login_sent` sentences). A
 v1.1.0 `vault` answers `invalid` to the three v1.1.1 outcomes; `vaultd` then sends the report once more with the nearest
 v1.1.0 outcome (`not_accepted`, `login_rejected` → `rejected`; `login_sent` → `needs_code`, its `tab` kept) and the
 original outcome as `detail`.
