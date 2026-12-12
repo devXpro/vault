@@ -81,6 +81,9 @@ var textsUK = map[string]string{
 	"status.receiver_offline": "приймач не в мережі",
 	"status.no_device":        "немає телефона",
 	"status.failed":           "не вдалося",
+	"status.login_sent":       "логін надіслано, пароль не запитано",
+	"status.login_rejected":   "логін відхилено",
+	"status.not_accepted":     "форма не прийняла введення",
 	"status.done_left":        "вхід виконано, потім інший сайт",
 
 	"confirm.login_title":     "Увійти в %s?",

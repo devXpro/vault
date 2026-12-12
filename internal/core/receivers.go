@@ -104,7 +104,7 @@ func (s *Service) Receive(ctx context.Context, op string, body []byte) (any, err
 			p.Tab != "" && !wire.TabSyntax.MatchString(p.Tab) {
 			return nil, apiInvalid
 		}
-		if p.Outcome != wire.OutcomeDone && p.Outcome != wire.OutcomeNeedsCode {
+		if !handsOverTab(p.Outcome) {
 			p.Tab = "" // a tab is handed over only after a fill that went through
 		}
 		return struct{}{}, s.update(ctx, a.acc, a.person, func(st *State, now time.Time) error {
@@ -124,9 +124,15 @@ func (s *Service) Receive(ctx context.Context, op string, body []byte) (any, err
 }
 
 func knownOutcome(o string) bool {
-	return slices.Contains([]string{wire.OutcomeDone, wire.OutcomeNeedsCode, wire.OutcomeRejected, wire.OutcomeWrongSite,
-		wire.OutcomeNoLoginForm, wire.OutcomeTargetGone, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout,
-		wire.OutcomeEnvelopeInvalid}, o)
+	return slices.Contains([]string{wire.OutcomeDone, wire.OutcomeNeedsCode, wire.OutcomeLoginSent, wire.OutcomeRejected,
+		wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite, wire.OutcomeNoLoginForm,
+		wire.OutcomeTargetGone, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout, wire.OutcomeEnvelopeInvalid}, o)
+}
+
+// handsOverTab reports whether a report with this outcome may name a tab: only after a fill that went through and left
+// the site's session in the receiver's tab (done, needs_code, login_sent).
+func handsOverTab(outcome string) bool {
+	return outcome == wire.OutcomeDone || outcome == wire.OutcomeNeedsCode || outcome == wire.OutcomeLoginSent
 }
 
 // authed is a call the receiver API authorized.

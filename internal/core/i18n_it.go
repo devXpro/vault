@@ -81,6 +81,9 @@ var textsIT = map[string]string{
 	"status.receiver_offline": "ricevitore offline",
 	"status.no_device":        "nessun telefono",
 	"status.failed":           "non riuscito",
+	"status.login_sent":       "login inviato, password non richiesta",
+	"status.login_rejected":   "login rifiutato",
+	"status.not_accepted":     "il modulo non l'ha accettato",
 	"status.done_left":        "accesso fatto, poi altro sito",
 
 	"confirm.login_title":     "Accedere a %s?",

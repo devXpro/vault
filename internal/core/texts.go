@@ -27,7 +27,10 @@ var waitText = map[string]string{
 	statusWaiting:         "Waiting for the owner to approve on the phone (code %s). Call vault_wait again.",
 	statusDone:            "Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.",
 	statusNeedsCode:       "The form was sent and the site now asks for a one-time code, but the receiver could not hand you that page safely and closed it. Open the site in your tab again and see whether you are logged in; if not, ask the owner whether to try vault_login again. Log out of the site when you are done.",
-	statusRejected:        "The form was sent but the site still asks for the password. Nothing more was tried. Tell the owner.",
+	statusLoginSent:       "The login was sent and the site moved on without asking for a password, but the receiver could not hand you that page safely and closed it. Open the site in your tab again: it may wait for an e-mail link or a confirmation in an app. Ask the owner. Log out of the site when you are done.",
+	statusRejected:        "The password was sent, but the site still asks for it. Nothing more was tried, so retries cannot lock the account. Tell the owner.",
+	statusLoginRejected:   "The login was sent, but the site did not go on to the password step. The password was not sent. Nothing more was tried. Tell the owner.",
+	statusNotAccepted:     "The site's form did not take the login, so nothing was sent. Nothing more was tried. Tell the owner.",
 	statusDenied:          "The owner declined. Do not ask again unless the owner tells you to.",
 	statusExpired:         "Nobody approved in time. Ask the owner whether to try again.",
 	statusWrongSite:       "The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.",
@@ -38,11 +41,15 @@ var waitText = map[string]string{
 	statusFailed:          "The login could not be completed (%s). Nothing more was tried. Tell the owner.",
 }
 
-// waitTabText replaces waitText for a done or needs_code request whose receiver handed its own tab to the agent
+// waitTabText replaces waitText for a done, needs_code or login_sent request whose receiver handed its own tab to the agent
 // (wire.Report.Tab); %s is that tab.
 var waitTabText = map[string]string{
-	statusDone: "Logged in, in a new tab of yours: %s. Your login tab was closed; continue in the new one " +
-		"(browser_list_tabs shows it). Log out of the site when you are done.",
+	statusDone: "The password was sent and the site no longer asks for it, in a new tab of yours: %s. Your login tab " +
+		"was closed; continue in the new one. Check the page: some sites (banks) still wait for a confirmation in " +
+		"their app. Log out of the site when you are done.",
+	statusLoginSent: "The login was sent and the site moved on without asking for a password, in your tab %s (your " +
+		"login tab was closed). It may wait for an e-mail link or a confirmation in an app: check the tab and ask " +
+		"the owner. Log out of the site when you are done.",
 	statusNeedsCode: "The site asks for a one-time code, in your tab %s (your login tab was closed). Ask the owner " +
 		"for the code and type it there. Log out of the site when you are done.",
 }

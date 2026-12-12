@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -98,8 +99,9 @@ func TestHandOverTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := e.wait(a, id)
-	want := "Logged in, in a new tab of yours: bid_42. Your login tab was closed; continue in the new one " +
-		"(browser_list_tabs shows it). Log out of the site when you are done."
+	want := "The password was sent and the site no longer asks for it, in a new tab of yours: bid_42. Your login tab " +
+		"was closed; continue in the new one. Check the page: some sites (banks) still wait for a confirmation in " +
+		"their app. Log out of the site when you are done."
 	if w["status"] != statusDone || w["tab"] != "bid_42" || w["message"] != want || w["alias"] != "example.com" {
 		t.Fatalf("done: %+v", w)
 	}
@@ -149,6 +151,113 @@ func TestHandOverTab(t *testing.T) {
 			return nil
 		}); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// TestThreeOutcomes (v1.1.1): not_accepted, login_rejected and login_sent are known outcomes with a status, a sentence
+// and a screen word of their own. login_sent keeps the tab like needs_code; the other two drop it. None of them marks
+// the record as used or known: only a sent password does (done, needs_code).
+func TestThreeOutcomes(t *testing.T) {
+	e, mac, _ := setup(t)
+	a := e.alice
+	known := len(e.state(a).receiver(mac.rcv).Known)
+
+	notAccepted := "The site's form did not take the login, so nothing was sent. Nothing more was tried. Tell the owner."
+	loginRejected := "The login was sent, but the site did not go on to the password step. The password was not sent. " +
+		"Nothing more was tried. Tell the owner."
+	sentTab := "The login was sent and the site moved on without asking for a password, in your tab bid_50 (your login " +
+		"tab was closed). It may wait for an e-mail link or a confirmation in an app: check the tab and ask the owner. " +
+		"Log out of the site when you are done."
+	sentNoTab := "The login was sent and the site moved on without asking for a password, but the receiver could not " +
+		"hand you that page safely and closed it. Open the site in your tab again: it may wait for an e-mail link or a " +
+		"confirmation in an app. Ask the owner. Log out of the site when you are done."
+
+	for _, tc := range []struct {
+		name    string
+		outcome string
+		tab     string
+		status  string
+		message string
+		wantTab string
+	}{
+		{"not_accepted", wire.OutcomeNotAccepted, "", statusNotAccepted, notAccepted, ""},
+		{"not_accepted drops a tab", wire.OutcomeNotAccepted, "bid_50", statusNotAccepted, notAccepted, ""},
+		{"login_rejected", wire.OutcomeLoginRejected, "", statusLoginRejected, loginRejected, ""},
+		{"login_rejected drops a tab", wire.OutcomeLoginRejected, "bid_50", statusLoginRejected, loginRejected, ""},
+		{"login_sent with a tab", wire.OutcomeLoginSent, "bid_50", statusLoginSent, sentTab, "bid_50"},
+		{"login_sent without a tab", wire.OutcomeLoginSent, "", statusLoginSent, sentNoTab, ""},
+		{"rejected", wire.OutcomeRejected, "", statusRejected, "The password was sent, but the site still asks for " +
+			"it. Nothing more was tried, so retries cannot lock the account. Tell the owner.", ""},
+	} {
+		id, err := fillAndReport(e, mac, LoginIn{Alias: "example.com"}, tc.outcome, tc.tab)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		w := e.wait(a, id)
+		if w["status"] != tc.status || w["message"] != tc.message || w["tab"] != tc.wantTab {
+			t.Fatalf("%s: %+v", tc.name, w)
+		}
+		if _, has := w["tab"]; has != (tc.wantTab != "") {
+			t.Fatalf("%s: tab key presence %+v", tc.name, w)
+		}
+		if _, has := w["alias"]; has {
+			t.Fatalf("%s: an alias on a request that is not done: %+v", tc.name, w)
+		}
+		st := e.state(a)
+		if r := st.request(id); r.State != tc.status || r.open() || r.Tab != tc.wantTab {
+			t.Fatalf("%s: request %+v", tc.name, r)
+		}
+		if st.record(st.request(id).Record).Used != 0 || len(st.receiver(mac.rcv).Known) != known {
+			t.Fatalf("%s: the record counts as used or known", tc.name)
+		}
+	}
+
+	// An old outcome is unchanged: needs_code without a tab says what it said.
+	id, err := fillAndReport(e, mac, LoginIn{Alias: "example.com"}, wire.OutcomeNeedsCode, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := e.wait(a, id); w["status"] != statusNeedsCode || w["message"] != waitText[statusNeedsCode] {
+		t.Fatalf("needs_code: %+v", w)
+	}
+
+	// A malformed tab on login_sent is refused like on done.
+	id, err = fillAndReport(e, mac, LoginIn{Alias: "example.com"}, wire.OutcomeLoginSent, "has space")
+	if apiCode(err) != "invalid" || !e.state(a).request(id).open() {
+		t.Fatalf("login_sent with a bad tab: %v", err)
+	}
+}
+
+// TestNewStatusesOnTheScreen: the recent requests name the three outcomes in the person's language.
+func TestNewStatusesOnTheScreen(t *testing.T) {
+	e, mac, _ := setup(t)
+	a := e.alice
+	for _, lang := range Languages {
+		for _, tc := range []struct{ outcome, key string }{
+			{wire.OutcomeNotAccepted, "status.not_accepted"},
+			{wire.OutcomeLoginRejected, "status.login_rejected"},
+			{wire.OutcomeLoginSent, "status.login_sent"},
+		} {
+			id, err := fillAndReport(e, mac, LoginIn{Alias: "example.com"}, tc.outcome, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := e.svc.Tab(WithLanguage(context.Background(), lang), a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sub string
+			for _, sec := range doc.Sections {
+				for _, r := range sec.Rows {
+					if r.ID == id {
+						sub = r.Subtitle
+					}
+				}
+			}
+			if want := tr(lang, tc.key); sub == "" || sub != want {
+				t.Fatalf("%s %s: subtitle %q, want %q", lang, tc.outcome, sub, want)
+			}
 		}
 	}
 }

@@ -81,6 +81,9 @@ var textsPL = map[string]string{
 	"status.receiver_offline": "odbiornik offline",
 	"status.no_device":        "brak telefonu",
 	"status.failed":           "nie udało się",
+	"status.login_sent":       "login wysłany, bez pytania o hasło",
+	"status.login_rejected":   "login odrzucony",
+	"status.not_accepted":     "formularz nie przyjął danych",
 	"status.done_left":        "zalogowano, potem inna strona",
 
 	"confirm.login_title":     "Zalogować na %s?",

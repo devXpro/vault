@@ -81,6 +81,9 @@ var textsRU = map[string]string{
 	"status.receiver_offline": "приёмник не в сети",
 	"status.no_device":        "нет телефона",
 	"status.failed":           "не удалось",
+	"status.login_sent":       "логин отправлен, пароль не спрошен",
+	"status.login_rejected":   "логин отклонён",
+	"status.not_accepted":     "форма не приняла ввод",
 	"status.done_left":        "вход выполнен, затем другой сайт",
 
 	"confirm.login_title":     "Войти в %s?",

@@ -81,6 +81,9 @@ var textsDE = map[string]string{
 	"status.receiver_offline": "Empfänger offline",
 	"status.no_device":        "kein Handy",
 	"status.failed":           "fehlgeschlagen",
+	"status.login_sent":       "Login gesendet, kein Passwort verlangt",
+	"status.login_rejected":   "Login abgelehnt",
+	"status.not_accepted":     "Formular hat es nicht übernommen",
 	"status.done_left":        "angemeldet, dann andere Seite",
 
 	"confirm.login_title":     "Bei %s anmelden?",

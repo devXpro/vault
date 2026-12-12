@@ -79,7 +79,8 @@ func TestCatalogs(t *testing.T) {
 
 // TestEveryStatusHasAWord: the screen names every request status.
 func TestEveryStatusHasAWord(t *testing.T) {
-	for _, st := range []string{statusWaiting, statusFilling, statusDone, statusNeedsCode, statusRejected, statusDenied,
+	for _, st := range []string{statusWaiting, statusFilling, statusDone, statusNeedsCode, statusLoginSent, statusRejected,
+		statusLoginRejected, statusNotAccepted, statusDenied,
 		statusExpired, statusWrongSite, statusNoLoginForm, statusTargetGone, statusReceiverOffline, statusNoDevice,
 		statusFailed} {
 		if _, ok := textsEN["status."+st]; !ok {

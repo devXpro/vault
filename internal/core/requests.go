@@ -439,11 +439,12 @@ func waitResult(st *State, r *Request) ToolResult {
 	default:
 		text = waitText[status]
 	}
-	if r.Tab != "" && (status == statusDone || status == statusNeedsCode) {
+	withTab := r.Tab != "" && (status == statusDone || status == statusNeedsCode || status == statusLoginSent)
+	if withTab {
 		text = fmt.Sprintf(waitTabText[status], r.Tab)
 	}
 	data := map[string]string{"request_id": r.ID, "status": status, "message": text}
-	if r.Tab != "" && (status == statusDone || status == statusNeedsCode) {
+	if withTab {
 		data["tab"] = r.Tab
 	}
 	if status == statusDone {
@@ -708,7 +709,13 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 				rc.Known = append(rc.Known, rec.ID)
 			}
 		}
-	case wire.OutcomeRejected, wire.OutcomeWrongSite, wire.OutcomeNoLoginForm, wire.OutcomeTargetGone:
+	case wire.OutcomeLoginSent:
+		// The login step went out and the site moved on without a password or a code: the tab is handed over like after
+		// needs_code, but no password was sent, so the record's Known and Used stay as they were.
+		s.end(st, r, p.Outcome, "", t)
+		r.Tab = p.Tab // already checked against wire.TabSyntax by the API
+	case wire.OutcomeRejected, wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite,
+		wire.OutcomeNoLoginForm, wire.OutcomeTargetGone:
 		s.end(st, r, p.Outcome, "", t)
 	default:
 		s.end(st, r, statusFailed, p.Outcome, t)

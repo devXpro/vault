@@ -81,6 +81,9 @@ var textsPTBR = map[string]string{
 	"status.receiver_offline": "receptor offline",
 	"status.no_device":        "sem celular",
 	"status.failed":           "falhou",
+	"status.login_sent":       "login enviado, senha não pedida",
+	"status.login_rejected":   "login recusado",
+	"status.not_accepted":     "o formulário não aceitou",
 	"status.done_left":        "conectado, depois outro site",
 
 	"confirm.login_title":     "Entrar em %s?",

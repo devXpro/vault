@@ -81,6 +81,9 @@ var textsES = map[string]string{
 	"status.receiver_offline": "receptor sin conexión",
 	"status.no_device":        "sin móvil",
 	"status.failed":           "falló",
+	"status.login_sent":       "usuario enviado, sin pedir contraseña",
+	"status.login_rejected":   "usuario rechazado",
+	"status.not_accepted":     "el formulario no lo aceptó",
 	"status.done_left":        "sesión iniciada, luego otro sitio",
 
 	"confirm.login_title":     "¿Iniciar sesión en %s?",

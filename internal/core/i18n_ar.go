@@ -81,6 +81,9 @@ var textsAR = map[string]string{
 	"status.receiver_offline": "المستقبِل غير متصل",
 	"status.no_device":        "لا يوجد هاتف",
 	"status.failed":           "فشل",
+	"status.login_sent":       "أُرسل اسم الدخول دون طلب كلمة مرور",
+	"status.login_rejected":   "رُفض تسجيل الدخول",
+	"status.not_accepted":     "لم يقبله النموذج",
 	"status.done_left":        "تم الدخول ثم انتقل إلى موقع آخر",
 
 	"confirm.login_title":     "تسجيل الدخول إلى %s؟",

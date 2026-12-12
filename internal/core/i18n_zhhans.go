@@ -81,6 +81,9 @@ var textsZHHans = map[string]string{
 	"status.receiver_offline": "接收端离线",
 	"status.no_device":        "没有手机",
 	"status.failed":           "失败",
+	"status.login_sent":       "登录名已发送，未要求密码",
+	"status.login_rejected":   "登录被拒",
+	"status.not_accepted":     "表单未接受输入",
 	"status.done_left":        "已登录，随后转到其他网站",
 
 	"confirm.login_title":     "登录 %s？",

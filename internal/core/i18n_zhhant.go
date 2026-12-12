@@ -81,6 +81,9 @@ var textsZHHant = map[string]string{
 	"status.receiver_offline": "接收端離線",
 	"status.no_device":        "沒有手機",
 	"status.failed":           "失敗",
+	"status.login_sent":       "登入名稱已送出，未要求密碼",
+	"status.login_rejected":   "登入被拒",
+	"status.not_accepted":     "表單未接受輸入",
 	"status.done_left":        "已登入，隨後轉到其他網站",
 
 	"confirm.login_title":     "登入 %s？",

@@ -83,6 +83,9 @@ var textsEN = map[string]string{
 	"status.receiver_offline": "receiver offline",
 	"status.no_device":        "no phone",
 	"status.failed":           "failed",
+	"status.login_sent":       "login sent, no password asked",
+	"status.login_rejected":   "login refused",
+	"status.not_accepted":     "form did not take it",
 	"status.done_left":        "logged in, then another site",
 
 	"confirm.login_title":     "Log in to %s?",
