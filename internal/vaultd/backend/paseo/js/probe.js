@@ -1,15 +1,25 @@
 () => {
   // Classifies the page after a fill, in the page and its same-origin frames. Booleans only:
   //   o    the top page is on an allowed origin;
-  //   pw   a password field is visible;  otp  a one-time-code field is visible;
+  //   pw   a password field is visible;
+  //   otp  a one-time-code field is visible (a field vaultd filled never counts: a numeric login looks like one);
   //   lg   a field vaultd filled (the mark CFG.m) that is not a password field is still visible;
   //   err  a field vaultd filled is visible and marked invalid (aria-invalid="true");
   //   kept a field vaultd filled is still in a document, visible or not;
-  //   rs   the top document has finished loading (readyState "complete").
+  //   rs   the top document has finished loading (readyState "complete");
+  //   mv   the top page moved since the fill function submitted: the address it stored right before (a property of
+  //        the top window named by the mark) is missing (a new document) or differs (a navigation, an SPA route
+  //        change); false without CFG.m.
   const CFG = __VAULTD_CFG__;
-  const out = { o: false, pw: false, otp: false, lg: false, err: false, kept: false, rs: false };
+  const out = { o: false, pw: false, otp: false, lg: false, err: false, kept: false, rs: false, mv: false };
   try { out.o = CFG.o.includes(window.location.origin); } catch (e) { out.o = false; }
   try { out.rs = window.document.readyState === 'complete'; } catch (e) { out.rs = false; }
+  if (CFG.m) {
+    try {
+      const at = window[CFG.m];
+      out.mv = typeof at !== 'string' || at !== window.location.href;
+    } catch (e) { out.mv = false; }
+  }
   const visible = (w, f) => {
     if (!f || f.disabled) return false;
     const st = w.getComputedStyle(f);
@@ -23,6 +33,7 @@
     const inputs = Array.from(doc.querySelectorAll('input')).filter((f) => visible(w, f));
     if (inputs.some((f) => (f.getAttribute('type') || '').toLowerCase() === 'password')) out.pw = true;
     const otp = inputs.filter((f) => {
+      if (CFG.m && f.hasAttribute(CFG.m)) return false;
       const ac = (f.getAttribute('autocomplete') || '').toLowerCase();
       if (ac.split(/\s+/).includes('one-time-code')) return true;
       const t = (f.getAttribute('type') || 'text').toLowerCase();
