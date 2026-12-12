@@ -12,6 +12,7 @@ export const PROBLEMS = [
   "paseo_unavailable",
   "pair_expired",
   "pair_denied",
+  "pair_invalid",
   "poll_superseded",
   "rate_limited",
 ] as const;

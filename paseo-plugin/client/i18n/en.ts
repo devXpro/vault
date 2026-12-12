@@ -76,6 +76,7 @@ export const en = {
     paseo_unavailable: "vaultd cannot reach Paseo's browser. Check that Paseo is running.",
     pair_expired: "The code expired before it was scanned. Press Connect for a new one.",
     pair_denied: "The pairing was declined on the iPhone. Press Connect to try again.",
+    pair_invalid: "The hub's answer to the pairing did not check out, so this Mac is not paired. Press Connect to try again.",
     poll_superseded: "Another copy of vaultd uses this pairing. Stop the other copy (an old LaunchAgent?).",
     rate_limited: "The hub asks vaultd to slow down. It retries by itself.",
     other: "vaultd reports: {{code}}",

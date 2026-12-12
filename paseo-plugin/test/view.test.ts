@@ -39,6 +39,7 @@ describe("viewOf", () => {
       problem: "",
     });
     expect(viewOf(at({ last_error: "pair_expired" }))).toMatchObject({ kind: "unpaired", problem: "pair_expired" });
+    expect(viewOf(at({ last_error: "pair_invalid" }))).toMatchObject({ kind: "unpaired", problem: "pair_invalid" });
     expect(viewOf(at({ state: "revoked" }))).toMatchObject({ kind: "unpaired", problem: "revoked" });
   });
 

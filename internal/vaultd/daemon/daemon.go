@@ -62,7 +62,7 @@ var (
 	ErrRateLimited   = errors.New("rate_limited")
 )
 
-// Codes of Status.LastError the Paseo plugin turns into sentences (with pair_expired, pair_denied and
+// Codes of Status.LastError the Paseo plugin turns into sentences (with pair_expired, pair_denied, pair_invalid and
 // poll_superseded).
 const (
 	errStore          = "store"
