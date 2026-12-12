@@ -519,7 +519,7 @@ receiver answers each round once with a new key and echoes `round` in `key` (§8
 | State | Ends after | Then |
 |---|---|---|
 | `probing` | 10 s without a valid key | `receiver_offline` |
-| `picking` | 5 min | `expired` |
+| `picking` | 5 min from the request's creation | `expired` |
 | `keying` | 10 s without a valid key | `receiver_offline` |
 | `confirming` | the confirm's `expires_at`: 2 min | `expired` (or the hub's result) |
 | `approved` | 60 s without the envelope being taken | `receiver_offline` |
@@ -528,6 +528,15 @@ receiver answers each round once with a new key and echoes `round` in `key` (§8
 `vault_wait` shows every open state as `waiting`: the moment a fill starts never shows to an assistant (SR2 C1; earlier
 versions showed `approved` and `filling` as `filling`). The person's screen still shows `filling`.
 A request ends at its own deadline (not at the next sweep) and is kept 24 h after that.
+
+**An unanswered login ends at one moment for the assistant (SR3 L1).** A direct request nobody answers ends `expired`
+with its confirmation (2 minutes and the slack after the confirmation, or the hub's `expired` result), about 3 minutes
+after its creation; a pick nobody answers ends at its creation plus 5 minutes. So that the time to `expired` never
+tells whether an alias or a site names a login, a direct request that ends `expired` before its creation plus
+5 minutes is **held** until then (`held`, in the person's state): `vault_wait` answers `waiting`, a `vault_login` for
+its target answers `busy`, and it counts against the open-request limits, exactly as an open pick would; the sweep
+that ends an unanswered pick ends the hold (the person's document is due then). The person's screen shows `expired`
+at once. A denial, any other end, and a request the person picked first are not held.
 
 ### 7.2 Direct
 
@@ -601,9 +610,10 @@ match goes direct, §7.2):
 3. **Use** on a candidate → the request continues as **direct** with that record (key, confirm with Face ID). The
    record joins `known` when the request reaches `done` (or `needs_code`). Candidate order is as above; the last
    row of the pick section is always "None of these".
-4. **Decline** → `denied`. Nothing chosen within 5 minutes → `expired`.
+4. **Decline** → `denied`. Nothing chosen within 5 minutes of the request's creation → `expired`.
 
-The assistant's view is the same in both paths: `waiting` until the confirm's outcome.
+The assistant's view is the same in both paths: `waiting` until the confirm's outcome, and an unanswered request ends
+`expired` at the same moment in both (§7.1).
 
 ## 8. Receiver API
 
@@ -688,7 +698,10 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
    backends and the mode, sealed (§4.1); no person; expiry **10 minutes**. It answers `{"code","expires_at","hub"}`.
    The same key again refreshes the expiry and answers the same code (a pairing already bound answers its code and
    changes nothing). At most **500** pending pairings that have not expired exist in the whole module: past that a new
-   key gets `429 rate_limited` (`Retry-After: 60`); expired ones are dropped once a minute.
+   key makes the **oldest unbound** one (by its first `pair_start`; a refresh does not make it younger) expire at once,
+   and that one's `pair_wait` answers `expired` (SR3 L3: pending pairings nobody enters never block new ones). Only
+   when every one of the 500 is bound does a new key get `429 rate_limited` (`Retry-After: 60`). Expired ones are
+   dropped once a minute.
 2. **The receiver shows the code**: `XXXX XXXX XXXX XXXX` and a QR code of the 16 characters (§10, §9.2), and calls
    `pair_wait`.
 3. **The form `pair`.** On the phone the person opens the vault screen's **Pair** (the form `pair`: one required text
@@ -720,12 +733,17 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
    `Confirm on your iPhone.` A receiver waiting for its decision is not on the screen, cannot make any call (its
    capability is still vault's alone, and vault refuses it anyway), and `pair_wait` answers `confirming` with its
    name.
-4. **The phone** (hub contract A5, G-PIN): when what this phone sent in the form equals `NormCode(Fingerprint(identity))`
-   it shows `Pair <name>?` with "Matches the code you entered", and Approve (Face ID) pins `identity` for (hub,
-   `vault`, rcv), the same pin a bundle confirmation uses, so no login of this receiver asks to trust it again. A
-   different code kept → "This is not the code you entered", Approve disabled. Nothing kept (the form was sent from
-   the web or another phone) → the fingerprint to compare with the Mac's screen. Only phones that registered the
-   `trust` confirmation feature get it; when none can, the result is `no_devices` at once.
+4. **The phone** (hub contract A5, G-PIN): it approves only on a **machine match** (SR3 H1). When what this phone sent
+   in the form equals `NormCode(Fingerprint(identity))` it shows `Pair <name>?` with "Matches the code you entered",
+   and Approve (Face ID) pins `identity` for (hub, `vault`, rcv), the same pin a bundle confirmation uses, so no login
+   of this receiver asks to trust it again. A different code kept → "This is not the code you entered", Approve
+   disabled. Nothing kept (the form was sent from the web or another phone, or more than 10 minutes ago) → the sheet
+   asks the person to scan the Mac's QR or type its code on the sheet, and Approve stays disabled until that matches;
+   there is no comparison by eye. The app never prefills a `pins` field (it ignores any `value` the form brings, and
+   the hub drops a module's prefill), and refuses a later read of the form `pair` that lost `pins`. The sheet lists the
+   module's trusted receivers, warns on one with the same name, and says that the receiver will receive the logins the
+   person approves. Only phones that registered the `trust` confirmation feature get it; when none can, the result is
+   `no_devices` at once.
 5. **The result of `vault:pair:<rcv>`.**
    - `approved`, checked with `confirm.VerifyAnswer` → the receiver is `trusted: true` and keeps
      `device = Confirm.DevicePub`, the signing key of the phone that approved. `pair_wait` answers `paired` with
@@ -740,8 +758,11 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
    - `expired`, or no result within the confirmation's 5 minutes and 1 more → the pending pairing ends `expired` and
      the receiver is deleted.
 
-`pair_wait` is held up to `wait` seconds while its answer stays the one it found first and is `waiting` or
-`confirming`: it answers at once when a person enters the code, and again when the phone decides. Its answers:
+`pair_wait` is held up to `wait` seconds while its answer equals the one vault **last gave for that code** and is
+`waiting` or `confirming`: it answers at once when a person enters the code (also when that happened between two
+calls, or before the first one), and again when the phone decides. The last answer is kept in memory for 2 minutes;
+without one (a restart, a first call) it counts as `waiting`. vault looks the pairing up before it keeps anything for
+the call, so a key that never called `pair_start` leaves nothing in memory. Its answers:
 `waiting` (unbound), `confirming` (`name`), `paired` (as above), `denied`, `expired` (also an unbound pairing past its
 10 minutes, until it is dropped); `403 denied` for a key that never called `pair_start`, a pairing already fetched or
 dropped, a deleted person's. Limits: 30 `pair_wait` a minute per key, 2 held at once per pairing (`429`).
@@ -855,7 +876,9 @@ minute (a login makes four or five quick polls, because events come back at
 once; a held poll ends every 25 s), `key` and `report` 10 a minute, `unpair` 6 a minute; at most 6 instances of one
 receiver within 10 minutes (a seventh is answered `429` until older ones age out). `repair` 40 per 10 minutes
 (counted per old receiver id), and at most 3 re-pair confirmations per ticket in 10 minutes (§8.7). Pairing (§8.3):
-500 pending pairings in the module, 30 `pair_wait` a minute per key, 10 codes an hour per person that match nothing.
+500 pending pairings in the module (the oldest unbound one makes room), 30 `pair_wait` a minute per key, 10 codes an
+hour per person that match nothing. The in-memory counters of these limits are swept once a minute: a key with no
+event left in its window is forgotten.
 
 ### 8.9 Tripwire
 

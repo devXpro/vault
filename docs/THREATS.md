@@ -3,7 +3,8 @@
 What the vault module, `vaultd` and the Paseo plugin protect, against whom, and what they do not. The wire details
 are in [PROTOCOL.md](PROTOCOL.md) (cited as §n). The hub's own threat model (its doors, the identity token, the
 deployer, device keys, confirmations) is the family-hub `docs/SECURITY.md`; this file relies on it and does not repeat
-it. Ids like C1, H1, M2 or L3 name the findings of the SR2 security review that the text answers.
+it. Ids like C1, H1, M2 or L3 name the findings of the SR2 security review that the text answers; "SR3 H1" and the
+like name those of the SR3 review (pairing v2, the hand-over).
 
 ## 1. Goal and assumptions
 
@@ -22,6 +23,11 @@ program takes the login and password of **every login the person approves for th
 against accidental exposure (a model reading a field, a transcript, a snapshot, a log, a file) and against **any use
 without the person's approval**; it cannot protect the one login the person approves from a malicious program running
 as the person. Approve logins for agents with a shell only for tasks you started yourself.
+
+Even for an agent with browser tools only, goal 1 has one limit since v1.1 (SR3 M1, 4.2): after `done` or
+`needs_code` the agent continues in the tab that held the values. Its fields are emptied, but a site that keeps the
+password in page memory (a single-page app's store or form model) still has it there, and the agent can read that
+memory with `browser_evaluate`. For such sites goal 1 holds until the login is handed over, not after.
 
 **Assumptions.**
 
@@ -114,10 +120,20 @@ read files in its workspace.
   after the hand-over) `vaultd` empties, in its tab and its same-origin frames, every field it filled (a random
   attribute marks them, and copies a page makes with `cloneNode` carry it), every password input (hidden and disabled
   ones included) and every hidden input whose name says it holds a password (SR2 H1). Then it closes the tab, except
-  after `done` and `needs_code`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives a tab
-  that held the values.** The fields are emptied, but a single-page app may have kept them in memory (a store, a
-  closure, a form model) where no field-clearing reaches: the same class as 4.19's watcher, with the same residual (the
-  agent already is the one the person approved the login for, and it holds the site's session from then on anyway).
+  after `done` and `needs_code`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
+  page that held the values** (SR3 M1), its JavaScript realm and its history included:
+  - **Page memory.** A single-page app may keep the values in memory (a store, a closure, a form model, a component's
+    state) where no field-clearing reaches, and an agent misled into one `browser_evaluate` that walks it gets them.
+    Many sites send the password again with a one-time code, so after `needs_code` this is the common case. Accepted:
+    the same class as SR2 H2 (4.19), the agent is the one the person approved the login for and holds the site's
+    session from then on anyway; the password is worth more than the session (it outlives a logout and could end up
+    in the agent's transcript), which is why goal 1 says so (§1). Sites that keep the session in one tab (a bank) are
+    the reason the tab is handed over rather than replaced.
+  - **History.** After a classic form login, going back would bring the login document back from the browser's
+    back-forward cache with the values in its inputs. `vaultd`'s page function empties the fields it filled on
+    `pagehide`, so a cached login page holds no value (VAULTD.md; covered by `pagetest`). The browser's form-state
+    restoration may still bring back the login name, never the password.
+
   When the clearing itself fails, the tab is not handed over. Closing the agent's login tab is best effort: if Paseo
   refuses, the agent keeps both tabs and `vaultd` logs `agent_tab_open`.
 - **Timing.** `vault_wait` shows `waiting` until the receiver reports: the moment a fill starts is never visible to an
@@ -188,13 +204,14 @@ vault holds metadata and ciphertext. It can:
   on any other expected text): the person sees which login is asked for, whatever the title says. No value leaves
   its site.
 - **pair a receiver of its own** and ask the phone to re-seal to it. A receiver is trusted only by a trust
-  confirmation (PROTOCOL §8.3), and the phone checks its key against the code the person scanned or typed on that
-  phone a moment before (G-PIN): a key of vault's own shows "This is not the code you entered" with Approve disabled.
-  Only a pairing whose form was sent from the web or another phone falls back to the fingerprint and "Compare it with
-  the code on <name>'s screen". A receiver that was never trusted that way still meets the trust step at its first
-  login (H6), with a fingerprint the person never saw on their own Mac. This is the one decision that protects every
-  later login: **approve a pairing only right after starting it yourself, and only when the phone says the code
-  matches (or the fingerprints do)**.
+  confirmation (PROTOCOL §8.3), and the phone approves one only on a **machine match** (G-PIN, SR3 H1): the key's
+  fingerprint must equal the code the person scanned or typed on that phone, in the form `pair` a moment before or, when
+  nothing is kept (the form was sent from the web or another phone), on the confirmation sheet itself. There is no
+  comparison by eye any more. A key of vault's own shows "This is not the code you entered" with Approve disabled. The
+  app ignores a prefilled value in a `pins` field (a lying vault cannot plant its own code there) and refuses the form
+  `pair` if it loses `pins`. A receiver that was never trusted that way still meets the trust step at its first login
+  (H6). This is the one decision that protects every later login: **approve a pairing only right after pressing
+  Connect on your own Mac, with that Mac's code** (a stranger's QR that you scan yourself matches too, 4.13).
 - **name the wrong hub** in the `pair_start` or `pair_wait` answer: `vaultd` binds statements and envelopes to what the answer says (and
   refuses an answer whose `hub` is not a plain https URL); a wrong string makes the phone refuse the statement
   (`receiver_key`), so logins fail closed. It cannot make a value reach anyone else.
@@ -209,7 +226,10 @@ vault holds metadata and ciphertext. It can:
   change the pin. A vault (or a hub, 4.5) that lies **during** the pairing can hand `vaultd` a key of its own as
   `device`: it can then seal envelopes `vaultd` accepts, with values it chose (accounts it controls), but never a value
   of the person's, which stay sealed to the phone; and the real phone's envelopes are then refused (`envelope_invalid`,
-  detail `device_changed`), so the person's first real login fails with "pair again", visibly. Accepted (D7).
+  detail `device_changed`), so the person's first real login fails with "pair again", visibly. Until then it can log
+  the agents on that Mac into accounts it controls at every `vault_login`, with no prompt on the phone: it answers its
+  own login confirmations with an envelope of its own (SR3 I1). Accepted (D7). The Paseo plugin's Details show the
+  pinned phone's fingerprint, which the person can compare once with the phone in the app's device list.
 - **seal a bundle of its own** from the phone's public agree key (SR2 M1): the phone opens it and re-seals values the
   module chose, behind a normal-looking approval, and the device pin does not help (the real phone signs). Fixed by
   the hub's authenticated bundles (`dsealed.v2`, family-hub FX-M1, vendored since VV1): the phone signs every bundle
@@ -235,16 +255,27 @@ Everything of 4.4, plus:
   receiver accepts (H11, pinned device keys).
 - It could seal a bundle of its own to the phone's public agree key: the phone refuses a bundle its own bundle key did
   not sign (FX-M1, see 4.4).
-- **During a pairing** (D5, D7) it forwards `pair_start`, the form `pair` and the result, so it could: start a pending
-  pairing with a key of its own and put that key's code into the person's form instead of the one they scanned (the
-  phone, which kept what the person entered, then shows "This is not the code you entered" and disables Approve; only a
-  form sent from the web, which the hub serves, leaves the person to compare fingerprints by eye); forge the phone's
-  approval with a device key it registered for the person (vault's `confirm.VerifyAnswer` checks the signature against
-  the key the answer names, and the hub is who vouches for device keys), so that the receiver is paired without the
-  phone and `vaultd` pins the hub's key (4.4: envelopes with values the hub chose, the real phone refused, visibly; the
-  real phone never pinned that receiver, so its first real login also shows the trust step); or simply drop the
-  pairing (availability). It cannot make the phone trust a key the person did not scan, read a value, or reach a
-  receiver paired before or after the compromise.
+- **During a pairing** (D5, D7) it serves the form `pair`, forwards `pair_start`, the form's answer, the trust
+  confirmation and the result. Until SR3 H1 it decided whether the phone's code check ran at all: a form served
+  without `pins`, a failed form POST, a prefilled code field, or a trust confirmation sent at any other moment left the
+  phone with nothing kept, and the sheet fell back to a fingerprint to compare by eye with a filled Approve; with D7 a
+  hub that did that could relay every later login through the Mac. **What it can no longer do** (the app of the
+  release that fixed SR3 H1): make the phone trust a key the person did not scan or type on that phone. The phone
+  approves a trust confirmation only on a machine match, scanning or typing on the sheet itself when nothing is kept;
+  a `pins` field starts empty whatever the form says, and the hub drops a module's prefill; a form `pair` that lost
+  `pins` is refused; a code of the hub's own in the person's form shows "This is not the code you entered" with only
+  Deny. **What it can still do:**
+  - forge the phone's approval with a device key it registered for the person (vault's `confirm.VerifyAnswer` checks
+    the signature against the key the answer names, and the hub is who vouches for device keys), so that the receiver
+    is paired without the phone and `vaultd` pins the hub's key (D7). Then it can log that Mac's agents into accounts
+    it controls at every `vault_login`, with no prompt on the phone (it withholds vault's confirmation and answers it
+    with a forged approval and an envelope of its own, SR3 I1). No value of the person's: the real phone never
+    pinned that receiver, so a real login to it shows the trust step first, and its envelopes are refused by `vaultd`
+    (`device_changed`, "pair again"), visibly. The plugin's Details show the pinned phone's fingerprint to compare
+    with the app's device list;
+  - drop or stall the pairing (availability).
+
+  It cannot read a value, or reach a receiver paired before or after the compromise.
 - It could **swap authentic bundles**: when the person saves login A, hand vault another bundle the phone really made
   for the same person and form (login B of the same site, saved earlier), so that a later approval of "A" logs the
   agent in as B. The signature cannot tell (it binds the person and the form, not the record), and the hub cannot
@@ -341,10 +372,21 @@ gives nothing to sign `pair_wait` with, and the pairing it fetches goes only to 
 first. Someone who sees the code on the Mac's screen and enters it, as a person of the same hub, before the owner
 binds the owner's Mac to themselves: it is then their receiver, filled with their own logins, and no assistant of
 theirs can aim it at the owner's tabs (a Paseo target must be made by a Paseo agent on that Mac, PROTOCOL §10). The
-owner sees it: their form answers "No Mac is waiting with this code", and the Mac shows the other person's pairing. The
-owner unpairs and pairs again. Guessing needs a code of a pending pairing (500 at most at a time, each 10 minutes)
-out of 2^80, with at most 10 codes an hour per person that match nothing; a pending pairing is refused to everybody
-once bound. Codes are never logged.
+owner's form answers "No Mac is waiting with this code". **The Mac itself cannot tell whose phone paired it** (SR3
+L4): it shows "Paired", the hub and its name exactly as for the owner. The signs are the owner's form refusing the
+code and, in the plugin's Details, a pinned phone's fingerprint that is not the owner's phone's (the app's device list
+shows it). The owner unpairs and pairs again. Do not show the code to anyone (a screen share, a photo, a screenshot).
+
+**QR-jacking**, the other way round: anyone on the internet can start a pending pairing on the person's hub and show
+its QR on a page or in a message ("scan to re-pair your vault"). If the person scans it in Vault → Pair, the phone
+says "Matches the code you entered" (it does), and one Face ID trusts that stranger's receiver in the person's vault
+with their phone pinned. An injected assistant can then aim logins at it; since D8 a login that names one record goes
+straight to the confirmation, which shows the receiver's name. **Only scan the code your own Mac shows, right after
+you pressed Connect on it.** The pairing sheet lists the receivers the person already has, warns on one with the same
+name, and says that the new receiver will receive the logins the person approves.
+
+Guessing needs a code of a pending pairing (500 at most at a time, each 10 minutes) out of 2^80, with at most 10 codes
+an hour per person that match nothing; a pending pairing is refused to everybody once bound. Codes are never logged.
 
 ### 4.14 Wrong-target fills
 
@@ -360,7 +402,12 @@ the owner's rights can bind any target (the control socket is the user's, 4.19).
 
 `vault_login` and `vault_reveal` answer the same, with the same timing, whether an alias or a site exists. An unknown
 alias goes to the person's phone as a pick; nothing comes back to the assistant but `waiting`, then `denied` or
-`expired` or the outcome of the login the person chose. `vault_aliases` lists only logins already used with that
+`expired` or the outcome of the login the person chose. Since D8 a login that names one record goes straight to a
+confirmation, which expires sooner than a pick; an unanswered one is held (`waiting`, its target busy) until the
+moment an unanswered pick would end, the request's creation plus 5 minutes, so `expired` comes at the same time
+either way (SR3 L1, PROTOCOL §7.1). What still differs is what the person does: a denial ends either at once, and the
+person sees which one it was. Residual: while the person has no phone that can confirm, a direct login ends
+`no_device` at once and a pick only after the person picks. `vault_aliases` lists only logins already used with that
 receiver. The one difference, `needs_name` for a login that cannot be used until it has a short name (PROTOCOL §4.3),
 is now given for any alias, `recent` or site that goes straight to such a login, whether or not the receiver used it
 before (D8; until v1.1 only for a login `vault_aliases` already listed, because `known` decided what went straight).
@@ -391,12 +438,17 @@ fill time, like the browser on the Mac.
 
 ### 4.18 Denial of service
 
-Anyone who can reach the hub can spend the public sub-path's limits (per address, and per module) or fill the module's
-500 pending pairings (each lives 10 minutes; the hub lets one address make 30 calls a minute). Logins then fail closed
-(`receiver_offline`) and new pairings are refused until pending ones expire. Accepted: no value is exposed. Inside the
-module (L4): `vault_wait` and held polls sleep until the person's state changes or a timeout is due, never reload it
-on a clock; at most 4 `vault_wait` calls of one person are held at once; a call that has neither a known receiver's
-capability nor its signature is refused before any store read. Anyone on the path (hub, Cloudflare) sees receiver ids
+Anyone who can reach the hub can spend the public sub-path's limits (per address, and per module); logins then fail
+closed (`receiver_offline`). The module's 500 pending pairings can no longer be held (SR3 L3): at the cap a new one
+makes the oldest unbound one expire, and a refresh does not make a pending pairing younger, so pairings nobody enters
+never block new ones. A flood can still push out a person's pending pairing before they enter its code: it takes 500
+new pending pairings in that time (some 17 addresses at the hub's 30 calls a minute for a code entered within a
+minute); the Mac then shows the pairing expired and the person presses Connect again. A bound pairing is never pushed
+out. Accepted: no value is exposed. Inside the module (L4): `vault_wait` and held polls sleep until the person's state
+changes or a timeout is due, never reload it on a clock; at most 4 `vault_wait` calls of one person are held at once;
+a call that has neither a known receiver's capability nor its signature is refused before any store read; `pair_wait`
+looks its pairing up before it keeps anything in memory, and the limiter's keys and `pair_wait`'s last answers are
+swept once a minute, so calls from keys nobody paired leave nothing behind. Anyone on the path (hub, Cloudflare) sees receiver ids
 and capabilities and can make the person's phone show a "forged call" alert at most once an hour per receiver. A
 `vaultd` that crash-loops through more than 6 starts within 10 minutes is refused (`rate_limited`) until its earlier
 instances age out; it is not revoked. An assistant of the person (or one misled by a page) can spend the person's
@@ -445,10 +497,13 @@ this residual stated, as now.
 - A malicious agent with a shell (or any program running as the person): the logins the person approves for it
   (4.19).
 - The session after a login, until the agent logs out.
-- A person who approves a request they did not start, or a pairing they did not start (the phone checks the code they
-  entered on it; a form sent from the web leaves a fingerprint to compare by eye).
-- A vault or hub compromised during a pairing: it can pair a receiver with a phone key of its own (4.4, 4.5, D7):
-  no value of the person's, and the real phone is refused, visibly.
+- A person who approves a request they did not start, or a pairing they did not start: the phone approves a pairing
+  only when its key matches the code the person scanned or typed on that phone, but a stranger's QR the person scans
+  matches too (QR-jacking, 4.13).
+- A vault or hub compromised during a pairing: it can pair a receiver with a phone key of its own (4.4, 4.5, D7), and
+  then log that Mac's agents into accounts it controls without a prompt on the phone; no value of the person's, and
+  the real phone is refused, visibly.
+- After a login is handed over, what the site keeps in page memory (4.2, §1).
 - Cross-origin login iframes in the Paseo browser (filled by the stage-4 server browser only).
 - Metadata in vault: which sites, which receiver, when.
 - Sites that need a one-time code: the person gives it (no seed is stored).

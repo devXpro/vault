@@ -39,6 +39,22 @@
   `vault.status`, `vault.pair {hub}`, `vault.pair_cancel`, `vault.unpair`, `vault.install_clt`, `vault.rebuild`. It
   needs the `vaultd` of this release (pairing v2, `--parent-watch`) and Paseo 0.20.3 or later. A pairing that ended
   because vault's answer did not check out (`pair_invalid`) has its own sentence too.
+- **Pending pairings never block (SR3 L3).** At the cap of 500, a new `pair_start` makes the oldest unbound pending
+  pairing expire (its `pair_wait` answers `expired`) instead of being refused; only 500 bound ones refuse a new one. A
+  refresh no longer keeps a pending pairing young. `pair_wait` looks its pairing up before it keeps anything in memory,
+  drops its waiter when it returns, and the limiter's keys are swept once a minute, so calls from unknown keys leave
+  nothing behind. The store gains `Pairing.Created` and `ExpireOldestPairing`.
+- **`pair_wait` answers a change at once.** It holds only while the status equals the one it last answered for that
+  code (kept in memory for 2 minutes; `waiting` without one), so a code entered before the first `pair_wait` or between
+  two calls shows "Confirm on your iPhone" on the Mac at once instead of after up to 25 s.
+- **An unanswered login ends at one moment for the assistant (SR3 L1).** A pick now expires 5 minutes after the
+  request's creation; a direct login nobody answers is held until then (`vault_wait` answers `waiting`, its target
+  stays busy), so the time to `expired` no longer tells whether an alias or a site names a login. The person's screen
+  shows the expiry at once.
+- **THREATS** follows the SR3 review: the phone approves a pairing only on a machine match (no comparison by eye),
+  what a hub or vault lying during a pairing can still do through D7, the hand-over's page memory (goal 1's limit
+  after a hand-over) and back-forward cache, whose phone paired a Mac, and QR-jacking ("only scan your own Mac's
+  code").
 ### vaultd
 
 - **Pairing v2.** `vaultd pair --hub URL` (or the plugin's Connect) shows a code, the new identity key's fingerprint,
