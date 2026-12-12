@@ -2,6 +2,58 @@
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-12
+
+Update the module first, then the Paseo plugin to 1.1.1 (it rebuilds `vaultd`: macOS asks once for the Keychain item,
+click Always Allow). A v1.1.1 `vaultd` still works with a v1.1.0 module: it reports the new outcomes as the nearest
+ones that module knows.
+
+- **Fix: a login-only step is no longer reported as a login.** When a site asks for the login first and the password on
+  a later step, and the login step did not go through, `vaultd` reported `done` ("Logged in") although the site stayed
+  on the login step and no password was ever sent. `done` now means the password was sent and the site no longer asks
+  for it.
+- **`vaultd` fills like a password manager.** Each field gets what a password manager's autofill sends (click, focus,
+  key events, the whole value through the native setter, key events, an `insertReplacementText` input event, change,
+  blur), so a site whose controlled inputs compute their state from such events (a React form with an input mask, as
+  a real bank's login step has) takes the value. No event carries a character of a value.
+- **The value must take, and the form is sent the way a person sends it.** About 150 ms after the fill every filled
+  field must still hold a value, and a submit control that is disabled gets up to 2 s to become enabled; otherwise
+  nothing is sent (`not_accepted`). The form is sent by clicking its submit control (a form whose only button is
+  `type=button` included), `requestSubmit` only when it has none; the destination and method checks stay.
+- **Both steps watched from outside the page.** After every round `vaultd` watches the page for up to 15 s: a password
+  field that appears after the login step gets the second round, a one-time-code field is `needs_code`, an error
+  mark (`aria-invalid`) or a login field that stays is `login_rejected` (the password was never sent), a login step
+  after which the site asks for nothing is `login_sent` (an e-mail link, a confirmation in an app; the tab is handed
+  over). After the password round, a password field (or the filled login field) still shown, an error mark or a new
+  page asking again is `rejected`; the site no longer asking is `done` at once only after a navigation or a route
+  change, else after 5 s of the same page. A filled login field never counts as a one-time-code field. Before round 1
+  it waits for the page to finish loading. The fill may take 45 s (was 30 s); the module waits 75 s for its report
+  (was 60 s).
+- **The password goes out once, and only to a password step.** Whether a round fills a password is decided when the
+  page is armed: a login-only round's encrypted file no longer carries the password at all, and no round follows a
+  password round.
+- **No tab with the password in its URL.** Before a hand-over `vaultd` checks the tab's URL; one that carries the
+  password (a page that sent its form by GET with its own script) is closed instead (`no_login_form`, `form_method`).
+- **Honest refusals.** A click that toggled the password's visibility instead of sending (`wrong_control`) and a form
+  the browser would refuse as invalid (`form_invalid`) end `not_accepted`, nothing sent. A control next to a field (a
+  show-password or clear button) is never taken for the submit control.
+- **Harder to hook.** The page function calls every builtin it uses through natives it checked when armed (the value
+  path included: decoding, base64, the promises it awaits) and strips the value copies right after the click. It
+  stays a speed bump against a page that knows the code (THREATS 4.2).
+- A v1.1.0 `vaultd` reporting a login-only round as `done` (detail `login_only`) is shown as `login_sent`.
+- **Three new outcomes** (module and receiver API): `not_accepted`, `login_rejected`, `login_sent`, with their
+  `vault_wait` sentences and screen words in the 14 languages; a `login_sent` report may carry the handed-over `tab`.
+  The `rejected` sentence now says the password was sent and that nothing more was tried, so retries cannot lock the
+  account; the `done` sentence with a tab says the password was sent and asks the agent to check the page (some banks
+  still wait for a confirmation in their app).
+- **The clear removes value copies.** After every fill the emptying also removes, from the fields it empties, the
+  `value` attribute (React mirrors a controlled input's value there) and the `data-*` attributes (input-mask helpers
+  keep the previous value there), and empties a field once more without events when the page put a value back.
+- **Report fallback.** When a module from before v1.1.1 refuses a new outcome as invalid, `vaultd` sends the report once
+  more with the nearest outcome it knows (`not_accepted` and `login_rejected` as `rejected`, `login_sent` as
+  `needs_code` with its tab) and the real one as the detail.
+- **Paseo plugin 1.1.1:** words for the three outcomes in the recent logins.
+
 ## [1.1.0] - 2026-12-12
 
 Needs family-hub v1.12.0 (the hub refuses this manifest before it) and the Family Hub iPhone app 0.8.0 to pair.
