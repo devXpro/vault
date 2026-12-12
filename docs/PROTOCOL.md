@@ -933,9 +933,11 @@ Nothing else of `vaultd` is written to disk: no envelopes, no short-lived keys, 
   until the phone approves (paired), denies (`pair_denied`) or the code lapses (`pair_expired`). Ctrl-C cancels. The
   code is never typed on the Mac. When a daemon runs, the pairing runs in it through its control socket; otherwise in
   this process (keychain mode). A restart during a pairing loses it (back to unpaired).
-- `vaultd run [--parent-watch] [--backend paseo] [--paseo http://127.0.0.1:6767]`: the daemon. `--parent-watch`
-  (child mode, the Paseo plugin): it exits cleanly when its stdin reaches its end, so it never outlives the plugin
-  holding the pipe. In memory mode: `--state <dir>` for the state and the ticket; the first start pairs with the hub in
+- `vaultd run [--parent-watch] [--backend paseo] [--paseo http://127.0.0.1:6767] [--paseo-home <dir>]`: the daemon.
+  `--parent-watch` (child mode, the Paseo plugin): it exits cleanly when its stdin reaches its end, so it never
+  outlives the plugin holding the pipe. `--paseo-home` (v1.1.2): Paseo's home directory, an absolute path, where the
+  Paseo daemon keeps its local credential (§9.6); default `$PASEO_HOME` when it is an absolute path, else
+  `$HOME/.paseo`. Only the Paseo backend uses it. In memory mode: `--state <dir>` for the state and the ticket; the first start pairs with the hub in
   `VAULTD_HUB` and writes the code to its log and its status (stage 4: the browser module shows it); later starts
   re-pair with the ticket, without any wait.
 - `vaultd status`: asks the running daemon over the control socket and prints its status (below).
@@ -988,10 +990,10 @@ The status, the plugin's only view of `vaultd` (nothing secret):
   module; drawn by `rsc.io/qr`, vendored); `phase` is `scan` until a person entered the code, then `confirm` while the
   phone asks them.
 - `last_error`: `store`, `keychain_denied` (macOS refused the Keychain), `device_changed` (§9.5), `revoked`,
-  `unreachable`, `rate_limited`, `paseo_unavailable` (the last fill found Paseo down), `pair_expired`, `pair_denied`,
-  `pair_invalid` (vault's paired answer did not check out), `poll_superseded` (§8.5); `""` for none. A working poll
-  clears the passing ones; `device_changed` stays until the next pairing, `paseo_unavailable` until a fill reaches
-  Paseo again.
+  `unreachable`, `rate_limited`, `paseo_unavailable` (the last fill found Paseo down), `paseo_auth` (v1.1.2: Paseo
+  refused the last fill's calls, §9.6), `pair_expired`, `pair_denied`, `pair_invalid` (vault's paired answer did not
+  check out), `poll_superseded` (§8.5); `""` for none. A working poll clears the passing ones; `device_changed` stays
+  until the next pairing, `paseo_unavailable` and `paseo_auth` until a fill reaches Paseo again.
 - `recent`: the last 10 fills: request id, outcome, time, and `alias`, the record's alias the opened envelope named
   (or its site's host; `""` when it did not open).
 
@@ -1107,6 +1109,32 @@ the page gets them from the file. **It never fills in the agent's own tab** (SR2
 fill, which no window of the agent's pages holds a reference to. After a login that went on (`done`, `needs_code`,
 `login_sent`) that tab is handed to the agent and the agent's login tab is closed, because a site that keeps its
 session in one tab (a bank) loses it when the login happens in one tab and another is then reloaded.
+
+**Authentication (v1.1.2).** Up to Paseo 0.20.3 any local process could call `/mcp/agents` with `?callerAgentId=`
+alone and act as that agent. Paseo 0.21 authenticates every call to it and fails closed: a caller is an agent by the
+capability token Paseo injects into that agent, or the owner by the daemon's **local credential** (an owner caller
+still names the agent with `?callerAgentId=`), or the owner by the daemon password; anything else is answered
+`401 {"error":"Unauthorized"}` (and a token that names another agent than `callerAgentId`, `403`). The local
+credential is the file `<Paseo's home>/local-credential` (`$PASEO_HOME`, by default `~/.paseo`), mode `0600`, one line
+of 43 base64url characters; Paseo writes a new one at every start of its daemon and deletes it when the daemon stops.
+`vaultd` (`--paseo-home`, §9.2):
+
+- reads it **before each fill**: `lstat` first, and only a regular file (not a link) owned by the user `vaultd` runs as,
+  of at most 128 bytes, opened without following a link and checked to be the same file; its content without
+  surrounding white space must match `^[A-Za-z0-9_-]{43}$`. Anything else is no credential;
+- with a credential, sends `Authorization: Bearer <credential>` with every call of that fill, with `?callerAgentId=` as
+  before: it still acts as the agent the target names, as an owner caller of Paseo. Without one, the calls go without
+  the header, as Paseo 0.20 takes them;
+- keeps it only in that fill's client and drops it when the fill returns: it is read again for the next fill, so a
+  Paseo restart between fills costs nothing. It is never logged, never in an error text, a detail code, a report or
+  the status, and sent only to the loopback address `vaultd` already requires.
+
+HTTP `401` or `403` from Paseo is an error of its own kind. A fill in which Paseo refused a call before any value could
+reach the page (before the drop file was uploaded) ends `backend_unavailable` with detail **`paseo_auth`**, whatever
+the step; a refused upload too. After the upload a refused call ends as its step makes Paseo's failures end
+(`backend_unavailable`/`paseo_auth` where a failed call is `backend_unavailable`, a `timeout` where the page may have
+sent a value, or the watch's last reading), and nothing is handed over while the clear cannot run. `last_error` then
+says `paseo_auth` (§9.2).
 
 It fills like a password manager fills a field the person picked (v1.1.1): a real bank's login field (a React 16
 controlled input) ignored a bare value plus `input`/`change` and reset itself, because the page computes its new value
@@ -1288,8 +1316,8 @@ Timings (`paseo.Backend`, tests shorten them): `PageWait` 10 s, `Watch` 15 s, `R
 probe every 2 Steps, the quiet before round 1 2 Steps, the watch's start 4 Steps), `UploadWait` 3 s; `MaxFill` 45 s.
 
 `vaultd` reaches only a loopback address. When Paseo is not running, or its tools answer errors, the outcome is
-`backend_unavailable`, with no fallback. When the Paseo daemon gets a password (THREATS 4.19, R2), `vaultd`
-needs a bearer token for this endpoint (§13).
+`backend_unavailable`, with no fallback. A Paseo 0.21 daemon password does not stop `vaultd`: Paseo checks the local
+credential first, and it makes `vaultd` an owner caller either way (THREATS 4.19).
 
 Cross-origin login iframes are invisible to the Paseo browser: they end as `no_login_form` (stage 4's server browser
 covers them).
@@ -1325,7 +1353,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
 | `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
-| `backend_unavailable` | Paseo (or the browser module) did not answer, could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
+| `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: no or a stale local credential), could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved) | maybe | closed | `failed` |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values | no | closed | `failed` |
 
@@ -1342,8 +1370,9 @@ original outcome as `detail`.
 changes, request ids, outcome codes, kids, fingerprints (the identity key's and the pinned phone's, as the status
 shows them), and the pairing code (pairing v2: the public fingerprint of
 the pending identity key, which memory mode can only show there). Never: values, the capability, the ticket, private
-keys, envelope bytes, file contents, page URLs or origins, the function text of a fill. DEBUG adds step names and
-timings, under the same rule. vault logs the same way (request ids, receiver ids, outcome codes; no aliases or sites at INFO).
+keys, envelope bytes, file contents, page URLs or origins, the function text of a fill, Paseo's local credential.
+DEBUG adds step names and timings, under the same rule; the Paseo backend's `paseo fill ended` line says how the fill
+authenticated (`auth=local_credential` or `auth=none`, v1.1.2), never with what. vault logs the same way (request ids, receiver ids, outcome codes; no aliases or sites at INFO).
 
 **The report fallback** (vaultd v1.1.1 with a vault from before it): when vault answers `invalid` to a report whose
 outcome is `not_accepted`, `login_rejected` or `login_sent`, `vaultd` sends it once more at once with the nearest
@@ -1375,8 +1404,9 @@ sees a value, never talks to the hub: it builds and runs `vaultd`, shows its sta
    - The states: `checking`, `downloading_go`, `building`, `needs_clt`, `failed` (with a reason: `no_checkout`,
      `unsupported_arch`, `go_download`, `go_checksum`, `build`, `sign`, `io`), `ready`.
    A new ad hoc signature makes macOS ask once more for the Keychain item after each update (Always Allow; D1).
-2. **Child** (`server/supervisor.ts`). `vaultd run --backend paseo --paseo <Paseo's loopback address> --parent-watch
-   [--socket $VAULTD_SOCKET]`, its stdin a pipe the plugin holds (C5: `vaultd` exits at EOF, so it never outlives
+2. **Child** (`server/supervisor.ts`). `vaultd run --backend paseo --paseo <Paseo's loopback address> --paseo-home
+   <Paseo's home> --parent-watch [--socket $VAULTD_SOCKET]` (`--paseo-home` v1.1.2: `$PASEO_HOME` of Paseo's
+   environment when it is absolute, else `<home>/.paseo`), its stdin a pipe the plugin holds (C5: `vaultd` exits at EOF, so it never outlives
    Paseo), its output in `~/Library/Logs/vaultd/vaultd.log`, its environment only `HOME`, a system `PATH`, `USER`,
    `LOGNAME`, `TMPDIR` and `LANG`. It is started again after 1, 2, 5, 10, 30, then 60 s when it exits, and at once
    after a build made a new binary. A `vaultd` that already answers on the control socket (an old LaunchAgent, a
@@ -1391,7 +1421,7 @@ sees a value, never talks to the hub: it builds and runs `vaultd`, shows its sta
      (`unpair`) and the details (fingerprint, versions, log path). `device_changed` shows **Pair again** (unpair, then
      Connect).
    - A problem (`last_error`: `store`, `keychain_denied`, `device_changed`, `revoked`, `unreachable`,
-     `paseo_unavailable`, `pair_expired`, `pair_denied`, `pair_invalid`, `poll_superseded`, `rate_limited`) is one
+     `paseo_unavailable`, `paseo_auth`, `pair_expired`, `pair_denied`, `pair_invalid`, `poll_superseded`, `rate_limited`) is one
      sentence with its fix.
    There are no name, code or phone-key fields: the name comes from the computer's name (D6) and the phone is pinned
    at the pairing (D7).
@@ -1516,7 +1546,10 @@ LaunchAgent, pairing by QR and by code, and a first login with no extra question
    target and the agent's title reaching the phone's confirmation), and its screen in the real app: the QR image (a
    `data:` URI) on the desktop and the mobile client, a row with only an error, the "● Online" trailing text, the
    countdown, and the en, ru and uk texts.
-8. When the Paseo daemon gets a password (THREATS 4.19): how `vaultd` gets a token for the agent MCP endpoint.
+8. Paseo 0.21 (v1.1.2): a fill works with the local credential (`auth=local_credential` in the debug log); a fill
+   after a restart of Paseo reads its new credential and works; with Paseo stopped the fill ends
+   `backend_unavailable`/`list_tabs` (`paseo_unavailable`); a `vaultd` given an empty `--paseo-home` ends `paseo_auth`;
+   with a Paseo daemon password set, fills still work.
 9. The real app and the alias (§4.2, §4.3, §7.2): the add form sends with the Short name empty, and the app leaves an
    empty text field out of the bundle (the confirmation then expects the site only and the sheet shows `site` alone
    under "Checked"); a first login saved this way, then a second for the same site: the second form is refused
