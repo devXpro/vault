@@ -10,7 +10,7 @@ import { PLUGIN_VERSION } from "../shared/version";
 import { Builder, type BuilderDeps } from "./builder";
 import { answers } from "./control";
 import { execFile, type Exec } from "./exec";
-import { pathsFor, readPaseoConfig, type Paths } from "./paths";
+import { paseoHome, pathsFor, readPaseoConfig, type Paths } from "./paths";
 import { Supervisor, type ChildLike, type SupervisorDeps } from "./supervisor";
 
 const MAX_LOG = 10 * 1024 * 1024;
@@ -158,7 +158,17 @@ export class Runtime implements RuntimeApi {
     const bin = this.builder.binary;
     fs.accessSync(bin, fs.constants.X_OK);
     const { paseo } = await readPaseoConfig(this.deps.home, this.deps.env);
-    const args = ["run", "--backend", "paseo", "--paseo", paseo, "--parent-watch"];
+    // vaultd reads Paseo's local credential from its home itself; the child's environment carries nothing of Paseo's.
+    const args = [
+      "run",
+      "--backend",
+      "paseo",
+      "--paseo",
+      paseo,
+      "--paseo-home",
+      paseoHome(this.deps.home, this.deps.env),
+      "--parent-watch",
+    ];
     if (this.socket !== path.join(this.paths.support, "control.sock")) args.push("--socket", this.socket);
     fs.mkdirSync(this.paths.logs, { recursive: true, mode: 0o700 });
     try {

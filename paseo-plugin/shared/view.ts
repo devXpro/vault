@@ -10,6 +10,7 @@ export const PROBLEMS = [
   "revoked",
   "unreachable",
   "paseo_unavailable",
+  "paseo_auth",
   "pair_expired",
   "pair_denied",
   "pair_invalid",

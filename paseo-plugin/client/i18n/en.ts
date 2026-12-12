@@ -13,7 +13,7 @@ export const en = {
     buildLog: "Build log: {{path}}",
   },
   fail: {
-    no_checkout: "the plugin is not inside a checkout of the vault repository. Install it from the repository.",
+    no_checkout: "The plugin's files were not found. Reload the plugin.",
     unsupported_arch: "this Mac's processor has no official Go download. Install Go, then retry.",
     go_download: "Go could not be downloaded. Check the internet connection.",
     go_checksum: "the Go download did not match its checksum.",
@@ -78,6 +78,7 @@ export const en = {
     revoked: "The vault removed this Mac. Connect again.",
     unreachable: "The hub cannot be reached. vaultd keeps trying.",
     paseo_unavailable: "vaultd cannot reach Paseo's browser. Check that Paseo is running.",
+    paseo_auth: "Paseo did not let vaultd into its browser. Update the Vault plugin, then restart Paseo.",
     pair_expired: "The code expired before it was scanned. Press Connect for a new one.",
     pair_denied: "The pairing was declined on the iPhone. Press Connect to try again.",
     pair_invalid: "The hub's answer to the pairing did not check out, so this Mac is not paired. Press Connect to try again.",

@@ -23,6 +23,19 @@ const ARCHIVE = Buffer.from("not really a tarball");
 const ARCHIVE_SHA = createHash("sha256").update(ARCHIVE).digest("hex");
 const DIST: GoDist = { version: "go1.27.5", base: "https://go.example.com/dl/", sha256: { arm64: ARCHIVE_SHA } };
 
+/** A pause that does not wait; the pauses it was asked for are kept. */
+function fakeSleep(onSleep: () => void = () => undefined) {
+  const slept: number[] = [];
+  return {
+    slept,
+    sleep: (ms: number): Promise<void> => {
+      slept.push(ms);
+      onSleep();
+      return Promise.resolve();
+    },
+  };
+}
+
 function builder(exec: Exec, opts: { pathEnv?: string; fetch?: ReturnType<typeof fakeFetch>["fetch"]; root?: string } = {}) {
   return new Builder({
     home,
@@ -33,6 +46,7 @@ function builder(exec: Exec, opts: { pathEnv?: string; fetch?: ReturnType<typeof
     exec,
     fetch: opts.fetch ?? fakeFetch(null).fetch,
     goDist: DIST,
+    sleep: fakeSleep().sleep,
   });
 }
 
@@ -119,6 +133,99 @@ describe("the builder", () => {
     expect(r.prepare).toMatchObject({ state: "failed", reason: "no_checkout" });
     expect(calls).toEqual([]);
     expect((await builder(exec, { root: "" }).ensure()).prepare.reason).toBe("no_checkout");
+  });
+
+  it("waits for a plugin update: a missing checkout is looked for again every 500 ms for 10 s, then no_checkout", async () => {
+    const { exec, calls } = fakeExec();
+    const s = fakeSleep();
+    const gone = path.join(home, "src", "old-vault");
+    let reads = 0;
+    const b = new Builder({
+      home,
+      arch: "arm64",
+      pathEnv: "",
+      version: PLUGIN_VERSION,
+      checkoutRoot: () => {
+        reads++;
+        return Promise.resolve(gone);
+      },
+      exec,
+      fetch: fakeFetch(null).fetch,
+      sleep: s.sleep,
+    });
+    const r = await b.ensure();
+    expect(r.prepare).toMatchObject({ state: "failed", reason: "no_checkout" });
+    expect(reads).toBe(21);
+    expect(s.slept).toEqual(Array<number>(20).fill(500));
+    expect(calls).toEqual([]);
+  });
+
+  it("plays the update race: the config names a directory that disappears, then the new one", async () => {
+    const { root } = checkout(home);
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const pathEnv = goOnPath(home, "go version go1.26.2 darwin/arm64", f.box);
+    // Paseo's old checkout, still named by the config for the first reads, then deleted under the builder.
+    const old = path.join(home, "src", "old-vault");
+    fs.cpSync(root, old, { recursive: true });
+    let reads = 0;
+    const s = fakeSleep(() => {
+      // The new path is written to the config by the third pause.
+      if (s.slept.length === 3) reads = -1;
+    });
+    const b = new Builder({
+      home,
+      arch: "arm64",
+      pathEnv,
+      version: PLUGIN_VERSION,
+      checkoutRoot: () => {
+        if (reads === 0) {
+          reads = 1;
+          fs.rmSync(old, { recursive: true, force: true }); // Paseo deletes it after the builder named it
+          return Promise.resolve(old);
+        }
+        return Promise.resolve(reads === -1 ? root : old);
+      },
+      exec: f.exec,
+      fetch: fakeFetch(null).fetch,
+      sleep: s.sleep,
+    });
+    const r = await b.ensure();
+    expect(r).toEqual({ prepare: { state: "ready", detail: "" }, built: true });
+    expect(s.slept).toEqual([500, 500, 500]);
+    expect(fs.readFileSync(path.join(home, "Library", "Logs", "vaultd", "build.log"), "utf8")).not.toContain("error:");
+  });
+
+  it("looks again when the sources vanish while they are hashed, and never says io for it", async () => {
+    const { root } = checkout(home);
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const pathEnv = goOnPath(home, "go version go1.26.2 darwin/arm64", f.box);
+    const unreadable = path.join(root, "internal", "wire", "wire.go");
+    // A source file that goes away between the directory listing and the read: ENOENT from the digest, once.
+    const fsp = (await import("node:fs/promises")).default;
+    const realReadFile = fsp.readFile.bind(fsp) as (...a: unknown[]) => Promise<unknown>;
+    let hits = 0;
+    const spy = vi.spyOn(fsp, "readFile").mockImplementation(((p: unknown, ...rest: unknown[]) => {
+      if (p === unreadable && hits++ === 0) return Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" }));
+      return realReadFile(p, ...rest);
+    }) as typeof fsp.readFile);
+    try {
+      const s = fakeSleep();
+      const b = new Builder({
+        home,
+        arch: "arm64",
+        pathEnv,
+        version: PLUGIN_VERSION,
+        checkoutRoot: () => Promise.resolve(root),
+        exec: f.exec,
+        fetch: fakeFetch(null).fetch,
+        sleep: s.sleep,
+      });
+      const r = await b.ensure();
+      expect(r.prepare).toEqual({ state: "ready", detail: "" });
+      expect(s.slept).toEqual([500]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("needs the Command Line Tools when xcode-select has none, or the directory has no clang", async () => {

@@ -69,7 +69,7 @@ export type FailReason =
   | "io";
 
 const FAIL_DETAIL: Record<FailReason, string> = {
-  no_checkout: "The plugin is not inside a checkout of the vault repository.",
+  no_checkout: "The plugin's files were not found.",
   unsupported_arch: "This Mac's processor has no official Go download.",
   go_download: "Go could not be downloaded.",
   go_checksum: "The Go download did not match its checksum.",
@@ -91,6 +91,10 @@ export interface BuilderDeps {
   exec: Exec;
   fetch: (url: string, init: { signal: AbortSignal }) => Promise<Response>;
   goDist?: GoDist;
+  /** Pauses between looks for the checkout; tests replace it. */
+  sleep?: (ms: number) => Promise<void>;
+  /** How long the builder keeps looking for a missing checkout (default 10 s). */
+  checkoutWaitMs?: number;
   /** State changes, for the plugin's log. */
   log?: (line: string) => void;
 }
@@ -117,6 +121,10 @@ export function goVersionOf(output: string): [number, number] | null {
   const m = /\bgo version go(\d+)\.(\d+)/.exec(output);
   return m ? [Number(m[1]), Number(m[2])] : null;
 }
+
+/** `paseo plugin update` restarts the plugin before Paseo writes the new checkout's path: the builder waits for it. */
+const CHECKOUT_RETRY_MS = 500;
+const CHECKOUT_WAIT_MS = 10_000;
 
 /** The checkout root is usable: go.mod names the vault module and cmd/vaultd exists. */
 export async function isVaultCheckout(root: string): Promise<boolean> {
@@ -207,10 +215,7 @@ export class Builder {
   }
 
   private async steps(): Promise<EnsureResult> {
-    const root = await this.deps.checkoutRoot();
-    if (!(await isVaultCheckout(root))) throw new Failure("no_checkout");
-    this.note(`checkout ${root}`);
-    const digest = await sourceDigest(root, this.deps.version);
+    const { root, digest } = await this.locate();
     if (await this.upToDate(digest)) {
       this.set("ready", "");
       return { prepare: this.current, built: false };
@@ -225,6 +230,31 @@ export class Builder {
     await this.build(root, go, tools, digest);
     this.set("ready", "");
     return { prepare: this.current, built: true };
+  }
+
+  /**
+   * The checkout root and its source digest. A path that is not a vault checkout, or sources that vanish while they
+   * are hashed, mean Paseo is replacing the checkout (a plugin update): re-read Paseo's config and look again every
+   * 500 ms for up to 10 s, then `no_checkout`. A missing checkout is never an `io` failure.
+   */
+  private async locate(): Promise<{ root: string; digest: string }> {
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const tries = Math.floor((this.deps.checkoutWaitMs ?? CHECKOUT_WAIT_MS) / CHECKOUT_RETRY_MS) + 1;
+    for (let i = 0; i < tries; i++) {
+      if (i > 0) await sleep(CHECKOUT_RETRY_MS);
+      const root = await this.deps.checkoutRoot();
+      if (!(await isVaultCheckout(root))) continue;
+      try {
+        const digest = await sourceDigest(root, this.deps.version);
+        // The digest counts a vanished root as empty: it must still be there once the sources were read.
+        if (!(await isVaultCheckout(root))) continue;
+        this.note(`checkout ${root}`);
+        return { root, digest };
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+    }
+    throw new Failure("no_checkout");
   }
 
   private async upToDate(digest: string): Promise<boolean> {

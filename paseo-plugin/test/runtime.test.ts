@@ -6,7 +6,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { contributeWith } from "../index.server";
 import { createHandlers } from "../server/rpc";
 import { Runtime, type RuntimeDeps } from "../server/runtime";
-import { checkout, commandLineTools, fakeExec, fakeFetch, FakeChild, goOnPath, paseoConfig, scratch, until } from "./fakes";
+import { checkout, commandLineTools, fakeExec, fakeFetch, FakeChild, goOnPath, paseoConfig, scratch, until, write } from "./fakes";
 
 let home: string;
 let sockDir: string;
@@ -95,6 +95,8 @@ describe("the runtime", () => {
       "paseo",
       "--paseo",
       "http://127.0.0.1:7777",
+      "--paseo-home",
+      path.join(home, ".paseo"),
       "--parent-watch",
       "--socket",
       path.join(sockDir, "c.sock"),
@@ -103,6 +105,30 @@ describe("the runtime", () => {
     expect(JSON.stringify(s?.env)).not.toContain("MARKER");
     expect(fs.statSync(path.join(home, "Library", "Logs", "vaultd", "vaultd.log")).mode & 0o777).toBe(0o600);
     expect(runtime.childState({ running: false })).toBe("starting");
+  });
+
+  it("passes PASEO_HOME as --paseo-home when it is absolute, and ignores a relative one", async () => {
+    for (const [paseoHomeEnv, want] of [
+      [path.join(home, "elsewhere"), path.join(home, "elsewhere")],
+      ["relative/paseo", path.join(home, ".paseo")],
+    ] as const) {
+      const { d, spawned, pluginDir } = deps();
+      const cfg = { plugins: { vault: { source: "directory", path: pluginDir } } };
+      // The config lives where Paseo's home is, so the plugin finds its checkout through the same helper.
+      write(path.join(want, "config.json"), JSON.stringify(cfg));
+      d.env.PASEO_HOME = paseoHomeEnv;
+      const r = new Runtime(d);
+      try {
+        await r.prepareAndRun();
+        await until(() => spawned.length === 1);
+        const args = spawned[0]?.args ?? [];
+        expect(args[args.indexOf("--paseo-home") + 1]).toBe(want);
+        // The child's environment stays minimal: no Paseo variable reaches it.
+        expect(Object.keys(spawned[0]?.env ?? {}).sort()).toEqual(["HOME", "PATH", "USER"]);
+      } finally {
+        await r.stop();
+      }
+    }
   });
 
   it("uses a vaultd that already answers on the socket and starts none", async () => {
