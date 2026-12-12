@@ -50,6 +50,10 @@ const DropDir = ".vaultd-drop"
 // DetailAgentTabOpen is the log detail code of a hand-over whose agent login tab could not be closed.
 const DetailAgentTabOpen = "agent_tab_open"
 
+// DetailAuth is the detail of a fill that ends backend_unavailable because Paseo refused vaultd's calls (HTTP 401 or
+// 403): no local credential, or not the one the running Paseo daemon wrote.
+const DetailAuth = "paseo_auth"
+
 var (
 	//go:embed js/arm.js
 	armJS string
@@ -79,6 +83,10 @@ type Backend struct {
 	http *http.Client
 	log  *slog.Logger
 	seq  atomic.Int64
+
+	// Home is Paseo's home directory (--paseo-home): before each fill the backend reads Paseo's local credential from
+	// it (CredentialFile) and sends it as a bearer token with every call of that fill. "" reads none.
+	Home string
 
 	// Timings; New sets the protocol's, tests shorten them.
 	PageWait time.Duration // the most to wait for a login field in vaultd's tab, and then for the page to be loaded
@@ -149,14 +157,28 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	f := &fill{b: b, c: &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq}, agentTab: m[2],
+	// Paseo 0.21 lets only an authenticated caller act as an agent: its local credential makes vaultd an owner caller
+	// that may name the agent. Without one the calls go as Paseo 0.20 takes them. The credential lives in this fill's
+	// client only.
+	c := &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq, token: localCredential(b.Home)}
+	auth := "none"
+	if c.token != "" {
+		auth = "local_credential"
+	}
+	f := &fill{b: b, c: c, agentTab: m[2],
 		origins: req.Origins, fields: req.Fields, loginURL: req.URL, mark: "data-vd-" + randHex(6), deadline: deadline}
 	res := f.run(ctx)
-	if ctx.Err() != nil && !handsOver(res.Outcome) {
+	switch {
+	case c.refused && !f.touched && !handsOver(res.Outcome):
+		// Paseo refused a call before any value could reach the page: whatever came of it, the cause is the access.
+		// (A refused call after that ends as its step makes it: paseo_auth where Paseo's failure is
+		// backend_unavailable, a timeout where a value may have gone out.)
+		res = result(backend.BackendUnavailable, DetailAuth)
+	case ctx.Err() != nil && !handsOver(res.Outcome):
 		res = result(backend.Timeout, "deadline")
 	}
 	f.finish(ctx, &res)
-	b.log.Debug("paseo fill ended", "outcome", string(res.Outcome), "detail", res.Detail)
+	b.log.Debug("paseo fill ended", "outcome", string(res.Outcome), "detail", res.Detail, "auth", auth)
 	return res
 }
 
@@ -326,6 +348,8 @@ func fail(err error, step string) backend.FillResult {
 		return result(backend.Timeout, step)
 	case "stale":
 		return result(backend.NoLoginForm, "stale_ref")
+	case "auth":
+		return result(backend.BackendUnavailable, DetailAuth)
 	default:
 		return result(backend.BackendUnavailable, step)
 	}
@@ -514,7 +538,7 @@ func (f *fill) round(ctx context.Context, round int) (afterPassword bool, res ba
 	for _, ref := range refs {
 		raw, err := f.eval(ctx, armJS, cfg, ref)
 		if err != nil {
-			if k := kindOf(err); k == "gone" || k == "unavailable" || k == "deadline" {
+			if k := kindOf(err); k == "gone" || k == "unavailable" || k == "deadline" || k == "auth" {
 				return false, fail(err, "arm"), false
 			}
 			continue

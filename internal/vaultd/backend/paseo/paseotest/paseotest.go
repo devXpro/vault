@@ -4,7 +4,8 @@
 // can be scripted as a sequence before the first round and after each round), decrypts the uploaded drop file with
 // the key of the armed function as the page would, and records every call so that tests can check that
 // no value ever travels in a tool argument and that nothing but a list, a reload and the close of the agent's login
-// tab (the hand-over after a login) touches the agent's tab.
+// tab (the hand-over after a login) touches the agent's tab. With Token set it authenticates every call as Paseo 0.21
+// does with its local credential.
 package paseotest
 
 import (
@@ -98,6 +99,15 @@ type Fake struct {
 	URLAfter string
 	// ListFailAfterSend makes browser_list_tabs answer a Paseo error once the page sent.
 	ListFailAfterSend bool
+	// Token, when set, is the running Paseo daemon's local credential (Paseo 0.21): a request without the header
+	// "Authorization: Bearer <Token>" is answered 401 {"error":"Unauthorized"} before anything else is looked at.
+	// Empty: Paseo 0.20, which takes any local caller.
+	Token string
+	// Forbid answers every request 403 (Paseo's answer to a caller whose agent token names another agent).
+	Forbid bool
+	// RefuseAfter, when above 0, answers 401 to every request after that many (Paseo restarted mid-fill with a new
+	// credential).
+	RefuseAfter int
 
 	agentGone bool // the agent's tab was closed
 	idx       int
@@ -109,6 +119,7 @@ type Fake struct {
 	slots     map[string]map[string]any
 
 	Calls        []Call
+	Auths        []string // the Authorization header of every request to /mcp/agents, refused ones included
 	Got          []Received
 	Cleared      int      // clear function runs
 	ClearMarks   []string // the mark each clear run was given
@@ -202,7 +213,17 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "down", http.StatusServiceUnavailable)
 		return
 	}
-	if r.URL.Path != "/mcp/agents" || r.URL.Query().Get("callerAgentId") != f.Agent {
+	if r.URL.Path != "/mcp/agents" {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if status, msg := f.authenticate(r.Header.Get("Authorization")); status != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, "{\"error\":%q}\n", msg)
+		return
+	}
+	if r.URL.Query().Get("callerAgentId") != f.Agent {
 		http.Error(w, "no such agent", http.StatusNotFound)
 		return
 	}
@@ -236,6 +257,22 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(data)
+}
+
+// authenticate records a request's Authorization header and answers the status of a refusal (0 when the request
+// may go on) and its error text.
+func (f *Fake) authenticate(header string) (int, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Auths = append(f.Auths, header)
+	switch {
+	case f.Forbid:
+		return http.StatusForbidden, "callerAgentId does not match token"
+	case f.RefuseAfter > 0 && len(f.Auths) > f.RefuseAfter,
+		f.Token != "" && header != "Bearer "+f.Token:
+		return http.StatusUnauthorized, "Unauthorized"
+	}
+	return 0, ""
 }
 
 var cfgRe = regexp.MustCompile(`const CFG = (\{.*?\});`)

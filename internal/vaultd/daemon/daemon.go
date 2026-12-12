@@ -72,6 +72,7 @@ const (
 	errUnreachable    = "unreachable"
 	errRateLimited    = "rate_limited"
 	errPaseo          = "paseo_unavailable"
+	errPaseoAuth      = "paseo_auth" // a fill ended backend_unavailable with this detail: Paseo refused vaultd
 	errSuperseded     = "poll_superseded"
 )
 
@@ -531,7 +532,7 @@ func (d *Daemon) busyOnly(events []wire.Event) bool {
 // clearTransient drops a last error a working poll disproves. d.mu is held.
 func (d *Daemon) clearTransient() {
 	switch d.lastError {
-	case errDeviceChanged, errPaseo:
+	case errDeviceChanged, errPaseo, errPaseoAuth:
 	default:
 		d.lastError = ""
 	}
@@ -803,9 +804,12 @@ func (d *Daemon) afterFill(req string) {
 	d.mu.Lock()
 	if dr := d.done[req]; dr != nil && d.backendFor(wire.BackendPaseo) != nil {
 		switch {
+		case dr.outcome == backend.BackendUnavailable && dr.detail == errPaseoAuth:
+			d.lastError = errPaseoAuth
 		case dr.outcome == backend.BackendUnavailable:
 			d.lastError = errPaseo
-		case d.lastError == errPaseo && dr.outcome != backend.EnvelopeInvalid && dr.outcome != backend.TargetGone:
+		case (d.lastError == errPaseo || d.lastError == errPaseoAuth) && dr.outcome != backend.EnvelopeInvalid &&
+			dr.outcome != backend.TargetGone:
 			d.lastError = ""
 		}
 	}

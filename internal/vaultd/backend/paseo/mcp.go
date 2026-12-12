@@ -11,8 +11,12 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
+	"syscall"
 )
 
 // maxAnswer bounds a tool answer (a snapshot of a large page).
@@ -20,7 +24,7 @@ const maxAnswer = 4 << 20
 
 // callError is a failed tool call, by kind only: the text of Paseo's errors is never logged (it may hold page text).
 type callError struct {
-	kind string // "unavailable", "gone", "stale", "tool"
+	kind string // "unavailable", "gone", "stale", "tool", "auth" (Paseo refused the caller: HTTP 401 or 403)
 	code string // Paseo's browser error code when it gave one
 }
 
@@ -62,12 +66,17 @@ type toolContext struct {
 }
 
 // mcpClient calls tools of Paseo's agent MCP endpoint as one agent: stateless JSON-RPC tools/call over HTTP POST,
-// the answer as JSON or as server-sent events.
+// the answer as JSON or as server-sent events. It lives for one fill.
 type mcpClient struct {
 	base  string // http://127.0.0.1:6767
 	http  *http.Client
 	agent string
 	seq   *atomic.Int64
+	// token is Paseo's local credential read for this fill ("" when there is none): every call carries it as a bearer
+	// token. It is never logged and never put in an error.
+	token string
+	// refused is set once Paseo refused a call as unauthorized or forbidden (HTTP 401 or 403).
+	refused bool
 }
 
 func (c *mcpClient) endpoint() string {
@@ -107,6 +116,9 @@ func (c *mcpClient) call(ctx context.Context, tool string, args map[string]any) 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", "2025-06-18")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -115,6 +127,10 @@ func (c *mcpClient) call(ctx context.Context, tool string, args map[string]any) 
 		return nil, &callError{kind: "unavailable"}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		c.refused = true
+		return nil, &callError{kind: "auth", code: fmt.Sprintf("http_%d", resp.StatusCode)}
+	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, &callError{kind: "gone", code: "http_404"}
 	}
@@ -219,4 +235,48 @@ func readRPC(resp *http.Response, id int64) (*rpcResponse, error) {
 		return nil, err
 	}
 	return nil, errors.New("no answer in the event stream")
+}
+
+// CredentialFile is the file in Paseo's home where the Paseo daemon (0.21 and later) keeps its local credential while
+// it runs: one line of 43 base64url characters, mode 0600, a new one at every start.
+const CredentialFile = "local-credential" //nolint:gosec // G101: a file name, not a credential
+
+// maxCredentialFile is the largest local credential file vaultd reads.
+const maxCredentialFile = 128
+
+var credentialRe = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+// localCredential reads Paseo's local credential from home ("" when there is none): a regular file (not a link) of
+// this user, at most maxCredentialFile bytes, whose content without surrounding white space has the credential's
+// form. Nothing of it is logged.
+func localCredential(home string) string {
+	if home == "" {
+		return ""
+	}
+	path := filepath.Join(home, CredentialFile)
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxCredentialFile || ownedByMe(fi) != nil {
+		return ""
+	}
+	// O_NOFOLLOW and the same-file check: a link or another file put there after the Lstat is not read; O_NONBLOCK:
+	// a pipe put there does not hang the fill.
+	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: Paseo's home, checked above
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = fh.Close() }()
+	if gi, err := fh.Stat(); err != nil || !os.SameFile(fi, gi) {
+		return ""
+	}
+	buf := make([]byte, maxCredentialFile+1)
+	defer clear(buf)
+	n, _ := io.ReadFull(fh, buf)
+	if n > maxCredentialFile {
+		return ""
+	}
+	token := strings.TrimSpace(string(buf[:n]))
+	if !credentialRe.MatchString(token) {
+		return ""
+	}
+	return token
 }

@@ -3,6 +3,8 @@ package paseo_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -897,5 +899,206 @@ func TestContextEndsDuringWatch(t *testing.T) {
 		}
 		noLeak(t, f)
 		f.Close()
+	}
+}
+
+// newCredential is a made-up local credential of Paseo's form: 32 random bytes, base64url, 43 characters.
+func newCredential(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// writeCredential writes Paseo's local credential file into home with content, as Paseo writes it (0600).
+func writeCredential(t *testing.T, home, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, paseo.CredentialFile), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// credentialBackend is a test backend for f with Paseo's home and a debug log captured in logs.
+func credentialBackend(t *testing.T, f *paseotest.Fake, home string, logs *bytes.Buffer) *paseo.Backend {
+	t.Helper()
+	b, err := paseo.New(f.Server.URL, slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shorten(b)
+	b.Home = home
+	return b
+}
+
+// checkAuths checks that Paseo got requests and that every one carried the Authorization header want ("" for none).
+func checkAuths(t *testing.T, f *paseotest.Fake, want string) {
+	t.Helper()
+	f.Lock()
+	defer f.Unlock()
+	if len(f.Auths) == 0 {
+		t.Fatal("no request reached Paseo")
+	}
+	for i, a := range f.Auths {
+		if a != want {
+			t.Fatalf("request %d carried another Authorization header (%d bytes, want %d)", i, len(a), len(want))
+		}
+	}
+}
+
+// Paseo 0.21: vaultd reads the local credential from Paseo's home before each fill and sends it with every call; a
+// missing, malformed or linked file sends none, and Paseo's refusal ends the fill backend_unavailable/paseo_auth.
+// The credential never reaches the log, the detail or a tool argument.
+func TestLocalCredential(t *testing.T) {
+	tok := newCredential(t)
+	stale := newCredential(t)
+	cases := []struct {
+		name   string
+		set    func(t *testing.T, home string)
+		want   backend.Outcome
+		detail string
+		header string // the Authorization header every call carries
+	}{
+		{"credential", func(t *testing.T, home string) { writeCredential(t, home, tok+"\n") },
+			backend.Done, "", "Bearer " + tok},
+		{"white space around it", func(t *testing.T, home string) { writeCredential(t, home, " \t"+tok+" \n\n") },
+			backend.Done, "", "Bearer " + tok},
+		{"no file", func(*testing.T, string) {}, backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"empty file", func(t *testing.T, home string) { writeCredential(t, home, "") },
+			backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"too short", func(t *testing.T, home string) { writeCredential(t, home, tok[:42]+"\n") },
+			backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"too long", func(t *testing.T, home string) { writeCredential(t, home, tok+"A\n") },
+			backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"not base64url", func(t *testing.T, home string) { writeCredential(t, home, tok[:42]+"+\n") },
+			backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"two lines", func(t *testing.T, home string) { writeCredential(t, home, tok+"\n"+tok+"\n") },
+			backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"file over 128 bytes", func(t *testing.T, home string) {
+			writeCredential(t, home, tok+"\n"+strings.Repeat(" ", 100))
+		}, backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"symlink", func(t *testing.T, home string) {
+			other := t.TempDir()
+			writeCredential(t, other, tok+"\n")
+			if err := os.Symlink(filepath.Join(other, paseo.CredentialFile),
+				filepath.Join(home, paseo.CredentialFile)); err != nil {
+				t.Fatal(err)
+			}
+		}, backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"directory", func(t *testing.T, home string) {
+			if err := os.Mkdir(filepath.Join(home, paseo.CredentialFile), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, backend.BackendUnavailable, paseo.DetailAuth, ""},
+		{"a stale credential", func(t *testing.T, home string) { writeCredential(t, home, stale+"\n") },
+			backend.BackendUnavailable, paseo.DetailAuth, "Bearer " + stale},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.Token = tok
+			home := t.TempDir()
+			c.set(t, home)
+			var logs bytes.Buffer
+			res := fill(t, credentialBackend(t, f, home, &logs), f.Target())
+			check(t, res, c.want, c.detail)
+			checkAuths(t, f, c.header)
+			if c.want != backend.Done {
+				f.Lock()
+				calls, opened := len(f.Calls), len(f.Opened)
+				f.Unlock()
+				if calls != 0 || opened != 0 {
+					t.Fatalf("a refused fill went on: %d calls, %d tabs", calls, opened)
+				}
+			}
+			if !strings.Contains(logs.String(), "paseo fill ended") {
+				t.Fatal("the log is not captured")
+			}
+			for _, s := range []string{tok, stale} {
+				if strings.Contains(logs.String(), s) || strings.Contains(res.Detail, s) {
+					t.Fatal("the credential leaked into the log or the detail")
+				}
+			}
+			noLeak(t, f)
+		})
+	}
+}
+
+// Paseo 0.20 takes any local caller: with a credential file left in Paseo's home the calls carry it and the fill
+// works; without one they go without a header, as before.
+func TestPaseo020(t *testing.T) {
+	tok := newCredential(t)
+	for _, withFile := range []bool{true, false} {
+		f := paseotest.New(t.TempDir())
+		home := t.TempDir()
+		want := ""
+		if withFile {
+			writeCredential(t, home, tok+"\n")
+			want = "Bearer " + tok
+		}
+		var logs bytes.Buffer
+		check(t, fill(t, credentialBackend(t, f, home, &logs), f.Target()), backend.Done, "")
+		checkAuths(t, f, want)
+		if strings.Contains(logs.String(), tok) {
+			t.Fatal("the credential leaked into the log")
+		}
+		noLeak(t, f)
+		f.Close()
+	}
+}
+
+// Paseo restarted mid-fill with a new credential: a refusal at any step before the drop file reached the page ends the
+// fill backend_unavailable/paseo_auth, whatever the step would have made of it; after that the page may have sent the
+// values, and the fill ends as its watch makes it (here a timeout, or done from the last reading), with no hand-over.
+// A 403 is a refusal too.
+func TestRefusedAtAnyStep(t *testing.T) {
+	tok := newCredential(t)
+	home := t.TempDir()
+	writeCredential(t, home, tok+"\n")
+	var logs bytes.Buffer
+
+	// A whole fill's requests: the steps before the outcome, then the clear, the URL check and the close of the
+	// agent's login tab.
+	f := paseotest.New(t.TempDir())
+	f.Token = tok
+	check(t, fill(t, credentialBackend(t, f, home, &logs), f.Target()), backend.Done, "")
+	f.Lock()
+	total := len(f.Auths)
+	f.Unlock()
+	f.Close()
+	const finishing = 3
+	if total <= finishing+1 {
+		t.Fatalf("a fill of %d requests", total)
+	}
+	for n := 1; n < total-finishing; n++ {
+		t.Run(fmt.Sprintf("after %d", n), func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.Token, f.RefuseAfter = tok, n
+			res := fill(t, credentialBackend(t, f, home, &logs), f.Target())
+			f.Lock()
+			uploaded := len(f.Uploaded)
+			f.Unlock()
+			switch {
+			case res.Tab != "":
+				t.Fatalf("a tab Paseo stopped answering for was handed over: %s/%s", res.Outcome, res.Detail)
+			case uploaded == 0:
+				check(t, res, backend.BackendUnavailable, paseo.DetailAuth)
+			case res.Outcome != backend.Timeout && res.Outcome != backend.Done:
+				// The page may have sent the password: never an outcome that says nothing went out.
+				t.Fatalf("after the upload: %s/%s", res.Outcome, res.Detail)
+			}
+			noLeak(t, f)
+		})
+	}
+
+	f = paseotest.New(t.TempDir())
+	defer f.Close()
+	f.Forbid = true
+	check(t, fill(t, credentialBackend(t, f, home, &logs), f.Target()), backend.BackendUnavailable, paseo.DetailAuth)
+	if strings.Contains(logs.String(), tok) {
+		t.Fatal("the credential leaked into the log")
 	}
 }

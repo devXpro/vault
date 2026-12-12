@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devXpro/vault/internal/vaultd/backend/paseo"
 	"github.com/devXpro/vault/internal/vaultd/vaulttest"
 )
 
@@ -180,6 +181,43 @@ func TestParentWatch(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "control.sock")); err == nil {
 		t.Fatal("socket left behind")
+	}
+}
+
+// --paseo-home: an absolute path, cleaned; by default $PASEO_HOME when it is absolute, else $HOME/.paseo; the Paseo
+// backend gets it.
+func TestPaseoHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	env := filepath.Join(t.TempDir(), "paseo-home")
+	for _, c := range []struct {
+		name, env, flag, want string
+	}{
+		{"PASEO_HOME", env, "", env},
+		{"PASEO_HOME not clean", env + "/sub/..", "", env},
+		{"PASEO_HOME relative", "paseo-home", "", filepath.Join(home, ".paseo")},
+		{"no PASEO_HOME", "", "", filepath.Join(home, ".paseo")},
+		{"the flag", env, home + "/other/../flagged", filepath.Join(home, "flagged")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("PASEO_HOME", c.env)
+			o := opts{mode: "keychain", paseoHome: c.flag, backends: "paseo", paseoURL: "http://127.0.0.1:6767"}
+			if err := o.resolve(); err != nil || o.paseoHome != c.want {
+				t.Fatalf("paseo home %q (%v), want %q", o.paseoHome, err, c.want)
+			}
+			bs, err := newBackends(&o, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b, ok := bs[0].(*paseo.Backend); !ok || b.Home != c.want {
+				t.Fatalf("the backend's home: %+v", bs[0])
+			}
+		})
+	}
+	var errb bytes.Buffer
+	if code := run(context.Background(), []string{"status", "--dir", shortDir(t), "--paseo-home", "relative/paseo"}, nil,
+		io.Discard, &errb); code != 2 || !strings.Contains(errb.String(), "--paseo-home must be an absolute path") {
+		t.Fatalf("a relative --paseo-home: %d %q", code, errb.String())
 	}
 }
 
