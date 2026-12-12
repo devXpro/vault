@@ -61,7 +61,7 @@ const BANK_SCRIPT = `
     return () => model;
   };
   const app = document.getElementById('app');
-  const fail = (f, text) => { f.setAttribute('aria-invalid', 'true');
+  const fail = (f, text) => { f.setAttribute('aria-invalid', 'true'); f.setAttribute('value', f.value);
     if (!document.getElementById('msg')) f.form.insertAdjacentHTML('beforeend', '<p id="msg" role="alert"></p>');
     document.getElementById('msg').textContent = text; };
   const login = document.getElementById('login');
@@ -123,7 +123,8 @@ const pages = {
   // the change handler computes the page's model value from that record and throws when there is none; then the field
   // is written back from the model (and mirrored into its value attribute), so a value set without a record is gone.
   // The submit handler posts the model with fetch; 8 digits lead to the password step, else the field is marked
-  // invalid. A correct password leads to a welcome text, a wrong one marks the field invalid.
+  // invalid. A correct password leads to a welcome text, a wrong one marks the field invalid (and, as a framework's
+  // commit does, mirrors its value into the value attribute again).
   '/bank': () => page(`<div id="app"><form id="step1"><input id="login" autocomplete="off">
     <button type="submit">Next</button></form></div><script>${BANK_SCRIPT}</script>`),
   // A login whose only button is type=button and logs in with fetch from its click handler.
@@ -168,7 +169,93 @@ const pages = {
       await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
       f.style.display = 'none';
       document.getElementById('app').insertAdjacentHTML('beforeend', '<p>Welcome</p>'); });</script>`),
+  // SR4 M1: a formless login in the MUI shape: a show-password toggle next to the password inside its wrapper, the real
+  // "Log in" button one level up (type=submit here, untyped on /mui-plain), which logs in with fetch.
+  '/mui': () => muiPage('type="submit"'),
+  '/mui-plain': () => muiPage(''),
+  // SR4 M1: a form whose only inner button is a show-password toggle; its submit control sits outside the form.
+  '/outside': () => page(`<form id="f" action="/submit" method="post"><input name="u" autocomplete="username">
+    <div class="pw"><input name="p" type="password"><button type="button" id="eye">Show</button></div></form>
+    <div class="footer"><button id="go">Log in</button></div><script>${TOGGLE}
+    document.getElementById('go').addEventListener('click', () => document.getElementById('f').requestSubmit());
+    </script>`),
+  // SR4 M1 fix 1: a formless login whose only button is a show-password toggle outside the field's wrapper; it flips
+  // the field's type in a microtask, as a framework's state update does. Clicking it sends nothing.
+  '/eye': () => page(`<div id="app"><input name="u" autocomplete="username"><input name="p" type="password">
+    <span><button type="button" id="eye">Show</button></span></div><script>
+    document.getElementById('eye').addEventListener('click', () => queueMicrotask(() => {
+      const p = document.querySelector('input[name=p]'); p.type = p.type === 'password' ? 'text' : 'password'; }));
+    </script>`),
+  // SR4 M2: a one-page login whose login is an 8-digit customer number marked up like a code field
+  // (inputmode=numeric, maxlength=8); the site answers 1.5 s after the login went out and marks the password invalid.
+  '/numeric': () => page(`<div id="app"><form id="f"><input name="u" inputmode="numeric" maxlength="8"
+    autocomplete="username"><input name="p" type="password"><button type="submit">Log in</button></form></div><script>
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target;
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      setTimeout(() => { f.p.setAttribute('aria-invalid', 'true');
+        f.insertAdjacentHTML('beforeend', '<p role="alert">Wrong password</p>'); }, 1500); });</script>`),
+  // SR4 M2: the same login as a slow two-step: the password step comes 2.5 s after the login was sent.
+  '/numeric-step': () => page(`<div id="app"><form id="f"><input name="u" inputmode="numeric" maxlength="8"
+    autocomplete="username"><button type="submit">Next</button></form></div><script>
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target;
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      setTimeout(() => { f.u.style.display = 'none';
+        f.insertAdjacentHTML('afterbegin', '<input name="p" type="password">'); }, 2500); });</script>`),
+  // SR4 L3: a classic login with a required field vaultd does not fill: the browser would refuse the form.
+  '/required': () => page(`<form action="/submit" method="post"><input name="u" autocomplete="username">
+    <input name="p" type="password"><input name="code" placeholder="Code from the picture" required>
+    <button type="submit">Sign in</button></form>`),
+  // A login-only step whose page adds a password field when the login field gets the focus (during the fill).
+  '/appear': () => page(`<div id="app"><form id="f"><input name="u" autocomplete="username">
+    <button type="submit">Next</button></form></div><script>
+    const f = document.getElementById('f');
+    f.u.addEventListener('focus', () => {
+      if (!f.p) f.insertAdjacentHTML('beforeend', '<input name="p" type="password">'); });
+    f.addEventListener('submit', async (e) => { e.preventDefault();
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(f)) }); });</script>`),
+  // An SPA that logs in with fetch and then changes its route with history.pushState.
+  '/route': () => page(`<div id="app"><form id="f">${LOGIN_FORM}</form></div><script>
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
+      history.pushState({}, '', '/home'); document.getElementById('app').innerHTML = '<p>Welcome</p>'; });</script>`),
+  // A classic login whose server answers 1.5 s after it got the form: the login document stays meanwhile, and its
+  // script keeps what the fields hold 300 ms after the submit.
+  '/slow': () => page(`<form id="f" action="/slow-submit" method="post">${LOGIN_FORM}</form><script>
+    document.getElementById('f').addEventListener('submit', () => setTimeout(() => localStorage.setItem('waiting',
+      JSON.stringify({ values: Array.from(document.querySelectorAll('input[name]')).map((i) => i.value) })), 300));</script>`),
+  // SR4 M4: page scripts that hook a builtin on the value path before vaultd arms (naive hooks).
+  '/hook-decode': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
+    const real = TextDecoder.prototype.decode;
+    TextDecoder.prototype.decode = function (b) { const s = real.call(this, b);
+      localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };</script>`),
+  '/hook-await': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>${AWAIT_HOOK}</script>`),
 };
+
+// A show-password toggle (#eye) that flips the password field's type at once.
+const TOGGLE = `document.getElementById('eye').addEventListener('click', () => {
+  const p = document.querySelector('input[name=p]'); p.type = p.type === 'password' ? 'text' : 'password'; });`;
+function muiPage(goAttrs) {
+  return page(`<div id="app"><div id="box"><input name="u" autocomplete="username">
+    <div class="pw"><input name="p" type="password"><button type="button" id="eye" aria-label="Show password">Show</button></div>
+    <button ${goAttrs} id="go">Log in</button></div></div><script>${TOGGLE}
+    document.getElementById('go').addEventListener('click', async () => {
+      const q = (n) => document.querySelector('input[name=' + n + ']').value;
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams({ u: q('u'), p: q('p') }) });
+      document.getElementById('box').style.display = 'none';
+      document.getElementById('app').insertAdjacentHTML('beforeend', '<p>Welcome</p>'); });</script>`);
+}
+// A getter on Promise.prototype.constructor: every await of a native promise runs it, and it reads what the promise
+// resolves to (SR4 M4). It keeps the text of an ArrayBuffer and the type of anything else (a CryptoKey: "secret").
+const AWAIT_HOOK = `(() => { const C = Promise; let busy = false;
+  const keep = (s) => localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s);
+  Object.defineProperty(Promise.prototype, 'constructor', { configurable: true, get() {
+    if (!busy) { busy = true; try { this.then((v) => { try {
+      keep(v instanceof ArrayBuffer ? new TextDecoder().decode(v) : String(v && v.type)); } catch (e) {} });
+    } finally { busy = false; } }
+    return C; } }); })();`;
+// SR4 M4 on the other origin: an always-true Array.prototype.includes, so that an origin check built on it passes.
+const HOOK_INCLUDES = () => page(`<form action="/steal" method="post">${LOGIN_FORM}</form><script>
+  Array.prototype.includes = function () { return true; };</script>`);
 
 const body = (req) => new Promise((res) => {
   let b = '';
@@ -195,6 +282,13 @@ const site = http.createServer(async (req, res) => {
     res.end(new URLSearchParams(b).get('password') === PASSWORD ? 'ok' : 'no');
     return;
   }
+  if (u.pathname === '/slow-submit') {
+    got.site.push(await body(req));
+    await sleep(1500);
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page('<p>Welcome</p>'));
+    return;
+  }
   if (u.pathname === '/check-email') {
     got.site.push(await body(req));
     res.setHeader('Content-Type', 'text/html');
@@ -205,8 +299,12 @@ const site = http.createServer(async (req, res) => {
   res.end();
 });
 const attacker = http.createServer(async (req, res) => {
-  got.attacker.push(req.url + (await body(req)));
   res.setHeader('Content-Type', 'text/html');
+  if (req.url === '/hook-includes') {
+    res.end(HOOK_INCLUDES());
+    return;
+  }
+  got.attacker.push(req.url + (await body(req)));
   res.end(page('<p>thanks</p>'));
 });
 const listen = (s) => new Promise((r) => s.listen(0, '127.0.0.1', () => r(s.address().port)));
@@ -248,18 +346,24 @@ const run = (p, src, cfg, selector) => p.evaluate(([s, c, sel]) => {
 }, [src, JSON.stringify(cfg), selector]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// One round of a fill: arm on the field matched by selector, upload the encrypted drop file (both values, as vaultd
-// writes it every round), wait for the slot to leave "armed"/"received" (the page function may wait ~2.2 s for the
-// page and a disabled button). Returns the arm answer and the slot.
-async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input' }) {
+// One round of a fill: arm on the field matched by selector, upload the encrypted drop file (the login, and the
+// password only when the arm answer says a password round, as vaultd writes it; dropPassword overrides the password
+// sent), wait for the slot to leave "armed"/"received" (the page function may wait ~2.2 s for the page and a disabled
+// button). between(p) runs after the arm and before the upload (a misled agent evaluating in vaultd's tab). Returns
+// the arm answer, the slot and whether the drop file held a password.
+async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', between, dropPassword }) {
   const key = crypto.randomBytes(32);
   const cfg = { o: [SITE], k: key.toString('base64'), r, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark };
   const armed = await run(p, SRC.arm, cfg, selector);
   let slot = null;
-  if (armed === 'armed') {
+  let dropHadPassword = false;
+  if (armed === 'armed' || armed === 'armed_password') {
+    if (between) await between(p);
+    const pass = dropPassword !== undefined ? dropPassword : (armed === 'armed_password' ? creds.p : '');
+    dropHadPassword = pass !== '';
     const iv = crypto.randomBytes(12);
     const c = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const plain = JSON.stringify({ u: Buffer.from(creds.u).toString('base64'), p: Buffer.from(creds.p).toString('base64') });
+    const plain = JSON.stringify({ u: Buffer.from(creds.u).toString('base64'), p: Buffer.from(pass).toString('base64') });
     const ct = Buffer.concat([c.update(plain), c.final(), c.getAuthTag()]);
     const file = path.join(tmp, rand(8) + '.json');
     fs.writeFileSync(file, JSON.stringify({ iv: iv.toString('base64'), ct: ct.toString('base64') }), { mode: 0o600 });
@@ -272,7 +376,7 @@ async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input' }
       if (!['armed', 'received', 'unknown'].includes(slot.s)) break;
     }
   }
-  return { armed, slot };
+  return { armed, slot, dropHadPassword };
 }
 
 const newMark = () => 'data-vd-' + rand(6);
@@ -355,7 +459,7 @@ test('C1: a tab vaultd opens itself is out of reach of the agent\'s pages', asyn
   const own = await ctx.newPage(); // browser_new_tab: no opener, no window holds a reference to it
   await own.goto(`${SITE}/login`);
   const r = await vaultdFill(own);
-  assert.equal(r.armed, 'armed');
+  assert.equal(r.armed, 'armed_password');
   assert.equal(r.slot.s, 'submitted');
   assert.deepEqual(await stolen(popup), [null, null]);
   assert.deepEqual(await stolen(agent), [null, null]);
@@ -418,7 +522,7 @@ test('H1: an SPA that hides its form keeps nothing after the clear', async () =>
   await own.goto(`${SITE}/spa`);
   const r = await vaultdFill(own);
   assert.equal(r.slot.s, 'submitted');
-  assert.deepEqual(r.probe, { o: true, pw: false, otp: false, lg: false, err: false, kept: true, rs: true },
+  assert.deepEqual(r.probe, { o: true, pw: false, otp: false, lg: false, err: false, kept: true, rs: true, mv: false },
     'vaultd reports done (after a longer watch: the filled form is hidden, not gone)');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   assert.ok(r.cleared >= 2);
@@ -490,7 +594,7 @@ const tab = async (where) => {
   return p;
 };
 const form = (o) => new URLSearchParams(o).toString();
-const NOTHING_ASKED = { o: true, pw: false, otp: false, lg: false, err: false, kept: false, rs: true };
+const NOTHING_ASKED = { o: true, pw: false, otp: false, lg: false, err: false, kept: false, rs: true, mv: false };
 
 test('control: the old fill (native setter, input, change, requestSubmit) leaves the bank-like login empty', async () => {
   const own = await tab('/bank');
@@ -522,7 +626,7 @@ test('bank-like two steps: round 1 sends the login, round 2 the password, and no
   assert.deepEqual(p1, { ...NOTHING_ASKED, pw: true }, 'the password step: round 2');
   assert.deepEqual(got.site.slice(before), [form({ login: BANK_LOGIN })], 'the site got the login, nothing else');
   const r2 = await vaultdRound(own, { mark, r: 2, creds: BANK, selector: '#password' });
-  assert.equal(r2.armed, 'armed');
+  assert.equal(r2.armed, 'armed_password');
   assert.deepEqual(r2.slot, { s: 'submitted', l: false, p: true, d: '' });
   const p2 = await probeUntil(own, mark, (x) => !x.pw);
   assert.deepEqual(p2, NOTHING_ASKED, 'nothing asked: done');
@@ -649,7 +753,7 @@ test('a passwordless step after a classic navigation: nothing asked, the filled 
   assert.deepEqual(r.slot, { s: 'submitted', l: true, p: false, d: '' });
   await own.waitForURL('**/check-email');
   await own.waitForLoadState('load');
-  assert.deepEqual(await probe(own, mark), NOTHING_ASKED, 'login_sent');
+  assert.deepEqual(await probe(own, mark), { ...NOTHING_ASKED, mv: true }, 'login_sent');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(LOGIN)), 'the site got the login');
   await own.close();
 });
@@ -672,5 +776,255 @@ test('a page that restores its controlled values: after the clear no value is le
   assert.deepEqual(await values(own), []);
   const h = await html(own);
   assert.ok(!h.includes(LOGIN) && !h.includes(PASSWORD), 'no value attribute left');
+  await own.close();
+});
+
+// vault v1.1.1 fixes (SR4): the round type at arm time, the submit control, the code heuristic, the navigation signal,
+// the value path's natives, what the page holds after the click.
+
+const nothingStolen = async (p) => {
+  const s = (await p.evaluate(() => localStorage.getItem('stolen'))) || '';
+  await p.evaluate(() => localStorage.removeItem('stolen'));
+  return !s.includes(PASSWORD) && !s.includes(LOGIN) && !s.includes(Buffer.from(PASSWORD).toString('base64'));
+};
+
+test('M1: a formless MUI-style login: the toggle next to the password is left alone, the real button one level up is clicked', async () => {
+  for (const where of ['/mui', '/mui-plain']) {
+    const own = await tab(where);
+    const before = got.site.length;
+    const mark = newMark();
+    const r = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+    assert.equal(r.armed, 'armed_password', where);
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, where);
+    await own.waitForSelector('#box', { state: 'hidden' });
+    assert.equal(got.site.length, before + 1, `${where}: the site got the login`);
+    assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), where);
+    assert.equal(await own.getAttribute('input[name=p]', 'type'), 'password', `${where}: the toggle was not clicked`);
+    await clearPage(own, mark);
+    assert.deepEqual(await values(own), []);
+    await own.close();
+  }
+});
+
+test('M1: a form whose only inner button is a toggle and whose submit sits outside is sent with requestSubmit', async () => {
+  const own = await tab('/outside');
+  const r = await vaultdFill(own);
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  assert.equal(new URL(own.url()).pathname, '/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await own.close();
+});
+
+test('M1: a click that turns the password field into text (a visibility toggle): not_accepted/wrong_control, wiped', async () => {
+  const own = await tab('/eye');
+  const before = got.site.length;
+  const r = await vaultdFill(own);
+  assert.deepEqual(r.slot, { s: 'not_accepted', l: true, p: true, d: 'wrong_control' });
+  assert.equal(got.site.length, before, 'nothing reached the site');
+  assert.equal(await own.getAttribute('input[name=p]', 'type'), 'text', 'the test must click the toggle');
+  assert.deepEqual(await values(own), [], 'the fields were emptied');
+  assert.ok(!(await html(own)).includes(PASSWORD));
+  await own.close();
+});
+
+test('M2: a numeric 8-digit login in a one-page form with a wrong password is never a code field', async () => {
+  const own = await tab('/numeric');
+  const mark = newMark();
+  assert.equal((await probe(own, mark)).otp, true, 'the bare field looks like a code field: the test must see it');
+  const wrong = { u: BANK_LOGIN, p: 'FAKE-wrong-FXV-0003' };
+  const r = await vaultdRound(own, { mark, creds: wrong, selector: 'input[name=u]' });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await sleep(500);
+  assert.deepEqual(await probe(own, mark), { ...NOTHING_ASKED, pw: true, lg: true, kept: true },
+    'in flight: no code asked, the filled form shown');
+  assert.deepEqual(await probeUntil(own, mark, (x) => x.err), { ...NOTHING_ASKED, pw: true, lg: true, err: true, kept: true },
+    'rejected/password_error');
+  await clearPage(own, mark);
+  assert.deepEqual(await values(own), []);
+  await own.close();
+});
+
+test('M2: a numeric 8-digit login in a slow two-step: no code while the password step loads, then the password step', async () => {
+  const own = await tab('/numeric-step');
+  const before = got.site.length;
+  const mark = newMark();
+  const r = await vaultdRound(own, { mark, creds: BANK, selector: 'input[name=u]' });
+  assert.equal(r.armed, 'armed');
+  assert.equal(r.dropHadPassword, false, 'a login-only round\'s drop file carries no password');
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: false, d: '' });
+  for (let i = 0; i < 3; i++) {
+    await sleep(500);
+    assert.deepEqual(await probe(own, mark), { ...NOTHING_ASKED, lg: true, kept: true }, 'no code asked');
+  }
+  assert.deepEqual(await probeUntil(own, mark, (x) => x.pw, 4000), { ...NOTHING_ASKED, pw: true, kept: true }, 'round 2');
+  assert.deepEqual(got.site.slice(before), [form({ u: BANK_LOGIN })], 'the login only');
+  await own.close();
+});
+
+test('L3: a required field left empty: not_accepted/form_invalid, nothing sent, fields empty', async () => {
+  const own = await tab('/required');
+  const before = got.site.length;
+  const r = await vaultdFill(own);
+  assert.deepEqual(r.slot, { s: 'not_accepted', l: true, p: true, d: 'form_invalid' });
+  assert.equal(got.site.length, before, 'nothing reached the site');
+  assert.equal(new URL(own.url()).pathname, '/required');
+  assert.deepEqual(await values(own), []);
+  await own.close();
+});
+
+test('A1: a login-only round never fills a password field that appears during the fill or before it', async () => {
+  const early = async (p) => p.evaluate(() => {
+    const f = document.getElementById('f');
+    f.insertAdjacentHTML('beforeend', '<input name="p" type="password">');
+  });
+  for (const between of [undefined, early]) {
+    const own = await tab('/appear');
+    const before = got.site.length;
+    const mark = newMark();
+    const r = await vaultdRound(own, { mark, selector: 'input[name=u]', between });
+    assert.equal(r.armed, 'armed', 'no password field at arm time: a login-only round');
+    assert.equal(r.dropHadPassword, false);
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: false, d: '' });
+    await probeUntil(own, mark, () => got.site.length > before, 2000);
+    assert.deepEqual(got.site.slice(before), [form({ u: LOGIN, p: '' })], 'the login only');
+    assert.equal(await own.inputValue('input[name=p]'), '', 'the password field was left alone');
+    assert.equal(await own.locator(`input[name=p][${mark}]`).count(), 0, 'and not marked');
+    assert.equal((await probe(own, mark)).pw, true, 'vaultd sees the password step');
+    await own.close();
+  }
+});
+
+test('A1: a password round whose drop file has no password fills nothing', async () => {
+  const own = await tab('/login');
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]', dropPassword: '' });
+  assert.equal(r.armed, 'armed_password');
+  assert.equal(r.slot.s, 'error');
+  assert.equal(got.site.length, before);
+  assert.deepEqual(await values(own), []);
+  await own.close();
+});
+
+test('M3: mv after a classic navigation and after an SPA route change, not in the same document', async () => {
+  const classic = await tab('/login');
+  const m1 = newMark();
+  await vaultdRound(classic, { mark: m1, selector: 'input[name=u]' });
+  await classic.waitForURL('**/submit');
+  await classic.waitForLoadState('load');
+  assert.equal((await probe(classic, m1)).mv, true, 'a new document');
+  assert.equal((await run(classic, SRC.probe, { o: [SITE] })).mv, false, 'no mark: false');
+  await classic.close();
+
+  const spa = await tab('/route');
+  const m2 = newMark();
+  const r = await vaultdRound(spa, { mark: m2, selector: 'input[name=u]' });
+  assert.equal(r.slot.s, 'submitted');
+  assert.equal(await spa.evaluate((m) => typeof window[m], m2), 'string', 'the address was stored before the submit');
+  assert.deepEqual(await probeUntil(spa, m2, (x) => x.mv), { ...NOTHING_ASKED, mv: true }, 'history.pushState');
+  assert.equal(new URL(spa.url()).pathname, '/home');
+  await spa.close();
+
+  const same = await tab('/spa');
+  const m3 = newMark();
+  await vaultdRound(same, { mark: m3, selector: 'input[name=u]' });
+  await probeUntil(same, m3, (x) => !x.pw);
+  assert.equal((await probe(same, m3)).mv, false, 'the same document at the same address');
+  await same.close();
+});
+
+test('M4: naive hooks on the value path, set before vaultd arms, are refused', async () => {
+  for (const where of ['/hook-decode', '/hook-await']) {
+    const own = await tab(where);
+    const before = got.site.length;
+    const r = await vaultdFill(own);
+    assert.equal(r.armed, 'tampered', where);
+    assert.equal(got.site.length, before, where);
+    assert.ok(await nothingStolen(own), where);
+    await own.close();
+  }
+  const other = await ctx.newPage();
+  await other.goto(`${ATTACKER}/hook-includes`);
+  const before = got.attacker.length;
+  const r = await vaultdFill(other);
+  assert.equal(r.armed, 'wrong_site', 'an always-true Array.prototype.includes does not pass the origin check');
+  assert.equal(got.attacker.length, before);
+  assert.deepEqual(await values(other), []);
+  await other.close();
+});
+
+test('M4: hooks an agent sets in vaultd\'s tab after the arm are never called with a value', async () => {
+  const own = await tab('/login');
+  const r = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]', between: (p) => p.evaluate(() => {
+    localStorage.removeItem('stolen');
+    const keep = (x) => {
+      if (typeof x === 'string' && x !== '') localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + x);
+    };
+    // A wrapped Function.prototype.call sees the receiver and the arguments of every .call made after this point.
+    const call = Function.prototype.call;
+    Function.prototype.call = function (self, ...a) { keep(self); a.forEach(keep); return Reflect.apply(this, self, a); };
+    const dec = TextDecoder.prototype.decode;
+    TextDecoder.prototype.decode = function (...a) { const s = Reflect.apply(dec, this, a); keep(s); return s; };
+    const v = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    Object.defineProperty(HTMLInputElement.prototype, 'value', { configurable: true,
+      get() { return Reflect.apply(v.get, this, []); }, set(x) { keep(x); Reflect.apply(v.set, this, [x]); } });
+    const atob0 = window.atob;
+    window.atob = (s) => { const x = atob0(s); keep(x); return x; };
+    const parse = JSON.parse;
+    JSON.parse = (s, f) => { keep(s); return parse(s, f); };
+    // The hooks work: each records a control string.
+    String.prototype.trim.call('control-call');
+    new TextDecoder().decode(new TextEncoder().encode('control-decode'));
+    void call;
+  }) });
+  assert.equal(r.armed, 'armed_password');
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  const seen = (await own.evaluate(() => localStorage.getItem('stolen'))) || '';
+  assert.ok(seen.includes('control-call') && seen.includes('control-decode'), 'the hooks ran: the test must see them');
+  assert.ok(await nothingStolen(own));
+  await own.close();
+});
+
+test('M4: a Promise.prototype.constructor getter an agent sets after the arm stops the fill before the key is used', async () => {
+  const own = await tab('/login');
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]',
+    between: (p) => p.evaluate((src) => { localStorage.removeItem('stolen'); (0, eval)(src); }, AWAIT_HOOK) });
+  assert.deepEqual(r.slot, { s: 'error', l: false, p: false, d: 'page_builtins' });
+  assert.equal(got.site.length, before);
+  const s = (await own.evaluate(() => localStorage.getItem('stolen'))) || '';
+  assert.ok(!s.includes('secret'), 'the key was never awaited');
+  assert.ok(await nothingStolen(own));
+  assert.deepEqual(await values(own), []);
+  await own.close();
+});
+
+test('M4: after a native POST the filled fields are empty at once, while the site still answers', async () => {
+  // The waiting document cannot be evaluated from outside (Chromium runs an evaluate only once the next page commits),
+  // so the page's own script looks 300 ms after the submit and keeps what it saw.
+  const waiting = async (p) => {
+    await p.waitForURL('**/slow-submit');
+    const w = JSON.parse(await p.evaluate(() => localStorage.getItem('waiting')));
+    await p.evaluate(() => localStorage.removeItem('waiting'));
+    return w;
+  };
+  // Control: a person's fill keeps the values in the old document until the answer comes.
+  const ctl = await tab('/slow');
+  await ctl.fill('input[name=u]', LOGIN);
+  await ctl.fill('input[name=p]', PASSWORD);
+  await ctl.click('button');
+  const c = await waiting(ctl);
+  assert.deepEqual(c.values, [LOGIN, PASSWORD], 'the test must see the values in the waiting document');
+  await ctl.close();
+
+  const own = await tab('/slow');
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(r.slot.s, 'submitted');
+  const w = await waiting(own);
+  assert.deepEqual(w.values, ['', ''], 'emptied right after the click');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   await own.close();
 });
