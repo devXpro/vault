@@ -920,7 +920,8 @@ func writeCredential(t *testing.T, home, content string) {
 	}
 }
 
-// credentialBackend is a test backend for f with Paseo's home and a debug log captured in logs.
+// credentialBackend is a test backend for f with Paseo's home and a debug log captured in logs. It writes home's pid
+// file as f's Paseo daemon would (listening on f's address).
 func credentialBackend(t *testing.T, f *paseotest.Fake, home string, logs *bytes.Buffer) *paseo.Backend {
 	t.Helper()
 	b, err := paseo.New(f.Server.URL, slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
@@ -929,7 +930,22 @@ func credentialBackend(t *testing.T, f *paseotest.Fake, home string, logs *bytes
 	}
 	shorten(b)
 	b.Home = home
+	if err := paseotest.WritePid(home, fakeListen(f)); err != nil {
+		t.Fatal(err)
+	}
 	return b
+}
+
+// fakeListen is the fake's address as Paseo writes it in its pid file: 127.0.0.1:<port>.
+func fakeListen(f *paseotest.Fake) string { return strings.TrimPrefix(f.Server.URL, "http://") }
+
+// fakePort is the fake's port.
+func fakePort(f *paseotest.Fake) string {
+	u, err := url.Parse(f.Server.URL)
+	if err != nil {
+		panic(err)
+	}
+	return u.Port()
 }
 
 // checkAuths checks that Paseo got requests and that every one carried the Authorization header want ("" for none).
@@ -1079,8 +1095,12 @@ func TestRefusedAtAnyStep(t *testing.T) {
 			f.Token, f.RefuseAfter = tok, n
 			res := fill(t, credentialBackend(t, f, home, &logs), f.Target())
 			f.Lock()
-			uploaded := len(f.Uploaded)
+			uploaded, requests := len(f.Uploaded), len(f.Auths)
 			f.Unlock()
+			if requests != n+1 {
+				t.Fatalf("%d requests after a refusal at request %d: a refused fill must stop calling Paseo",
+					requests-n-1, n+1)
+			}
 			switch {
 			case res.Tab != "":
 				t.Fatalf("a tab Paseo stopped answering for was handed over: %s/%s", res.Outcome, res.Detail)
@@ -1094,11 +1114,147 @@ func TestRefusedAtAnyStep(t *testing.T) {
 		})
 	}
 
-	f = paseotest.New(t.TempDir())
-	defer f.Close()
-	f.Forbid = true
-	check(t, fill(t, credentialBackend(t, f, home, &logs), f.Target()), backend.BackendUnavailable, paseo.DetailAuth)
+	// A 403, and a 429 (Paseo's limiter after too many failed password attempts), are refusals too: the fill ends
+	// paseo_auth after the first request and sends no other.
+	for _, refuse := range []func(*paseotest.Fake){
+		func(f *paseotest.Fake) { f.Forbid = true },
+		func(f *paseotest.Fake) { f.TooMany = true },
+	} {
+		f := paseotest.New(t.TempDir())
+		refuse(f)
+		check(t, fill(t, credentialBackend(t, f, home, &logs), f.Target()), backend.BackendUnavailable, paseo.DetailAuth)
+		f.Lock()
+		requests := len(f.Auths)
+		f.Unlock()
+		if requests != 1 {
+			t.Fatalf("%d requests after a refusal of the first", requests-1)
+		}
+		f.Close()
+	}
 	if strings.Contains(logs.String(), tok) {
 		t.Fatal("the credential leaked into the log")
+	}
+}
+
+// The local credential goes only to the Paseo daemon that wrote it (SR5 M1), as Paseo's own CLI does: Paseo's pid
+// file in its home must say that the daemon listens on vaultd's --paseo address, after both are normalized (loopback
+// hosts are localhost, a port alone is localhost:<port>). A pid file that names another address, a Unix socket, is
+// missing, garbled, of another uid or a link, means no credential: the fill ends paseo_auth without the header. So
+// does a credential file with a second link (a hard link to another file, SR5 L2), and a Paseo home that group or
+// others may write.
+func TestCredentialOnlyToItsPaseo(t *testing.T) {
+	tok := newCredential(t)
+	writePid := func(listen string) func(*testing.T, *paseotest.Fake, string) {
+		return func(t *testing.T, _ *paseotest.Fake, home string) {
+			if err := paseotest.WritePid(home, listen); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	writeRaw := func(content string) func(*testing.T, *paseotest.Fake, string) {
+		return func(t *testing.T, _ *paseotest.Fake, home string) {
+			if err := os.WriteFile(filepath.Join(home, paseo.PidFile), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	type credCase struct {
+		name string
+		set  func(*testing.T, *paseotest.Fake, string) // runs after the matching pid file and the credential are written
+		sent bool                                      // the credential is sent (and the fill ends done)
+	}
+	ok := func(name string, set func(*testing.T, *paseotest.Fake, string)) credCase {
+		return credCase{name, set, true}
+	}
+	no := func(name string, set func(*testing.T, *paseotest.Fake, string)) credCase {
+		return credCase{name, set, false}
+	}
+	cases := []credCase{
+		ok("the pid file matches", func(*testing.T, *paseotest.Fake, string) {}),
+		ok("tcp:// form", func(t *testing.T, f *paseotest.Fake, home string) { writePid("tcp://"+fakeListen(f))(t, f, home) }),
+		ok("localhost", func(t *testing.T, f *paseotest.Fake, home string) { writePid("localhost:"+fakePort(f))(t, f, home) }),
+		ok("[::1]", func(t *testing.T, f *paseotest.Fake, home string) { writePid("[::1]:"+fakePort(f))(t, f, home) }),
+		ok("a port alone", func(t *testing.T, f *paseotest.Fake, home string) { writePid(fakePort(f))(t, f, home) }),
+		ok("other keys and no uid", func(t *testing.T, f *paseotest.Fake, home string) {
+			writeRaw(`{"listen":"`+fakeListen(f)+`","pid":1,"extra":{"a":[1]}}`)(t, f, home)
+		}),
+		no("another port", writePid("127.0.0.1:1")),
+		no("another host", writePid("192.0.2.7:6767")),
+		no("a wildcard listen", func(t *testing.T, f *paseotest.Fake, home string) {
+			writePid("0.0.0.0:"+fakePort(f))(t, f, home)
+		}),
+		no("a unix socket", writePid("unix:///tmp/paseo.sock")),
+		no("a socket path", writePid("/tmp/paseo.sock")),
+		no("no pid file", func(t *testing.T, _ *paseotest.Fake, home string) {
+			if err := os.Remove(filepath.Join(home, paseo.PidFile)); err != nil {
+				t.Fatal(err)
+			}
+		}),
+		no("a garbled pid file", writeRaw(`{"listen":`)),
+		no("an empty pid file", writeRaw(``)),
+		no("a JSON array", writeRaw(`["listen"]`)),
+		no("listen is not a string", writeRaw(`{"listen":6767}`)),
+		no("listen is null", writeRaw(`{"listen":null}`)),
+		no("another uid", func(t *testing.T, f *paseotest.Fake, home string) {
+			writeRaw(fmt.Sprintf(`{"listen":%q,"uid":%d}`, fakeListen(f), os.Getuid()+1))(t, f, home)
+		}),
+		no("a uid that is not a number", func(t *testing.T, f *paseotest.Fake, home string) {
+			writeRaw(fmt.Sprintf(`{"listen":%q,"uid":"%d"}`, fakeListen(f), os.Getuid()))(t, f, home)
+		}),
+		no("a pid file over 4096 bytes", func(t *testing.T, f *paseotest.Fake, home string) {
+			writeRaw(fmt.Sprintf(`{"listen":%q}`, fakeListen(f))+strings.Repeat(" ", 4096))(t, f, home)
+		}),
+		no("a linked pid file", func(t *testing.T, f *paseotest.Fake, home string) {
+			other := t.TempDir()
+			if err := paseotest.WritePid(other, fakeListen(f)); err != nil {
+				t.Fatal(err)
+			}
+			pid := filepath.Join(home, paseo.PidFile)
+			if err := os.Remove(pid); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(other, paseo.PidFile), pid); err != nil {
+				t.Fatal(err)
+			}
+		}),
+		no("a credential with two links", func(t *testing.T, _ *paseotest.Fake, home string) {
+			if err := os.Link(filepath.Join(home, paseo.CredentialFile), filepath.Join(t.TempDir(), "elsewhere")); err != nil {
+				t.Fatal(err)
+			}
+		}),
+		no("a home group may write", func(t *testing.T, _ *paseotest.Fake, home string) {
+			if err := os.Chmod(home, 0o770); err != nil { //nolint:gosec // G302: the case under test
+				t.Fatal(err)
+			}
+		}),
+		no("a home others may write", func(t *testing.T, _ *paseotest.Fake, home string) {
+			if err := os.Chmod(home, 0o702); err != nil { //nolint:gosec // G302: the case under test
+				t.Fatal(err)
+			}
+		}),
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.Token = tok
+			home := t.TempDir()
+			var logs bytes.Buffer
+			b := credentialBackend(t, f, home, &logs)
+			writeCredential(t, home, tok+"\n")
+			c.set(t, f, home)
+			res := fill(t, b, f.Target())
+			if c.sent {
+				check(t, res, backend.Done, "")
+				checkAuths(t, f, "Bearer "+tok)
+			} else {
+				check(t, res, backend.BackendUnavailable, paseo.DetailAuth)
+				checkAuths(t, f, "")
+			}
+			if strings.Contains(logs.String(), tok) {
+				t.Fatal("the credential leaked into the log")
+			}
+			noLeak(t, f)
+		})
 	}
 }

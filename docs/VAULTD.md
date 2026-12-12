@@ -149,14 +149,19 @@ unobtrusive validation) may fail in the handed-over tab.
 
 **Paseo 0.21 and its local credential (v1.1.2).** Paseo 0.21 answers `401` to every call of its agent endpoint that does
 not authenticate; until 0.20.3 a local process could act as an agent by naming it. Before each fill `vaultd` reads
-Paseo's local credential, `<--paseo-home>/local-credential` (a regular file of this user, not a link, at most 128 bytes,
-43 base64url characters; Paseo writes a new one at every start and deletes it when it stops), and sends it as
-`Authorization: Bearer …` with every call of that fill, still naming the agent with `?callerAgentId=`. No usable file:
-the calls go without it, which Paseo 0.20 accepts. When Paseo refuses (`401` or `403`) before a value could reach the
-page, the fill ends `backend_unavailable` with detail `paseo_auth` and `vaultd status` shows `last error: paseo_auth`
-until a later fill reaches Paseo; the Paseo plugin says to update it and restart Paseo. Typical causes: a `vaultd` older
-than v1.1.2 (it sends no credential), a `--paseo-home` that is not the running Paseo's home, or a Paseo restarted during
-the fill (the next fill reads the new credential).
+Paseo's local credential, `<--paseo-home>/local-credential` (a regular file of this user, not a link, with one link, at
+most 128 bytes, 43 base64url characters, in a home directory of this user that neither group nor others may write;
+Paseo writes a new one at every start and deletes it when it stops), and sends it as `Authorization: Bearer …` with
+every call of that fill, still naming the agent with `?callerAgentId=`. It reads it only when Paseo's pid file,
+`<--paseo-home>/paseo.pid`, says the running daemon listens on the `--paseo` address (both normalized as Paseo's own CLI
+does, `127.0.0.1`, `::1` and `localhost` alike; PROTOCOL.md §9.6), so the credential never goes to a program that holds
+the port in Paseo's place. No usable file: the calls go without it, which Paseo 0.20 accepts. When Paseo refuses (`401`,
+`403`, or `429` after too many failed password attempts) the fill sends nothing more; before a value could reach the
+page, it ends `backend_unavailable` with detail `paseo_auth` and `vaultd status` shows `last error: paseo_auth` until a
+later fill reaches Paseo; the Paseo plugin says to update it and restart Paseo. Typical causes: a `vaultd` older than
+v1.1.2 (it sends no credential), a `--paseo-home` that is not the running Paseo's home, a Paseo that listens elsewhere
+than `--paseo` (another port, all interfaces, a Unix socket), or a Paseo restarted during the fill (the next fill reads
+the new credential).
 
 ## Tests
 
@@ -179,7 +184,9 @@ a simulated login page that decrypts the drop file as the page function does, wi
 `TestWatch` uses for every row of the watch's table, the real-bank regression first: a login-only round whose login
 field stays is `login_rejected`, never `done`; `TestRoundType` pins the round's type to the arm answer and the
 login-only drop file without the password; `TestURLBackstop` the URL check before a hand-over; `TestLocalCredential`,
-`TestPaseo020` and `TestRefusedAtAnyStep` the local credential, with the fake's `Token` playing Paseo 0.21, and the
+`TestPaseo020`, `TestRefusedAtAnyStep` (no request after a refusal, a 403 and a 429 too) and `TestCredentialOnlyToItsPaseo`
+(the pid file's `listen` against `--paseo`, the hard link and the writable home; `TestNormalizeTarget` the address
+forms) the local credential, with the fake's `Token` and `WriteHome` playing Paseo 0.21, and the
 daemon's `TestPaseoAuth` the `paseo_auth` last error). No Go
 test calls the real Paseo daemon or opens a browser. `make pagetest` (`internal/vaultd/backend/paseo/pagetest`) runs the
 real `arm.js`, `probe.js`, `clear.js` and `read.js` in a headless Chromium of its own (a temporary profile, two local

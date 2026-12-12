@@ -512,10 +512,13 @@ version:
 - **`vaultd` holds Paseo's local credential during a fill** (v1.1.2): owner-level access to Paseo, sent with every
   call of the fill so that it can still act as the agent the target names. This is the same trust as before, not
   more: `vaultd` runs as the user and could read the `0600` file anyway, and with Paseo 0.20 it acted as any agent
-  without one. It reads the file fresh before each fill (a regular file of the user, not a link), keeps it only in that
-  fill's client, never logs it or puts it in an error, a detail code, a report or the status, and sends it only to the
-  loopback address it already requires. A memory dump of `vaultd` during a fill gets it, as 4.10 says of the values;
-  Paseo writes a new one at its next start.
+  without one. It reads the file fresh before each fill (a regular file of the user, not a link, with one link, in a
+  Paseo home no one else may write), keeps it only in that fill's client, never logs it or puts it in an error, a detail
+  code, a report or the status, and sends it only to the loopback address it already requires, and only when Paseo's
+  pid file says the daemon that wrote it listens there (SR5 M1): another local account that binds the port while Paseo
+  listens elsewhere gets nothing. After a refusal (`401`, `403`, `429`) the fill sends no more requests, so a stale
+  credential does not burn the attempts of Paseo's password limiter. A memory dump of `vaultd` during a fill gets it,
+  as 4.10 says of the values (its copies are dropped, not wiped); Paseo writes a new one at its next start.
 - **`vaultd`'s control socket** takes `pair`, `pair_cancel`, `unpair` and `target` from any process of the user:
   `unpair` then `pair` with another hub points `vaultd` at a hub the attacker runs. Its fills then
   carry values the attacker chose (the attacker's accounts), never the person's: the person's logins stay sealed to the
