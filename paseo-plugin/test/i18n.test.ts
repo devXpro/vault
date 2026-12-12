@@ -43,6 +43,12 @@ describe("translations", () => {
     for (const s of PREPARE_STATES) if (s !== "ready") expect(english.has(`prepare.${s}`), s).toBe(true);
   });
 
+  it("words the three v1.1.1 outcomes", () => {
+    expect(english.get("outcome.not_accepted")).toBe("not taken by the form");
+    expect(english.get("outcome.login_rejected")).toBe("login refused");
+    expect(english.get("outcome.login_sent")).toBe("login sent, no password asked");
+  });
+
   it("keeps English free of Cyrillic", () => {
     for (const [k, v] of english) expect(/[\u0400-\u04FF]/.test(v), k).toBe(false);
   });

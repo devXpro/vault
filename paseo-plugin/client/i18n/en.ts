@@ -59,7 +59,10 @@ export const en = {
   outcome: {
     done: "ok",
     needs_code: "code needed",
+    login_sent: "login sent, no password asked",
     rejected: "rejected by the site",
+    login_rejected: "login refused",
+    not_accepted: "not taken by the form",
     wrong_site: "wrong site",
     no_login_form: "no login form",
     target_gone: "tab closed",

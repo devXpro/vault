@@ -59,7 +59,10 @@ export const ru = {
   outcome: {
     done: "успешно",
     needs_code: "нужен код",
+    login_sent: "логин отправлен, пароль не спрошен",
     rejected: "сайт отказал",
+    login_rejected: "логин отклонён",
+    not_accepted: "форма не приняла ввод",
     wrong_site: "не тот сайт",
     no_login_form: "нет формы входа",
     target_gone: "вкладка закрыта",
