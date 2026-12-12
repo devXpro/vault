@@ -127,6 +127,11 @@ read files in its workspace.
   `vaultd`'s own tab the scripts that ran before are the site's own (and whatever the site loads from its storage);
   the site receives the password anyway. An isolated world (a browser extension, or Playwright's utility world) is the
   structural answer; Paseo's tools offer only the main world, so it waits for the stage-4 server browser.
+- **A pop-up login and search boxes (v1.1.4).** When its tab shows no fillable field, `vaultd` may click one login
+  control of the allowed site to open its login pop-up, before any value exists in the page (the opener reads and
+  writes no field value); never a link or a form submit to another origin, and never when several candidates exist
+  (`no_login_form`, PROTOCOL §9.6). Search fields (`type=search`, `role=search`, a search form, or a name, id,
+  placeholder or label that reads as search) are never taken for the login field and never filled.
 - **What stays in the page afterwards.** The fill imitates a Cmd+V paste the way a password manager pastes a value:
   pointer `MouseEvent`s into the field, focus, the `Meta`/`v` key chord, the value through the native setter, a `paste`
   `ClipboardEvent` and an `insertFromPaste` input event, change, blur, with short random pauses between (a real bank
