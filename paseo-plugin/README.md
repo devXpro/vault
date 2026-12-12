@@ -1,58 +1,92 @@
 # vault Paseo plugin
 
-A thin [Paseo](https://paseo.sh/docs/plugins) plugin for [`vaultd`](../docs/VAULTD.md), the receiver daemon of the
-vault module. It holds no secret, never sees a login or a password, and never talks to the hub.
+A [Paseo](https://paseo.sh/docs/plugins) plugin for [`vaultd`](../docs/VAULTD.md), the receiver daemon of the vault
+module. It holds no secret, never sees a login or a password, and never talks to the hub.
 
-It does two things:
+It does three things:
 
+- **Builds and runs `vaultd`** from the checkout it sits in, so nobody runs a binary someone else built (below).
 - **`vault_target(browserId)`**, an agent tool given to every Paseo agent when it opens. It returns the target string
   `paseo:<agentId>/<browserId>` that the `vault_login` tool of the hub's vault module expects, and tells `vaultd`
   (control socket op `target`) that this agent made it, with the agent's title. The agent id is the calling agent's
   own id as Paseo reports it, never an argument. `vaultd` fills only a target an agent made this way in the last 30
   minutes, so another assistant of the person cannot aim a login at this agent's tab, and the phone's confirmation
-  names the agent ("Agent: <title>"). The tool does not check that the tab exists (the Paseo plugin API has no
-  browser listing); `vaultd` checks it when it fills, so a wrong target fails safe with `target_gone`. `vaultd` fills
-  in a tab of its own and then reloads the agent's tab.
-- **A settings screen** (Settings, Plugins, Vault, the cog) over `vaultd`'s control socket: its status (paired or not,
-  receiver name, hub, key fingerprint, online, last problem, recent logins), a Pair form (hub, name, code from the
-  vault screen, and optionally the fingerprint the iPhone app shows for itself, so that only that phone's first login
-  is trusted), Unpair, and the phone keys: trusted ones with **Forget**, ones trusted on first use with **Confirm**,
-  and a refused one with **Replace** or **Add**, which need the first four characters of the fingerprint typed in
-  (compare it with the iPhone app first). A pairing code is passed straight through to `vaultd` and is never stored
-  or logged; the field is emptied when you press Pair.
-
-The plugin's daemon side runs in a Paseo subprocess on the machine where `vaultd` runs and connects to
-`~/Library/Application Support/vaultd/control.sock`. Set `VAULTD_SOCKET` (an absolute path) in the Paseo daemon's
-environment if `vaultd` runs with another `--socket`.
+  names the agent. `vaultd` checks that the tab exists when it fills (`target_gone` otherwise). It fills in a tab of
+  its own; after the login (or when the site asks for a one-time code) it closes the agent's login tab and hands the
+  agent its own tab instead, which `vault_wait` names and `browser_list_tabs` shows.
+- **A settings screen** (Settings, Plugins, Vault, the cog): one compact card for the state `vaultd` is in.
+  - **Preparing:** one line ("Building vaultd from source…") with at most one button (Install the Command Line Tools,
+    or Retry after a failed build).
+  - **Not paired:** the hub's address (filled in after the first time) and **Connect**.
+  - **Pairing:** a QR code and the same code as text, "Scan with the Family Hub app: Vault → Pair", what it waits for
+    and a countdown, and **Cancel**.
+  - **Paired:** online or offline, the hub and this Mac's name, the last login, and **⋯** with Unpair and the details
+    (fingerprint, versions, log path).
+  - A problem is one sentence with its fix ("macOS asks for the keychain: click Always Allow"). The screen follows
+    Paseo's language: English, Russian or Ukrainian.
 
 ## Install
 
-Plugins are trusted code that runs with the daemon user's access, and this one sees every agent Paseo opens: install
-a **reviewed revision**, never whatever the default branch holds today. Turn on **Enable plugins** under
-**Settings, Plugins** on the Paseo host first (it is the global switch for every plugin). Then install from a checkout
-of this repository at a release tag you read:
+Plugins are trusted code that runs with your user's access, and this one sees every agent Paseo opens: install a
+**release tag you reviewed**, never whatever the default branch holds today.
 
-```sh
-git -C /absolute/path/to/vault checkout <release-tag>      # a tag (or a commit) you reviewed
-paseo plugin install /absolute/path/to/vault/paseo-plugin
-paseo plugin ls                      # vault: running
-```
+1. Paseo, **Settings, Plugins**: turn on **Enable plugins** (the global switch for every plugin).
+2. Add the plugin: paste `github:devXpro/vault:paseo-plugin` as the plugin source and choose the release tag (for
+   example `v1.1.0`) as its revision, or in a terminal:
 
-or straight from the repository subfolder, pinned to the same tag or a full commit hash:
+   ```sh
+   paseo plugin install github:devXpro/vault:paseo-plugin --ref v1.1.0
+   ```
 
-```sh
-paseo plugin install github:devXpro/vault:paseo-plugin --ref <release-tag>
-```
+   Never install without a tag (`--ref`): that follows the default branch. Paseo checks out the whole repository; the
+   plugin needs it, because it builds `vaultd` from `cmd/`, `internal/` and `vendor/` beside it. No `npm install` is
+   needed: Paseo supplies the plugin SDK, React, React Native, TanStack Query and Zod. Requires Paseo 0.20.3 or later.
+3. Open **Settings, Plugins, Vault** and pair (below).
 
-(`<release-tag>` is the release tag or full commit hash you reviewed.) Never install without `--ref`: that follows the
-default branch. Prefer these commands to pasting a source into **Settings, Plugins, Plugin source**, which pins no
-revision unless the screen asks for one. No `npm install` is needed to run it: Paseo supplies the plugin SDK, React,
-React Native, TanStack Query and Zod. Requires Paseo 0.20 or later.
+Agents that are already open get `vault_target` before their next prompt; new agents have it from the start. Update
+deliberately: read the next release's changes, then install it again with its tag. The plugin's own log:
+`paseo plugin logs vault`.
 
-Agents that are already open get `vault_target` before their next prompt (Paseo reopens the session when it is idle);
-new agents have it from the start. Update deliberately: read the changes of the next release, then install it again
-with its tag (`--ref`), or check the tag out in your checkout and run `paseo plugin reload vault`. Read the
-daemon-side log with `paseo plugin logs vault`.
+### What the first start does
+
+- **Build.** The plugin checks the checkout (`go.mod` names `github.com/devXpro/vault`, `cmd/vaultd` exists) and
+  hashes its sources (`go.mod`, `go.sum`, `vendor/modules.txt`, `cmd/`, `internal/` without tests). When
+  `~/Library/Application Support/vaultd/bin/vaultd` was built from the same sources and plugin version, it starts at
+  once. Otherwise it builds:
+  - **Apple's Command Line Tools** (for cgo: the Keychain). Missing: the screen shows **Install**, which opens Apple's
+    installer (`xcode-select --install`); the build goes on by itself once they are in.
+  - **Go**: the one on the PATH or in the usual places (Homebrew, go.dev's installer, MacPorts). None: the plugin
+    downloads the official `go1.27.5.darwin-<arm64|amd64>.tar.gz` from go.dev, checks it against the SHA-256 pinned
+    in `server/builder.ts`, and keeps it in `~/Library/Application Support/vaultd/go/`. With `GOTOOLCHAIN=auto`, a
+    Go older than `go.mod`'s toolchain line fetches that toolchain from the Go proxy, verified by Go's checksum
+    database.
+  - `go build -mod=vendor -trimpath` (the modules come from `vendor/`, nothing else is downloaded), then an ad hoc
+    signature with the hardened runtime (`codesign --sign - --options runtime --identifier vaultd`), checked, and
+    moved into place. The log: `~/Library/Logs/vaultd/build.log`.
+- **The Keychain.** Every build has a new signature, so after each update macOS asks once whether `vaultd` may use its
+  Keychain item: click **Always Allow**.
+- **Run.** The plugin runs `vaultd run --backend paseo --paseo <Paseo's address> --parent-watch` as its child, with
+  its output in `~/Library/Logs/vaultd/vaultd.log`. `vaultd` stops when the plugin stops (it watches the pipe the
+  plugin holds) and is started again, after a growing pause, when it exits. Paseo's address comes from `PASEO_LISTEN`
+  or `daemon.listen` in Paseo's config (a loopback TCP address; anything else means `127.0.0.1:6767`). From that
+  config the plugin reads only that and its own directory (`plugins.vault.path`).
+- **Another vaultd.** When a `vaultd` already answers on the control socket (an older LaunchAgent, or one started in a
+  terminal), the plugin uses it and starts none. To let the plugin run it, remove the LaunchAgent:
+  `launchctl bootout gui/$(id -u)/<its label>` and delete its plist from `~/Library/LaunchAgents`.
+
+`VAULTD_SOCKET` (an absolute path) in Paseo's environment moves the control socket; the plugin passes it to its child
+as `--socket`.
+
+### Pair
+
+1. **Settings, Plugins, Vault**: type your hub's address (`https://hub.example.com`) and press **Connect**. This Mac
+   names itself after its computer name.
+2. The screen shows a QR code and a code. On the iPhone: the Family Hub app, **Vault**, **Pair**: scan the QR (or type
+   the code), then Face ID. The phone checks the Mac's key against what it scanned, and both remember each other.
+3. The screen shows **Paired**. Every login from then on is "Log in to X? code" and Face ID on the phone.
+
+**⋯, Unpair** makes the vault forget this Mac. If the phone's key changes (a new phone, a Face ID reset), `vaultd`
+refuses its logins and the screen offers **Pair again**.
 
 ## Develop
 
@@ -61,9 +95,15 @@ npm ci
 npm run check        # typecheck, lint and tests
 ```
 
-- `index.server.ts`: the tool, the `agent.open.before` hook and the five RPCs. `index.client.tsx`: the settings screen.
-- `server/`: the control-socket client (`control.ts`), the RPC handlers (`rpc.ts`), the tool (`tool.ts`), the hook
-  (`hook.ts`). `client/`: the screen. `shared/`: the RPC contracts, the target builder, the screen's texts.
-- The hook never throws: a throwing `agent.open.before` hook fails the open of every agent. On any problem it returns
-  the request unchanged. RPC handlers never throw either; they answer `{ running, error?, status? }`.
-- Tests run against a fake `vaultd` on a real Unix socket in a temporary directory. They never touch a Paseo daemon.
+- `index.server.ts`: the runtime (builder and child), the tool, the `agent.open.before` hook and the six RPCs
+  (`vault.status`, `vault.pair {hub}`, `vault.pair_cancel`, `vault.unpair`, `vault.install_clt`, `vault.rebuild`).
+  `index.client.tsx`: the settings screen.
+- `server/`: the builder (`builder.ts`, `digest.ts`, `exec.ts`), the child (`supervisor.ts`), both together
+  (`runtime.ts`), paths and Paseo's config (`paths.ts`), the control-socket client (`control.ts`), the RPC handlers
+  (`rpc.ts`), the tool (`tool.ts`), the hook (`hook.ts`). `client/`: the screen and its translations (`client/i18n`).
+  `shared/`: the RPC contracts, the screen's states (`view.ts`), the target builder, the version.
+- The hook never throws: a throwing `agent.open.before` hook fails the open of every agent. RPC handlers never throw
+  either.
+- Tests run against a fake `vaultd` on a real Unix socket and a fake build environment (a scratch home, a fake
+  `xcode-select`, `go`, `codesign`, `tar` and download, a fake child). They never touch a Paseo daemon, never build
+  for real and never download anything.
