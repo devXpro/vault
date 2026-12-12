@@ -30,7 +30,7 @@ func TestPairV2(t *testing.T) {
 	st := waitState(t, e.d, daemon.StatePairing)
 	pg := st.Pairing
 	if pg == nil || pg.Phase != daemon.PhaseScan || st.Name != "alices-macbook-pro" || st.Hub != e.v.Hub ||
-		pg.ExpiresAt <= time.Now().Unix() || st.Online {
+		pg.ExpiresAt <= time.Now().Unix() || st.Online || st.DeviceFingerprint != "" {
 		t.Fatalf("status while pairing: %+v", st)
 	}
 	codes := e.v.Codes()
@@ -68,7 +68,8 @@ func TestPairV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	st = waitState(t, e.d, daemon.StatePaired)
-	if st.Pairing != nil || st.Name != r.Name || st.Fingerprint != pg.Code || st.LastError != "" {
+	if st.Pairing != nil || st.Name != r.Name || st.Fingerprint != pg.Code || st.LastError != "" ||
+		st.DeviceFingerprint != confirm.Fingerprint(confirm.PublicKey(e.dev)) {
 		t.Fatalf("status after pairing: %+v", st)
 	}
 	p, err := e.st.Load()
@@ -78,6 +79,12 @@ func TestPairV2(t *testing.T) {
 	}
 	if _, ticket, err := store.NewMemory(dir).Previous(); err != nil || ticket == "" {
 		t.Fatalf("memory mode keeps its ticket: %v", err)
+	}
+	if err := e.d.Forget(); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.d.Status(); st.DeviceFingerprint != "" {
+		t.Fatalf("a pinned phone after forget: %+v", st)
 	}
 }
 
@@ -196,7 +203,8 @@ func TestStatusJSON(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	base := []string{"fingerprint", "hub", "last_error", "mode", "name", "online", "recent", "state", "version"}
+	base := []string{"device_fingerprint", "fingerprint", "hub", "last_error", "mode", "name", "online", "recent",
+		"state", "version"}
 	if got := keys(); !slices.Equal(got, base) {
 		t.Fatalf("unpaired: %v", got)
 	}

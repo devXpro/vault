@@ -125,13 +125,16 @@ type Status struct {
 	Mode    string `json:"mode"`
 	Version string `json:"version"`
 	// Hub is the current pairing's hub, or the last one used; "" when never set.
-	Hub         string         `json:"hub"`
-	Name        string         `json:"name"`
-	Fingerprint string         `json:"fingerprint"`
-	Online      bool           `json:"online"`
-	Pairing     *PairingStatus `json:"pairing,omitempty"`
-	LastError   string         `json:"last_error"`
-	Recent      []Fill         `json:"recent"`
+	Hub         string `json:"hub"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	// DeviceFingerprint is the pinned phone's: the fingerprint of its signing key, as the app's list of devices shows
+	// it; "" when no phone is pinned, or several (a pairing made by 1.0).
+	DeviceFingerprint string         `json:"device_fingerprint"`
+	Online            bool           `json:"online"`
+	Pairing           *PairingStatus `json:"pairing,omitempty"`
+	LastError         string         `json:"last_error"`
+	Recent            []Fill         `json:"recent"`
 }
 
 // shortKey is one short-lived key: for one request and round, in memory only.
@@ -269,6 +272,11 @@ func (d *Daemon) Status() Status {
 	}
 	if p := d.pairing; p != nil {
 		s.Name, s.Hub, s.Fingerprint = p.Name, p.Hub, p.Fingerprint()
+		if len(p.Devices) == 1 {
+			if dev, err := confirm.DecodeKey(p.Devices[0]); err == nil {
+				s.DeviceFingerprint = confirm.Fingerprint(dev)
+			}
+		}
 	}
 	if pd := d.pend; pd != nil {
 		s.Name, s.Hub, s.Fingerprint = pd.name, pd.hub, confirm.Fingerprint(pd.pub)
