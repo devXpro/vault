@@ -94,7 +94,7 @@ func TestRunMemoryMode(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !strings.Contains(out.String(), "hub:         "+v.Hub) {
+	if !strings.Contains(out.String(), "hub:         "+v.Hub) || !strings.Contains(out.String(), "\nphone:       ") {
 		t.Fatalf("status: %q", out.String())
 	}
 	if !strings.Contains(strings.ReplaceAll(logs.String(), " ", ""), pairCode) {

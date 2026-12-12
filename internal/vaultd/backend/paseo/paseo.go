@@ -152,9 +152,9 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 // finish runs after every fill, whatever its outcome: it empties every field vaultd filled in its tab. After done
 // and needs_code it then hands vaultd's tab (emptied) to the agent: it closes the agent's login tab and reports the
 // tab's id in res.Tab, so that a site which keeps its session in one tab (a bank) is not reloaded away from it. After
-// every other outcome it closes vaultd's tab and leaves the agent's. When the field-clearing page function fails, the
-// tab may still hold a value: it is not handed over (done closes it and reloads the agent's tab, needs_code leaves it
-// as it is) and res.Tab stays empty.
+// every other outcome it closes vaultd's tab and leaves the agent's. When the field-clearing page function fails twice,
+// the tab may still hold a value: it is closed whatever the outcome, needs_code included, nothing is handed over
+// (res.Tab stays empty), and after done the agent's tab is reloaded.
 func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 	if f.tab == "" {
 		return
@@ -164,6 +164,9 @@ func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 	cleared := true
 	if f.touched {
 		cleared = f.clear(cctx)
+		if !cleared {
+			cleared = f.clear(cctx) // once more: a Paseo hiccup should not cost the hand-over
+		}
 	}
 	handOver := res.Outcome == backend.Done || res.Outcome == backend.NeedsCode
 	if handOver && cleared {
@@ -176,10 +179,8 @@ func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 		res.Tab = f.tab
 		return
 	}
-	if res.Outcome != backend.NeedsCode {
-		if _, err := f.c.call(cctx, "browser_close_tab", map[string]any{"browserId": f.tab}); err != nil {
-			f.b.log.Warn("paseo: vaultd's tab not closed", "kind", kindOf(err))
-		}
+	if _, err := f.c.call(cctx, "browser_close_tab", map[string]any{"browserId": f.tab}); err != nil {
+		f.b.log.Warn("paseo: vaultd's tab not closed", "kind", kindOf(err))
 	}
 	if res.Outcome == backend.Done {
 		if _, err := f.c.call(cctx, "browser_reload", map[string]any{"browserId": f.agentTab}); err != nil {

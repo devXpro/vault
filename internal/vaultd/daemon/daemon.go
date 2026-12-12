@@ -125,13 +125,16 @@ type Status struct {
 	Mode    string `json:"mode"`
 	Version string `json:"version"`
 	// Hub is the current pairing's hub, or the last one used; "" when never set.
-	Hub         string         `json:"hub"`
-	Name        string         `json:"name"`
-	Fingerprint string         `json:"fingerprint"`
-	Online      bool           `json:"online"`
-	Pairing     *PairingStatus `json:"pairing,omitempty"`
-	LastError   string         `json:"last_error"`
-	Recent      []Fill         `json:"recent"`
+	Hub         string `json:"hub"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	// DeviceFingerprint is the pinned phone's: the fingerprint of its signing key, as the app's list of devices shows
+	// it; "" when no phone is pinned, or several (a pairing made by 1.0).
+	DeviceFingerprint string         `json:"device_fingerprint"`
+	Online            bool           `json:"online"`
+	Pairing           *PairingStatus `json:"pairing,omitempty"`
+	LastError         string         `json:"last_error"`
+	Recent            []Fill         `json:"recent"`
 }
 
 // shortKey is one short-lived key: for one request and round, in memory only.
@@ -269,6 +272,11 @@ func (d *Daemon) Status() Status {
 	}
 	if p := d.pairing; p != nil {
 		s.Name, s.Hub, s.Fingerprint = p.Name, p.Hub, p.Fingerprint()
+		if len(p.Devices) == 1 {
+			if dev, err := confirm.DecodeKey(p.Devices[0]); err == nil {
+				s.DeviceFingerprint = confirm.Fingerprint(dev)
+			}
+		}
 	}
 	if pd := d.pend; pd != nil {
 		s.Name, s.Hub, s.Fingerprint = pd.name, pd.hub, confirm.Fingerprint(pd.pub)
@@ -463,8 +471,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 			} else {
 				quick = 0
 			}
-			busy := d.busyOnly(ans.Events)
 			d.handle(ctx, p, client, ans.Events)
+			// After handle: an envelope seen for the first time is being filled by now, and polling again at once
+			// would only bring it back.
+			busy := d.busyOnly(ans.Events)
 			switch {
 			case quick >= 5:
 				// A newer poll of the same receiver answers ours at once: another copy may be polling.
@@ -592,11 +602,29 @@ func (d *Daemon) poll(ctx context.Context, p *store.Pairing, client *api.Client)
 	}
 	cctx, cancel := context.WithTimeout(ctx, (pollWait+20)*time.Second)
 	defer cancel()
+	if d.awaitingEnvelope() {
+		cctx = api.Urgent(cctx) // the poll that brings the envelope once the person approves
+	}
 	err = client.Call(cctx, key, wire.OpPoll, wire.Poll{Common: d.common(p), Wait: pollWait}, &ans)
 	if err != nil && ctx.Err() == nil && cctx.Err() != nil {
 		err = api.ErrUnreachable
 	}
 	return ans, err
+}
+
+// awaitingEnvelope reports whether a key vaultd published still waits for its envelope: the person may be approving
+// on the phone, and the poll that brings the envelope may use the limiter's reserve.
+func (d *Daemon) awaitingEnvelope() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, rounds := range d.keys {
+		for _, k := range rounds {
+			if !k.published.IsZero() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // handle acts on a poll's events in order.

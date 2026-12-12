@@ -31,7 +31,7 @@ An unsigned or ad-hoc build works but gives up both protections; use it for deve
 | `vaultd pair --hub https://hub.example.com` | Pairing v2. Shows a code (the new identity key's fingerprint, `ABCD EFGH IJKL MNOP`) and the same code as a QR code; scan it in the Family Hub app (Vault, Pair) or type it there, then approve on the iPhone with Face ID. At that moment the phone pins this Mac's key and `vaultd` pins the phone's key. The receiver's name is the computer's name (cleaned; vault adds `-2`, `-3` when it is taken). Ctrl-C cancels; a code lapses after 10 minutes. When a daemon runs, the pairing runs in it through its control socket; otherwise in this process. |
 | `vaultd run [--parent-watch] [--backend paseo] [--paseo http://127.0.0.1:6767]` | The daemon. Unpaired, it waits for a pairing over its socket. `--parent-watch` is child mode (below). |
 | `vaultd run --mode memory [--state DIR]` | Memory mode (the server). The first start pairs with the hub in `VAULTD_HUB` and writes the code to its log and its status; later starts re-pair with the ticket at once: the person approves on the phone (§8.7). |
-| `vaultd status` | The running daemon's status: state, hub, name, fingerprint, online, a pairing in progress, the last error, recent fills. |
+| `vaultd status` | The running daemon's status: state, hub, name, fingerprint, online, the pinned phone's fingerprint, a pairing in progress, the last error, recent fills. |
 | `vaultd unpair` | Tells vault (best effort) and forgets the pairing; the hub stays known for the next pairing. |
 | `vaultd forget` | Forgets the pairing here only (vault keeps the receiver until it is revoked on the screen). |
 
@@ -45,24 +45,33 @@ envelopes `vaultd` opens. Another key (a new phone, a reset of its keys) is refu
 
 The control socket's `status` is the Paseo plugin's only view of `vaultd` ([PROTOCOL.md](PROTOCOL.md) §9.2 has every
 field): `state` (`unpaired`, `pairing`, `paired`, `repairing`, `revoked`), `mode`, `version`, `hub`, `name`,
-`fingerprint`, `online`, `pairing` (only while pairing: `code`, `qr_png`, `expires_at`, `phase` `scan` or `confirm`),
-`last_error` and `recent` (request, outcome, time, alias). The plugin starts a pairing with `{"op":"pair","hub":…}`
-and cancels it with `{"op":"pair_cancel"}`; both answer `{}`.
+`fingerprint`, `device_fingerprint` (the pinned phone: its signing key's fingerprint, as the app lists its devices, so
+the person can compare the two once), `online`, `pairing` (only while pairing: `code`, `qr_png`, `expires_at`, `phase`
+`scan` or `confirm`), `last_error` and `recent` (request, outcome, time, alias). The plugin starts a pairing with
+`{"op":"pair","hub":…}` and cancels it with `{"op":"pair_cancel"}`; both answer `{}`.
 
 The QR code is drawn by [`rsc.io/qr`](https://pkg.go.dev/rsc.io/qr) v0.2.0 (pure Go, BSD-3-Clause, vendored): error
 correction M, a quiet zone of 4 modules, 8 pixels per module, encoding exactly the code's 16 characters.
 
 `vaultd run --parent-watch` is for a parent that holds `vaultd`'s stdin (the Paseo plugin runs it as its child): when
 stdin reaches its end, because the parent exited or closed the pipe, `vaultd` stops cleanly (fills finish, the socket
-is removed). It never outlives its parent, so no LaunchAgent is needed.
+is removed). It never outlives its parent, so no LaunchAgent is needed. It removes the socket file only while it is
+still the one it made: when the parent already started a new `vaultd` that listens there, the old one leaves it alone.
 
 ## Calm polling
 
-The hub allows a module's public sub-path 30 calls a minute per address (burst 10). `vaultd` stays well under it: one
+The hub allows a module's public sub-path 30 calls a minute per address (burst 10). `vaultd` stays under it: one
 poll at a time, at least 1 s between a poll that brought events and the next, no poll at once while vault repeats the
-envelope of a fill still running (it waits for the fill, at most 3 s at a time), and one limiter for every call (a
-burst of 8, then one every 3 s, at most 19 in a minute). A 429 holds every call for its `Retry-After` (at least 2 s);
-the poll loop backs off from 2 s, doubling to 30 s, with jitter. `last_error: rate_limited` says it happened.
+envelope of a fill still running (it waits for the fill, at most 3 s at a time), and one limiter for every call: a
+burst of 9, then one every 2.2 s (27 a minute). A login makes six calls (the poll that brings `key_needed`, the probe
+key, the poll that brings round 2, the key, the poll that brings the envelope, the report; plus a poll per 3 s of a
+fill longer than that), so logins one right after the other drain the bucket. The limiter keeps its last two tokens
+for the calls a person waits on once they approved on the phone: the poll while a published key waits for its
+envelope, and the report. Every other call waits until the bucket holds more than those two, so the waiting falls on
+the calls before the confirmation. Measured against `vaulttest` and the real module with the phone approving the
+moment it can: three logins right after a pairing each end about 1 s after the approval, their keys reach vault
+within 8 s (vault waits 10 s for each), no 429. A 429 holds every call, urgent or not, for its `Retry-After` (at least
+2 s); the poll loop backs off from 2 s, doubling to 30 s, with jitter. `last_error: rate_limited` says it happened.
 
 ## Where things are
 
@@ -121,7 +130,7 @@ backend's step outcomes. The page functions' text, snapshots and Paseo's error t
 go test -race ./...
 golangci-lint run ./...
 VAULTD_KEYCHAIN_TEST=1 go test ./internal/vaultd/store -run TestKeychainItems   # the real login keychain, opt-in (plants an -A item)
-make pagetest      # the page functions in a headless Chromium against local fake sites (Node and Playwright's headless shell)
+make pagetest      # the page functions in a headless Chromium against local fake sites (Node, Playwright's headless shell and chromium)
 ```
 
 Two layers. `internal/interop` runs the real `vaultd` daemon against the real vault module (its HTTP handler and core,
@@ -136,8 +145,14 @@ test calls the real Paseo daemon or opens a browser. `make pagetest` (`internal/
 real `arm.js`, `probe.js`, `clear.js` and `read.js` in a headless Chromium of its own (a temporary profile, two local
 origins, fake credentials): the SR2 C1 attacks (a popup watching `window.opener`, a form moved to another origin, a
 GET form, replaced builtins) and H1 (an SPA that hides its form, a code step in the same document with hidden copies),
-with a control test that shows the old in-tab fill leaking.
+with a control test that shows the old in-tab fill leaking; and SR3 M1 (a classic login page the browser keeps in its
+back-forward cache comes back empty when the agent goes back), with a control that shows the cache bringing a
+password back. Those two run in Playwright's Chromium in the new headless mode without Playwright's
+`--disable-back-forward-cache`: the headless shell never keeps a page in that cache.
 `TestNoLeak` runs whole logins with a marker password and looks for it in the logs, every body sent to vault, every
 Paseo tool argument, the status and every file left behind.
-`calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429) and a test that a 429's
-`Retry-After` holds the calls; before the fix the same login got four 429s while vault repeated the envelope.
+`calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's
+`Retry-After` holds the calls (before the fix the same login got four 429s while vault repeated the envelope), and
+three logins one right after the other with the default limits (each within 3 s of the approval, each key within
+vault's 10 s, at most six calls a login, no 429); `internal/interop` runs the same three logins against the real
+module.

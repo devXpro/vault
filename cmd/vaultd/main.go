@@ -238,7 +238,7 @@ func cmdRun(ctx context.Context, o *opts, stdin io.Reader, log *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(o.socket) }()
+	defer func() { _ = l.Close() }() // removes the socket file unless a successor's replaced it (SR3 L5)
 	go control.Serve(ctx, l, d, log)
 	if o.mode == wire.ModeMemory {
 		hub := os.Getenv("VAULTD_HUB")
@@ -386,6 +386,9 @@ func printStatus(w io.Writer, ans control.Answer) error {
 	}
 	if s.Name != "" {
 		_, _ = fmt.Fprintf(w, "name:        %s\nfingerprint: %s\nonline:      %t\n", s.Name, s.Fingerprint, s.Online)
+	}
+	if s.DeviceFingerprint != "" {
+		_, _ = fmt.Fprintf(w, "phone:       %s\n", s.DeviceFingerprint)
 	}
 	if p := s.Pairing; p != nil {
 		_, _ = fmt.Fprintf(w, "pairing:     %s (%s), until %s\n", p.Code, p.Phase,

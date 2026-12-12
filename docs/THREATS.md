@@ -134,7 +134,8 @@ read files in its workspace.
     `pagehide`, so a cached login page holds no value (VAULTD.md; covered by `pagetest`). The browser's form-state
     restoration may still bring back the login name, never the password.
 
-  When the clearing itself fails, the tab is not handed over. Closing the agent's login tab is best effort: if Paseo
+  When the clearing itself fails (twice), the tab is closed whatever the outcome and not handed over (SR3 L2).
+  Closing the agent's login tab is best effort: if Paseo
   refuses, the agent keeps both tabs and `vaultd` logs `agent_tab_open`.
 - **Timing.** `vault_wait` shows `waiting` until the receiver reports: the moment a fill starts is never visible to an
   assistant, so it cannot time a hook to it.

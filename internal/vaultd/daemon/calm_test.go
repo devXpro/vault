@@ -7,6 +7,7 @@ package daemon_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/devXpro/vault/internal/vaultd/backend"
 	"github.com/devXpro/vault/internal/vaultd/daemon"
 	"github.com/devXpro/vault/internal/vaultd/store"
+	"github.com/devXpro/vault/internal/vaultd/vaulttest"
 	"github.com/devXpro/vault/internal/wire"
 )
 
@@ -97,3 +99,71 @@ func TestHonoursRetryAfter(t *testing.T) {
 }
 
 func limited(e *env) int { return e.v.LimitedCount() }
+
+// Logins one right after the other, right after a pairing (INT3v: the second took 17 s, the first 2 s), with the
+// default limits against a fake that rate-limits like the hub. vault's flow: key_needed for round 1 (the probe), on
+// its key a cancel of round 1 and key_needed for round 2 in one answer, then the envelope once the person approves.
+// The phone approves the moment its confirmation could show, the worst case for the limiter: each login still ends
+// within 3 s of the approval, each key reaches vault within the 10 s vault waits for it, and no call is answered 429.
+func TestBackToBackLogins(t *testing.T) {
+	e := calmEnv(t, &recBackend{})
+	r := e.pair(t)
+	e.start(t)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(e.logs.String())
+		}
+	})
+	calls := func() int {
+		return e.v.CallCount(wire.OpPoll) + e.v.CallCount(wire.OpKey) + e.v.CallCount(wire.OpReport)
+	}
+	before := calls()
+	for i := range 3 {
+		req := fmt.Sprintf("lr_back%018d", i)
+		asked := time.Now()
+		e.v.Push(r.ID, wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 1, NotAfter: notAfter()})
+		keyWithin(t, e.v, req, 1, 10*time.Second)
+		probed := time.Now()
+		e.v.Push(r.ID, wire.Event{Type: wire.EventCancel, Req: req, Round: 1},
+			wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 2, NotAfter: notAfter()})
+		k := keyWithin(t, e.v, req, 2, 10*time.Second)
+		approved := time.Now()
+		e.v.PushEnvelope(r.ID, req, e.v.Seal(e.dev, k, site, "a", "b", target, exp()))
+		if rep := report(t, e.v); rep.Req != req || rep.Outcome != "done" {
+			t.Fatalf("login %d: report %+v", i+1, rep)
+		}
+		took := time.Since(approved)
+		t.Logf("login %d: probe key after %v, key after %v more, report %v after the approval", i+1,
+			probed.Sub(asked).Round(time.Millisecond), approved.Sub(probed).Round(time.Millisecond),
+			took.Round(time.Millisecond))
+		if took > 3*time.Second {
+			t.Fatalf("login %d ended %v after the approval", i+1, took)
+		}
+	}
+	// Six calls a login: the poll that brings key_needed, the probe key, the poll that brings round 2, the key, the
+	// poll that brings the envelope, the report.
+	if n := calls() - before; n > 3*6 {
+		t.Fatalf("%d calls for three logins", n)
+	}
+	if n := limited(e); n != 0 {
+		t.Fatalf("%d calls answered 429", n)
+	}
+	if st := e.d.Status(); st.LastError != "" {
+		t.Fatalf("last error %q", st.LastError)
+	}
+}
+
+// keyWithin waits up to d for the key of req's round.
+func keyWithin(t *testing.T, v *vaulttest.Vault, req string, round int, d time.Duration) vaulttest.Key {
+	t.Helper()
+	select {
+	case k := <-v.Keys:
+		if k.Req != req || k.Round != round {
+			t.Fatalf("key for %s/%d, want %s/%d", k.Req, k.Round, req, round)
+		}
+		return k
+	case <-time.After(d):
+		t.Fatalf("no key for %s/%d within %v", req, round, d)
+		return vaulttest.Key{}
+	}
+}

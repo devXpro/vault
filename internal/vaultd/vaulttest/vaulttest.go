@@ -146,10 +146,10 @@ func (v *Vault) Only() *Receiver {
 	return nil
 }
 
-// Push queues an event for a receiver and wakes its poll.
-func (v *Vault) Push(rcv string, ev wire.Event) {
+// Push queues events for a receiver and wakes its poll; events pushed together go out in one answer.
+func (v *Vault) Push(rcv string, evs ...wire.Event) {
 	v.mu.Lock()
-	v.events[rcv] = append(v.events[rcv], ev)
+	v.events[rcv] = append(v.events[rcv], evs...)
 	close(v.wake)
 	v.wake = make(chan struct{})
 	v.mu.Unlock()

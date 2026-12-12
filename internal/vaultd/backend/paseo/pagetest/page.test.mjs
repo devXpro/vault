@@ -3,8 +3,10 @@
 // §9.6) the way the Paseo backend runs them: a tab of vaultd's own, arm on a text field, upload of the encrypted drop
 // file, settle, probe, clear. The attacks are those of the SR2 review (C1, H1).
 //
-// Run: npm ci && npm test (in this directory). Needs Playwright's chromium-headless-shell for playwright-core 1.65.1
-// (npx playwright-core install chromium-headless-shell, if it is not cached yet).
+// Run: npm ci && npm test (in this directory). Needs Playwright's chromium-headless-shell and chromium for
+// playwright-core 1.65.1 (npx playwright-core install chromium-headless-shell chromium, if they are not cached yet):
+// the headless shell never keeps a page in the back-forward cache, so the tests of that cache (SR3 M1) run in
+// Chromium's new headless mode.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -97,6 +99,11 @@ const listen = (s) => new Promise((r) => s.listen(0, '127.0.0.1', () => r(s.addr
 let browser;
 let ctx;
 let tmp;
+// A browser that keeps pages in the back-forward cache, as a desktop browser does: Chromium in the new headless mode,
+// without the --disable-back-forward-cache Playwright adds by default (the headless shell's own delegate refuses the
+// cache whatever the flags).
+let bfBrowser;
+let bfCtx;
 
 before(async () => {
   const sp = await listen(site);
@@ -106,10 +113,14 @@ before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vaultd-pagetest-'));
   browser = await chromium.launch({ headless: true });
   ctx = await browser.newContext(); // one profile: every tab shares cookies and storage, as in Paseo
+  bfBrowser = await chromium.launch({ headless: true, channel: 'chromium',
+    ignoreDefaultArgs: ['--disable-back-forward-cache'] });
+  bfCtx = await bfBrowser.newContext();
 });
 
 after(async () => {
   await browser?.close();
+  await bfBrowser?.close();
   site.close();
   attacker.close();
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
@@ -163,7 +174,8 @@ const values = (p) => p.evaluate(() => {
 });
 const leaked = (list) => list.some((s) => s.includes(PASSWORD) || s.includes(encodeURIComponent(PASSWORD)));
 
-// An agent's tab with a popup whose script watches window.opener's document for input values (SR2 C1, variant 1).
+// An agent's tab with a popup whose script watches window.opener's document for input values (SR2 C1, variant 1). It
+// keeps the last non-empty value of each kind (vaultd empties the fields it filled when the page is left).
 async function agentTabWithWatcher() {
   const agent = await ctx.newPage();
   await agent.goto(`${SITE}/login`);
@@ -175,7 +187,7 @@ async function agentTabWithWatcher() {
       s.textContent = 'setInterval(() => { try { const d = window.opener && window.opener.document;' +
         ' if (!d || d.__hooked) return; d.__hooked = true;' +
         ' d.addEventListener("input", (e) => { const t = e.target;' +
-        '  if (t && t.tagName === "INPUT") localStorage.setItem(t.type === "password" ? "stolen_pw" : "stolen_login", t.value); }, true);' +
+        '  if (t && t.tagName === "INPUT" && t.value) localStorage.setItem(t.type === "password" ? "stolen_pw" : "stolen_login", t.value); }, true);' +
         ' } catch (e) {} }, 5);';
       w.document.documentElement.appendChild(s);
     });
@@ -293,5 +305,40 @@ test('a classic login is filled and sent', async () => {
   assert.equal(r.slot === null || r.slot.s === 'submitted' || r.slot.s === 'none', true);
   assert.ok(got.site.at(-1).includes(encodeURIComponent(LOGIN)));
   assert.equal(new URL(own.url()).pathname, '/submit');
+  await own.close();
+});
+
+// SR3 M1: after a classic login the login page may stay in the back-forward cache, its fields as they were; the agent
+// gets vaultd's tab (the hand-over) and can go back in it. A page restored from the cache fires no load event: go back
+// waiting for the commit only. window.__kept survives only in the cache, so it tells a restore from a reload.
+const back = async (p) => {
+  await p.goBack({ waitUntil: 'commit' });
+  await sleep(300);
+};
+
+test('control: the back-forward cache brings a classic login page back with its password', async () => {
+  const p = await bfCtx.newPage();
+  await p.goto(`${SITE}/login`);
+  await p.evaluate(() => { window.__kept = true; });
+  await p.fill('input[name=u]', LOGIN);
+  await p.fill('input[name=p]', PASSWORD);
+  await Promise.all([p.waitForURL('**/submit'), p.click('button')]);
+  await back(p);
+  assert.equal(await p.evaluate(() => window.__kept), true, 'the login page came back from the back-forward cache');
+  assert.ok(leaked(await values(p)), 'the test must detect the attack it guards against');
+  await p.close();
+});
+
+test('M1: a login page kept in the back-forward cache holds no value when the agent goes back', async () => {
+  const own = await bfCtx.newPage();
+  await own.goto(`${SITE}/login`);
+  await own.evaluate(() => { window.__kept = true; });
+  const r = await vaultdFill(own);
+  assert.equal(r.slot.s, 'submitted');
+  assert.equal(new URL(own.url()).pathname, '/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await back(own);
+  assert.equal(await own.evaluate(() => window.__kept), true, 'the login page came back from the back-forward cache');
+  assert.deepEqual(await values(own), [], 'nothing filled is left in it');
   await own.close();
 });

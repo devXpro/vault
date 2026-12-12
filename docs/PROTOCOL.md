@@ -432,7 +432,7 @@ which it handed to the agent. `message` = the text content:
 |---|---|
 | `waiting` | `Waiting for the owner to approve on the phone (code 4821). Call vault_wait again.` |
 | `done` | with `tab`: `Logged in, in a new tab of yours: <tab>. Your login tab was closed; continue in the new one (browser_list_tabs shows it). Log out of the site when you are done.` Without: `Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.` |
-| `needs_code` | with `tab`: `The site asks for a one-time code, in your tab <tab> (your login tab was closed). Ask the owner for the code and type it there. Log out of the site when you are done.` Without: `The form was sent and the site now asks for a one-time code, in the browser tab the receiver opened for the login (it is in your tab list). Ask the owner for the code. Log out of the site when you are done.` |
+| `needs_code` | with `tab`: `The site asks for a one-time code, in your tab <tab> (your login tab was closed). Ask the owner for the code and type it there. Log out of the site when you are done.` Without (the receiver could not empty the fields, so it closed its tab, §9.6 step 9): `The form was sent and the site now asks for a one-time code, but the receiver could not hand you that page safely and closed it. Open the site in your tab again and see whether you are logged in; if not, ask the owner whether to try vault_login again. Log out of the site when you are done.` |
 | `rejected` | `The form was sent but the site still asks for the password. Nothing more was tried. Tell the owner.` |
 | `denied` | `The owner declined. Do not ask again unless the owner tells you to.` |
 | `expired` | `Nobody approved in time. Ask the owner whether to try again.` |
@@ -941,7 +941,9 @@ Nothing else of `vaultd` is written to disk: no envelopes, no short-lived keys, 
   screen).
 
 Control socket (for the plugin and `vaultd status`): a Unix socket `<dir>/control.sock` (default
-`~/Library/Application Support/vaultd`; directory `0700`, socket `0600`), one JSON object per line each way:
+`~/Library/Application Support/vaultd`; directory `0700`, socket `0600`), one JSON object per line each way. A
+stopping `vaultd` removes the socket file only while it is still the one it made (same file, same modification time),
+so it never removes the socket of a `vaultd` that already took its place (SR3 L5):
 
 | Request | Answer |
 |---|---|
@@ -964,6 +966,7 @@ The status, the plugin's only view of `vaultd` (nothing secret):
   "hub": "https://hub.example.com",
   "name": "macbook-pro",
   "fingerprint": "ABCD EFGH IJKL MNOP",
+  "device_fingerprint": "QRST UVWX YZ23 4567",
   "online": true,
   "pairing": {"code": "ABCD EFGH IJKL MNOP", "qr_png": "<base64 PNG>", "expires_at": 1765480120, "phase": "scan | confirm"},
   "last_error": "",
@@ -974,6 +977,9 @@ The status, the plugin's only view of `vaultd` (nothing secret):
 - `hub`: the current pairing's (or the pairing in progress), else the last one used (`config.json`); `""` when never
   set. `name` and `fingerprint`: the pairing's; while pairing, the suggested name (then the one vault gave, once the
   code is entered) and the pending key's fingerprint; `""` when unpaired.
+- `device_fingerprint`: the pinned phone's (§9.5): the fingerprint of its signing key, as the app lists the person's
+  devices, so that the person can compare the two once (SR3 H1); `""` when unpaired, while pairing, or for a pairing
+  made by 1.0 that pinned several phones.
 - `pairing`: only in state `pairing`. `code` is the pending identity key's fingerprint; `qr_png` a PNG (base64) of a
   QR code of exactly its 16 characters without spaces (error correction M, a quiet zone of 4 modules, 8 pixels per
   module; drawn by `rsc.io/qr`, vendored); `phase` is `scan` until a person entered the code, then `confirm` while the
@@ -1016,10 +1022,15 @@ Calm polling (the hub allows a module's public sub-path 30 calls a minute per ad
   envelope `vaultd` is still filling or reporting, it waits for the fill to end (at most 3 s at a time) instead of
   polling again at once. Polling at once was the cause of the 429s seen live right after a fill: each poll came back
   at once with the same envelope, a few seconds of a Paseo fill spent the burst.
-- All of `vaultd`'s calls together (polls, keys, reports, pairing, re-pair, unpair) share one limiter: a burst of 8,
-  then one every 3 s, and never more than 19 in any minute.
-- A 429 holds every call for its `Retry-After`, at least 2 s; the poll loop's own pause starts at 2 s and doubles up
-  to 30 s, with up to a quarter more at random.
+- All of `vaultd`'s calls together (polls, keys, reports, pairing, re-pair, unpair) share one limiter: a burst of 9,
+  then one every 2.2 s (27 a minute). A login makes six calls: the poll that brings `key_needed` for round 1, the
+  probe key, the poll that brings the cancel of round 1 and `key_needed` for round 2, the key, the poll that brings
+  the envelope, the report. The last two tokens are kept for the calls a person waits on once they approved: a poll
+  while a key `vaultd` published still waits for its envelope, and a report. Every other call waits until the bucket
+  holds more than two, so when logins follow one another the waiting falls before the confirmation, within the 10 s
+  vault waits for each key, and a login ends about a second after its approval.
+- A 429 holds every call, the reserved ones too, for its `Retry-After`, at least 2 s; the poll loop's own pause
+  starts at 2 s and doubles up to 30 s, with up to a quarter more at random.
 
 ### 9.5 Opening an envelope
 
@@ -1148,7 +1159,10 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
    heuristic that can pick the wrong button; the origin checks still hold, but where the page's script sends the values
    cannot be checked). With nothing to click it empties what it set and records `no_submit`. It records its result (a
    state word, two flags and a detail code) in the random slot (kept in `sessionStorage`, so it survives a navigation of
-   the same origin) and drops its references.
+   the same origin) and drops its references. Before sending it adds a one-shot `pagehide` listener that empties every
+   field it filled (and every field carrying the mark) when the document is hidden: a classic login leaves the login
+   document, which the browser may keep in its back-forward cache with the values in its fields, and the agent could go
+   back to it in the tab it is handed (SR3 M1). The form's data went out with the submission before that.
 7. **Read the result** with `browser_evaluate` (`read.js`: `submitted`, `no_submit`, `wrong_site`, `no_fields`, … and the
    detail).
 8. **Settle** (at most 5 s), then classify with `probe.js`, which returns booleans (the top origin is allowed; a visible
@@ -1171,9 +1185,10 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
      `browserId` and the report's `tab` is that id, so the agent continues in it (`browser_list_tabs` shows it). The tab
      shares the profile's cookies and the page the login ended on, so the site's session is not reloaded away. A failure
      to close the agent's tab (Paseo refused or did not answer) never turns the outcome into a failure: `vaultd` logs
-     the detail code `agent_tab_open` and still reports the tab. When `clear.js` itself could not run (the tab may still
-     hold a value) nothing is handed over: `done` closes `vaultd`'s tab and reloads the agent's tab, `needs_code` leaves
-     the tab as it is, and the report has no `tab`;
+     the detail code `agent_tab_open` and still reports the tab. When `clear.js` could not run, twice (the tab may
+     still hold a value), nothing is handed over whatever the outcome (SR3 L2): `vaultd`'s tab is closed, after `done`
+     the agent's tab is reloaded, and the report has no `tab` (the agent's own login tab, never closed in that case,
+     is where it starts again);
    - after every other outcome: `browser_close_tab` closes `vaultd`'s tab and the agent's tab is left as it was.
 
 `vaultd` reaches only a loopback address. When Paseo is not running, or its tools answer errors, the outcome is
@@ -1218,7 +1233,8 @@ outcome the field is ignored. A receiver that sends none (a v1.0 `vaultd`) gets 
 ### 9.8 Logs
 
 `vaultd` logs to stderr (the plugin or launchd keeps it in a file under `~/Library/Logs/vaultd/`). INFO: state
-changes, request ids, outcome codes, kids, fingerprints, and the pairing code (pairing v2: the public fingerprint of
+changes, request ids, outcome codes, kids, fingerprints (the identity key's and the pinned phone's, as the status
+shows them), and the pairing code (pairing v2: the public fingerprint of
 the pending identity key, which memory mode can only show there). Never: values, the capability, the ticket, private
 keys, envelope bytes, file contents, page URLs or origins, the function text of a fill. DEBUG adds step names and
 timings, under the same rule. vault logs the same way (request ids, receiver ids, outcome codes; no aliases or sites at INFO).
