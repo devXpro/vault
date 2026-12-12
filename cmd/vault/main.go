@@ -24,7 +24,7 @@ import (
 )
 
 // version is set at build time (-ldflags "-X main.version=…").
-var version = "0.1.0"
+var version = "1.0.0"
 
 const listenAddr = ":8080" // http.port in hub-module.yaml
 

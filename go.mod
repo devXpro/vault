@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.27.5
 
 require (
-	github.com/devXpro/family-hub v1.9.2-0.20261211231935-ea60de532a48
+	github.com/devXpro/family-hub v1.10.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 	golang.org/x/net v0.65.0
