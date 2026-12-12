@@ -133,10 +133,17 @@ and 10 s more for it to finish loading, 500 ms of quiet, then a round (the page 
 manager, checks that the values took and clicks the form's submit control; up to 5 s for its result), then a watch of
 the page from outside of at most 15 s (a probe every 500 ms, an early end when two readings agree), then maybe the
 password round and its watch. A watch ends 3 s before the deadline, so the clear, the hand-over and the report still
-fit. The outcomes it can end with: `done` (only when a password went out), `needs_code`, `login_sent` (the login went
+fit; vault waits 75 s for the report. The round's type is what the page function answers when it is armed: `armed`
+(no fillable password field shown: a login-only round, whose drop file carries the login only) or `armed_password`;
+no round follows a password round. After a password round `done` comes early only after a navigation (`mv`) or 5 s of
+the same page asking for nothing; at the end of a watch that never saw the page settle or move it is `timeout`/`watch`.
+The outcomes it can end with: `done` (only when a password went out), `needs_code`, `login_sent` (the login went
 out and the site asks for nothing more: an e-mail link, an app), `rejected`, `login_rejected`, `not_accepted` (the form
 did not take the values; nothing sent), and the failures of §9.7. After `done`, `needs_code` and `login_sent` the agent
-gets `vaultd`'s tab.
+gets `vaultd`'s tab, unless its URL carries the login or the password (then the tab is closed and the outcome is
+`no_login_form`/`form_method`) or cannot be read (closed, the outcome stands). The page functions strip every `data-*`
+attribute of the fields they fill when they empty them, so a page's own scripts that read their `data-*` (a mask helper,
+unobtrusive validation) may fail in the handed-over tab.
 
 ## Tests
 
@@ -157,7 +164,8 @@ phone does with `confirm.SealEnvelope`) and `internal/vaultd/backend/paseo/paseo
 a simulated login page that decrypts the drop file as the page function does, with the agent's tab and the tab
 `vaultd` opens; the probe's readings can be scripted as a sequence before round 1 and after each round, which
 `TestWatch` uses for every row of the watch's table, the real-bank regression first: a login-only round whose login
-field stays is `login_rejected`, never `done`). No Go
+field stays is `login_rejected`, never `done`; `TestRoundType` pins the round's type to the arm answer and the
+login-only drop file without the password; `TestURLBackstop` the URL check before a hand-over). No Go
 test calls the real Paseo daemon or opens a browser. `make pagetest` (`internal/vaultd/backend/paseo/pagetest`) runs the
 real `arm.js`, `probe.js`, `clear.js` and `read.js` in a headless Chromium of its own (a temporary profile, two local
 origins, fake credentials): the SR2 C1 attacks (a popup watching `window.opener`, a form moved to another origin, a
