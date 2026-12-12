@@ -119,7 +119,7 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 		}
 		var person, onReceiver int
 		for _, r := range st.Requests {
-			if !r.open() && !r.heldBack(t) {
+			if !r.open() {
 				continue
 			}
 			person++
@@ -234,9 +234,6 @@ func (st *State) sortedRecords() []*Record {
 func (s *Service) end(st *State, r *Request, state, fail string, t int64) {
 	prev := r.State
 	r.State, r.Fail, r.Ended, r.Deadline, r.Envelope = state, fail, t, 0, ""
-	if state == statusExpired && !r.Pick && t < r.unansweredAt() {
-		r.Held = r.unansweredAt()
-	}
 	if prev != stFilling && len(r.Keys) > 0 {
 		r.Cancel = []int{0}
 	}
@@ -399,20 +396,19 @@ func (s *Service) Wait(ctx context.Context, c Caller, id string, wait *int) (Too
 		if r == nil {
 			return ToolResult{}, toolErr(errRequestUnknown)
 		}
-		now := s.now()
-		t := now.Unix()
-		status := r.toolStatus(t)
+		status := r.toolStatus()
 		if first == "" {
 			first = status
 		}
+		now := s.now()
 		left := deadline.Sub(now)
-		if status != first || status != statusWaiting || left <= 0 {
-			return waitResult(&st, r, t), nil
+		if status != first || !r.open() || left <= 0 {
+			return waitResult(&st, r), nil
 		}
 		next := left
-		if at := max(r.Deadline, r.Held); at > 0 {
-			// The request times out (or stops being held) then: view applies it even before the sweep stores it.
-			next = min(next, max(time.Unix(at, 0).Sub(now)+time.Second, time.Second))
+		if r.Deadline > 0 {
+			// The request times out then: view applies it even before the sweep stores it.
+			next = min(next, max(time.Unix(r.Deadline, 0).Sub(now)+time.Second, time.Second))
 		}
 		tick := time.NewTimer(next)
 		select {
@@ -426,8 +422,8 @@ func (s *Service) Wait(ctx context.Context, c Caller, id string, wait *int) (Too
 	}
 }
 
-func waitResult(st *State, r *Request, t int64) ToolResult {
-	status := r.toolStatus(t)
+func waitResult(st *State, r *Request) ToolResult {
+	status := r.toolStatus()
 	var text string
 	switch status {
 	case statusWaiting:
@@ -655,9 +651,7 @@ func (s *Service) keyRound(st *State, rc *Receiver, k wire.Key, now time.Time) b
 	case r.State == stProbing && k.Round == 1:
 		r.Cancel = append(r.Cancel, 1)
 		if r.Pick {
-			// From the request's creation, not from this key, so that it ends exactly when a direct request nobody
-			// answers ends for the assistant (Request.Held).
-			r.State, r.Deadline = stPicking, r.unansweredAt()
+			r.State, r.Deadline = stPicking, t+int64(pickTimeout/time.Second)
 			s.pickAlert(st, r, rc, now)
 			return false
 		}
