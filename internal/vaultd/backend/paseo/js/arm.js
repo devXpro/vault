@@ -7,6 +7,10 @@
   // It runs in the page's main world, in a tab vaultd opened itself (no agent script ever ran in it). The builtins it
   // needs are taken here, before the values exist, and refused when a script of the page replaced them with
   // non-native code; a page script that ran first could still hide a replacement from that check (docs/THREATS.md 4.2).
+  //
+  // Each field is filled the way a password manager fills a marked autofill (click, focus, key events, the whole value
+  // through the native setter, key events, an "insertReplacementText" input event, change, blur), so that a page whose
+  // controlled inputs compute their state from such events takes the value. No event carries a character of a value.
   const CFG = __VAULTD_CFG__;
   const doc = el && el.ownerDocument ? el.ownerDocument : document;
   const win = doc.defaultView;
@@ -29,11 +33,19 @@
     atob: win.atob,
     URL: win.URL,
     Event: win.Event,
+    KeyboardEvent: win.KeyboardEvent,
+    InputEvent: win.InputEvent,
+    FocusEvent: win.FocusEvent,
+    Promise: win.Promise,
+    setTimeout: win.setTimeout,
     dispatch: win.EventTarget.prototype.dispatchEvent,
     listen: win.EventTarget.prototype.addEventListener,
+    unlisten: win.EventTarget.prototype.removeEventListener,
     setValue: desc(win.HTMLInputElement.prototype, 'value').set,
     getValue: desc(win.HTMLInputElement.prototype, 'value').get,
     setAttr: win.Element.prototype.setAttribute,
+    removeAttr: win.Element.prototype.removeAttribute,
+    attrNames: win.Element.prototype.getAttributeNames,
     formAction: desc(win.HTMLFormElement.prototype, 'action').get,
     formMethod: desc(win.HTMLFormElement.prototype, 'method').get,
     btnAction: desc(win.HTMLButtonElement.prototype, 'formAction').get,
@@ -42,6 +54,8 @@
     inpMethod: desc(win.HTMLInputElement.prototype, 'formMethod').get,
     requestSubmit: win.HTMLFormElement.prototype.requestSubmit,
     click: win.HTMLElement.prototype.click,
+    focus: win.HTMLElement.prototype.focus,
+    blur: win.HTMLElement.prototype.blur,
   };
   const intact = native(fnText) && Object.keys(B).every((k) => k === 'requestSubmit' ? !B[k] || native(B[k]) : native(B[k]));
   const allowed = () => {
@@ -56,12 +70,16 @@
     try { win.top[CFG.s] = v; } catch (e) { /* ignore */ }
     try { win.top.sessionStorage.setItem(CFG.s, JSON.stringify(v)); } catch (e) { /* ignore */ }
   };
-  const visible = (f) => {
-    if (!f || f.disabled || f.readOnly) return false;
+  const wait = (ms) => new B.Promise((res) => { B.setTimeout.call(win, res, ms); });
+  // Shown on the page (a control that is disabled for now counts: the fill waits for it).
+  const shown = (f) => {
+    if (!f) return false;
     const st = win.getComputedStyle(f);
     if (st.visibility === 'hidden' || st.display === 'none') return false;
     return f.getClientRects().length > 0;
   };
+  const visible = (f) => !!f && !f.disabled && !f.readOnly && shown(f);
+  const enabled = (b) => !b.disabled && (b.getAttribute('aria-disabled') || '').toLowerCase() !== 'true';
   const textLike = (f) => {
     const t = (f.getAttribute('type') || 'text').toLowerCase();
     return t === 'text' || t === 'email' || t === 'tel' || t === '';
@@ -81,24 +99,31 @@
     }
     return all.length ? all[0] : null;
   };
+  // The control a person would press to send field f, by preference an enabled one:
+  //   1. in f's form, a shown submit control;
+  //   2. a form without one: its only shown button (type=button, role=button; a reset button does not count);
+  //   3. a form with neither: no control (the form is sent with requestSubmit);
+  //   4. no form: the nearest ancestor (5 levels at most) with a shown submit control, or exactly one shown button.
+  const pick = (list) => list.find((b) => shown(b) && enabled(b)) || list.find(shown) || null;
   const submitter = (f) => {
-    const vis = (b) => visible(b);
     if (f.form) {
-      const b = Array.from(f.form.querySelectorAll('button[type="submit"], input[type="submit"], button:not([type])'))
-        .find(vis);
-      return { form: f.form, button: b || null };
+      const b = pick(Array.from(f.form.querySelectorAll(
+        'button[type="submit"], input[type="submit"], input[type="image"], button:not([type])')));
+      if (b) return { form: f.form, button: b, kind: 1 };
+      const btns = Array.from(f.form.querySelectorAll(
+        'button:not([type="reset"]), input[type="button"], [role="button"]')).filter(shown);
+      if (btns.length === 1) return { form: f.form, button: btns[0], kind: 2 };
+      return { form: f.form, button: null, kind: 3 };
     }
-    // No form element: the nearest ancestor (5 levels at most) with a visible submit control, or exactly one
-    // visible button.
     let n = f.parentElement;
     for (let i = 0; n && i < 5; i++, n = n.parentElement) {
-      const sub = Array.from(n.querySelectorAll('button[type="submit"], input[type="submit"]')).find(vis);
-      if (sub) return { form: null, button: sub };
-      const btns = Array.from(n.querySelectorAll('button')).filter(vis);
-      if (btns.length === 1) return { form: null, button: btns[0] };
+      const sub = pick(Array.from(n.querySelectorAll('button[type="submit"], input[type="submit"]')));
+      if (sub) return { form: null, button: sub, kind: 4 };
+      const btns = Array.from(n.querySelectorAll('button')).filter(shown);
+      if (btns.length === 1) return { form: null, button: btns[0], kind: 4 };
       if (btns.length > 1) break;
     }
-    return { form: null, button: null };
+    return { form: null, button: null, kind: 0 };
   };
   // Where a form submission goes: the submitter's formaction/formmethod when it sets them, else the form's. Read
   // through the prototypes' getters, so that a field named "action" or "method" cannot stand in for them.
@@ -122,10 +147,44 @@
     if (!(f.getAttribute('aria-label') || '').trim()) B.setAttr.call(f, 'aria-label', label);
     B.setAttr.call(f, CFG.m, '');
   };
-  const setValue = (f, v) => {
+  const fire = (f, e) => B.dispatch.call(f, e);
+  // Key events without key, code, keyCode or charCode: they tell the page "a key was used", never which.
+  const keys = (f) => ['keydown', 'keypress', 'keyup'].forEach((t) =>
+    fire(f, new B.KeyboardEvent(t, { bubbles: true, cancelable: true })));
+  const fill = (f, v) => {
+    B.click.call(f);
+    B.focus.call(f);
+    const synthetic = doc.activeElement !== f; // a background document: focus() did not move the focus
+    if (synthetic) {
+      fire(f, new B.FocusEvent('focus'));
+      fire(f, new B.FocusEvent('focusin', { bubbles: true }));
+    }
+    keys(f);
     B.setValue.call(f, v);
-    B.dispatch.call(f, new B.Event('input', { bubbles: true }));
-    B.dispatch.call(f, new B.Event('change', { bubbles: true }));
+    keys(f);
+    if (B.getValue.call(f) !== v) B.setValue.call(f, v);
+    fire(f, new B.InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+    fire(f, new B.Event('change', { bubbles: true }));
+    B.blur.call(f);
+    if (synthetic) {
+      fire(f, new B.FocusEvent('blur'));
+      fire(f, new B.FocusEvent('focusout', { bubbles: true }));
+    }
+  };
+  // Empties a field (the page hears it: input, change); when the page puts a value back (a framework restoring its
+  // state), empties it once more without events. Then removes the copies a page keeps in attributes: the value
+  // attribute (React mirrors a controlled input's value there) and every data-* attribute but the mark (input-mask
+  // helpers keep the previous value there), also when the field was already empty.
+  const empty = (f) => {
+    if (B.getValue.call(f) !== '') {
+      B.setValue.call(f, '');
+      fire(f, new B.Event('input', { bubbles: true }));
+      fire(f, new B.Event('change', { bubbles: true }));
+      if (B.getValue.call(f) !== '') B.setValue.call(f, '');
+    }
+    B.attrNames.call(f).forEach((n) => {
+      if (n === 'value' || (n.startsWith('data-') && n !== CFG.m)) B.removeAttr.call(f, n);
+    });
   };
   const b64 = (s) => Uint8Array.from(B.atob.call(win, s), (c) => c.charCodeAt(0));
 
@@ -150,7 +209,10 @@
     try { raw = B.parse.call(win.JSON, await file.text()); } catch (e) { put('error'); return; }
     put('received');
     const set = [];
-    const wipe = () => set.forEach((f) => { try { setValue(f, ''); } catch (e2) { /* ignore */ } });
+    // What was filled and every marked field (copies a page made with cloneNode carry the mark). References to the
+    // fields are kept for that, never the values.
+    const touched = () => new Set([...set, ...doc.querySelectorAll('[' + CFG.m + ']')]);
+    const wipe = () => touched().forEach((f) => { try { empty(f); } catch (e2) { /* ignore */ } });
     try {
       if (!allowed()) { put('wrong_site'); return; }
       const key = await B.importKey.call(subtle, 'raw', b64(CFG.k), 'AES-GCM', false, ['decrypt']);
@@ -165,13 +227,13 @@
       let p = false;
       if (login && c.u && (CFG.r === 1 || !B.getValue.call(login))) {
         named(login, 'Login');
-        setValue(login, dec.decode(b64(c.u)));
+        fill(login, dec.decode(b64(c.u)));
         set.push(login);
         l = true;
       }
       if (pw) {
         named(pw, 'Password');
-        setValue(pw, dec.decode(b64(c.p)));
+        fill(pw, dec.decode(b64(c.p)));
         set.push(pw);
         p = true;
       }
@@ -180,24 +242,35 @@
       // A classic login leaves this document for the site's next page, and the browser may keep it in its
       // back-forward cache with the values in the fields: an agent going back in the tab vaultd hands over would find
       // them. When the document is hidden (the form's data went out with the submission before that), empty what was
-      // filled. References to the fields are kept for that, never the values.
+      // filled.
       const filled = set.slice();
       B.listen.call(win, 'pagehide', () => {
         new Set([...filled, ...doc.querySelectorAll('[' + CFG.m + ']')]).forEach((f) => {
-          try { if (B.getValue.call(f) !== '') setValue(f, ''); } catch (e2) { /* ignore */ }
+          try { empty(f); } catch (e2) { /* ignore */ }
         });
         filled.length = 0;
       }, { once: true });
+      // The page re-renders: a field it did not take is empty again (a value it reformatted counts), or gone.
+      const took = () => set.every((f) => f.isConnected && B.getValue.call(f) !== '');
+      await wait(150);
+      if (!took()) { wipe(); put('not_accepted', { d: 'value_reset', l, p }); return; }
       const sub = submitter(pw || login);
-      if (sub.form && B.requestSubmit) {
-        const btn = sub.button && sub.button.form === sub.form ? sub.button : null;
+      if (sub.button) {
+        for (let i = 0; i < 20 && !enabled(sub.button); i++) await wait(100);
+        if (!enabled(sub.button)) { wipe(); put('not_accepted', { d: 'button_disabled', l, p }); return; }
+        if (!took()) { wipe(); put('not_accepted', { d: 'value_reset', l, p }); return; }
+      }
+      if (!allowed()) { wipe(); put('wrong_site', { l, p }); return; }
+      if (sub.form) {
+        if (sub.kind === 3 && !B.requestSubmit) { wipe(); put('no_submit', { l, p }); return; }
+        const btn = sub.kind === 1 ? sub.button : null;
         const dest = destination(sub.form, btn);
         if (!dest.ok) { wipe(); put('wrong_site', { d: 'form_action', l, p }); return; }
         // The last word before the browser sends: a listener on the window runs after the page's own submit
         // handlers. A submission the page does not take over itself must still go to an allowed origin, by POST.
         const last = (e) => {
           if (e.target !== sub.form) return; // another form of the page: keep listening for ours
-          win.EventTarget.prototype.removeEventListener.call(win, 'submit', last);
+          B.unlisten.call(win, 'submit', last);
           if (e.defaultPrevented) return;
           const now = destination(sub.form, e.submitter || btn);
           if (now.ok && !now.get) return;
@@ -207,11 +280,8 @@
         };
         B.listen.call(win, 'submit', last);
         put('submitted', { l, p });
-        try {
-          B.requestSubmit.call(sub.form, btn || undefined);
-        } catch (e) {
-          B.requestSubmit.call(sub.form);
-        }
+        if (sub.button) B.click.call(sub.button);
+        else B.requestSubmit.call(sub.form);
       } else if (sub.button) {
         // No form to check: the page's own script decides where the values go.
         put('submitted', { l, p });

@@ -1,7 +1,11 @@
 () => {
   // Empties, in the page and its same-origin frames, every field vaultd filled (the mark CFG.m, also on copies the
   // page made with cloneNode), every password field (hidden and disabled ones included) and every hidden input whose
-  // name says it holds a password. vaultd runs it after every fill, whatever the outcome. Returns how many it emptied.
+  // name says it holds a password. vaultd runs it after every fill, whatever the outcome. When the page puts a value
+  // back after the emptying (a framework restoring its state), it empties the field once more without events. It also
+  // removes the copies a page keeps in attributes, from empty fields too: the value attribute (React mirrors a
+  // controlled input's value there) and every data-* attribute but the mark (input-mask helpers keep the previous
+  // value there). Returns how many fields it emptied or stripped.
   const CFG = __VAULTD_CFG__;
   const secretName = /pass|pwd|secret/i;
   let n = 0;
@@ -18,11 +22,21 @@
       /password/.test((f.getAttribute('autocomplete') || '').toLowerCase()));
     new Set([...marked, ...passwords, ...hidden]).forEach((f) => {
       if (!(f instanceof w.HTMLInputElement)) return;
-      if (getter.call(f) === '') return;
-      setter.call(f, '');
-      f.dispatchEvent(new w.Event('input', { bubbles: true }));
-      f.dispatchEvent(new w.Event('change', { bubbles: true }));
-      n++;
+      let done = false;
+      if (getter.call(f) !== '') {
+        setter.call(f, '');
+        f.dispatchEvent(new w.Event('input', { bubbles: true }));
+        f.dispatchEvent(new w.Event('change', { bubbles: true }));
+        if (getter.call(f) !== '') setter.call(f, '');
+        done = true;
+      }
+      f.getAttributeNames().forEach((a) => {
+        if (a === 'value' || (a.startsWith('data-') && a !== CFG.m)) {
+          f.removeAttribute(a);
+          done = true;
+        }
+      });
+      if (done) n++;
     });
     if (depth < 3) {
       for (let i = 0; i < w.frames.length; i++) scan(w.frames[i], depth + 1);

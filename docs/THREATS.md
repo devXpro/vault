@@ -116,10 +116,17 @@ read files in its workspace.
   `vaultd`'s own tab the scripts that ran before are the site's own (and whatever the site loads from its storage);
   the site receives the password anyway. An isolated world (a browser extension, or Playwright's utility world) is the
   structural answer; Paseo's tools offer only the main world, so it waits for the stage-4 server browser.
-- **What stays in the page afterwards.** After **every** outcome (`done`, `needs_code`, `rejected` and every failure
+- **What stays in the page afterwards.** The fill dispatches the events a password manager's autofill does (click,
+  focus, key events, the value through the native setter, an `insertReplacementText` input event, change, blur), so
+  that a site's controlled inputs take the value; none of them carries a character of a value (no `key`, `code`,
+  `keyCode`, `charCode` or `data`). After **every** outcome (`done`, `needs_code`, `rejected` and every failure
   after the hand-over) `vaultd` empties, in its tab and its same-origin frames, every field it filled (a random
   attribute marks them, and copies a page makes with `cloneNode` carry it), every password input (hidden and disabled
-  ones included) and every hidden input whose name says it holds a password (SR2 H1). Then it closes the tab, except
+  ones included) and every hidden input whose name says it holds a password (SR2 H1); a field the page fills again
+  right after (a framework restoring its state) is emptied once more without events. From the same fields, empty ones
+  included, it removes the copies a page keeps in attributes: the `value` attribute (React mirrors a controlled input's
+  value there) and every `data-*` attribute but the mark (input-mask helpers keep the previous value there); the page
+  function's own wipe and its `pagehide` emptying do the same. Then it closes the tab, except
   after `done` and `needs_code`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
   page that held the values** (SR3 M1), its JavaScript realm and its history included:
   - **Page memory.** A single-page app may keep the values in memory (a store, a closure, a form model, a component's
