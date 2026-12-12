@@ -108,12 +108,22 @@ read files in its workspace.
   submission the page handles in its own script (`fetch`) goes where that script sends it: the site's own code, not
   checkable from outside. A site that moves to another origin after the password went out is reported as `done` with
   the detail `left_origin`, which the person's screen shows ("logged in, then another site").
-- **Page builtins.** The page function takes the builtins it uses (`crypto.subtle`, `JSON.parse`, `TextDecoder`,
-  `atob`, the value setter, `dispatchEvent`, the event constructors, `click`, `focus`, `blur`, `setTimeout`, the
-  attribute methods, the form getters, `requestSubmit`) when it is armed, before any value
-  exists in the page, and refuses (`backend_unavailable`, detail `page_builtins`) if one of them is not native code.
-  What is and is not possible in the main world: a script that ran in the page before can replace anything there,
-  including `Function.prototype.toString` that the check relies on, so the check catches naive replacements only. In
+- **Page builtins.** The page function takes the builtins it uses when it is armed, before any value exists in the
+  page: `crypto.subtle`, `JSON.parse`, `TextDecoder` and `TextDecoder.prototype.decode`, `atob`,
+  `String.prototype.charCodeAt` and `Uint8Array` (base64 decoding), the value getter and setter, `dispatchEvent`, the
+  event constructors and the event getters it reads, `click`, `focus`, `blur`, `setTimeout`, `Promise` and its `then`,
+  the attribute methods, the form getters, `URL` and its `origin` getter, `checkValidity`, `requestSubmit`,
+  `Reflect.apply`, `Object.getOwnPropertyDescriptor`. It refuses (`backend_unavailable`, detail `page_builtins`) when
+  one of them is not native code, and when `Promise.prototype.constructor` or `then` is not a native data property
+  (an `await` reads them: a getter there would see the decrypted text). It calls them only through the
+  `Reflect.apply` it took, so a replacement made **after** the arm (`Function.prototype.call`, a prototype's method or
+  setter, a global) is never called with a value; the promise check runs again right before the key and the
+  plain text pass through an `await` (the slot then says `error`, detail `page_builtins`). The origin checks are plain
+  loops, not page methods, and the check itself uses no page method it has not checked. What is and is not possible
+  in the main world: a script that ran in the page before can replace anything there, including
+  `Function.prototype.toString` that the check relies on, so the check is **a speed bump against a page that knows
+  this code**, not a barrier: it stops naive hooks (SR4 M4: a wrapped `TextDecoder.prototype.decode`, a
+  `Promise.prototype.constructor` getter, an always-true `Array.prototype.includes`, all covered by `pagetest`). In
   `vaultd`'s own tab the scripts that ran before are the site's own (and whatever the site loads from its storage);
   the site receives the password anyway. An isolated world (a browser extension, or Playwright's utility world) is the
   structural answer; Paseo's tools offer only the main world, so it waits for the stage-4 server browser.
@@ -127,7 +137,12 @@ read files in its workspace.
   right after (a framework restoring its state) is emptied once more without events. From the same fields, empty ones
   included, it removes the copies a page keeps in attributes: the `value` attribute (React mirrors a controlled input's
   value there) and every `data-*` attribute but the mark (input-mask helpers keep the previous value there); the page
-  function's own wipe and its `pagehide` emptying do the same. Then it closes the tab, except
+  function's own wipe and its `pagehide` emptying do the same. The page function already strips those copies right
+  after its click (they are never submitted), and after a native POST it lets through it empties the filled fields at
+  once (the browser built the form's entry list during the click), so a classic login's waiting document holds no
+  value while the site answers. **The strip holds at the hand-over, not after:** a framework that re-renders later (a
+  `disabled={submitting}` that flips when the request completes) can write the value back into the field and its
+  `value` attribute from page memory (below). Then it closes the tab, except
   after `done`, `needs_code` and `login_sent`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
   page that held the values** (SR3 M1), its JavaScript realm and its history included:
   - **Page memory.** A single-page app may keep the values in memory (a store, a closure, a form model, a component's
@@ -145,13 +160,23 @@ read files in its workspace.
   When the clearing itself fails (twice), the tab is closed whatever the outcome and not handed over (SR3 L2).
   Closing the agent's login tab is best effort: if Paseo
   refuses, the agent keeps both tabs and `vaultd` logs `agent_tab_open`.
-- **Timing.** `vault_wait` shows `waiting` until the receiver reports: the moment a fill starts is never visible to an
-  assistant, so it cannot time a hook to it.
+- **Timing.** `vault_wait` shows `waiting` until the receiver reports, but that does not hide the fill: `vaultd`'s tab
+  appears in `browser_list_tabs` the moment the approval comes (`browser_new_tab` as the agent), so an agent that
+  polls its tabs sees the start. The windows it then has in that tab: the page load and the readiness wait before
+  round 1 (at least 0.5 s, up to about 10.5 s on a page that never finishes loading), the round's setup before the
+  upload, the fill-to-click wait with the values in the fields (150 ms, plus up to 2 s for a disabled submit control),
+  and each watch after a round (1 s plus up to 15 s) while a filled form stays in the page (an SPA in flight, a wrong
+  password that leaves the values). A misled agent can evaluate in that tab during any of them: hooks it sets after
+  the arm are never called (above), but it can read the filled fields directly between the fill and the moment
+  they are emptied, and a hook set before the arm meets only the builtins check (a speed bump).
 - **The drop file**: it lives in the agent's workspace (Paseo's rule for uploads), `0600`, under a `.gitignore` of `*`,
   and holds AES-GCM ciphertext; its key is only in the fill script sent to Paseo. It is deleted as soon as the page
   reports that it has read it (at most 3 s, and in a `finally` either way). A concurrent `git add -A` or backup would
   capture ciphertext only; a crash that leaves the file leaves ciphertext only. The input it is uploaded into has a
-  random label per round, so a page cannot plant a decoy input with the expected name.
+  random label per round, so a page cannot plant a decoy input with the expected name. The round type is decided when
+  the page function is armed (a fillable password field visible or not): a login-only round's file carries the login
+  only, so a login step, its third-party scripts and any hook in it never receive the decrypted password, and a
+  password field that appears during a login-only round is left empty.
 - **Snapshots of a filled field.** Paseo's accessibility snapshot **can** show an input's value: for an input that has
   no label, no `aria-label`, `aria-labelledby`, `title` or placeholder, the snapshot script uses the element's value as
   its accessible name, password inputs included (`nameFor()` in Paseo's browser-automation snapshot script). A filled,
@@ -165,7 +190,11 @@ read files in its workspace.
   right after a fill.
 
 Residuals: `vaultd`'s tab is in the agent's workspace, so an agent that lists its tabs and evaluates in that one
-**while** the fill runs reaches it; the model cannot time that (above), a program in a loop can (4.19). Site-level
+**while** the fill runs reaches the filled fields during the windows above; a misled model can time that (the tab
+appears at the approval), and a program in a loop can do it faster (4.19). A redirect to another origin between the
+fill and the click (a site that sends the browser to its identity provider when the login field is left) loses the
+result slot with the page: nothing was sent, but `vaultd` can read it as `done` with the detail `left_origin` (SR4
+L1a). Site-level
 persistence an agent could plant in the origin (a service worker of the site serving a cached page, storage values the
 site renders as markup, a reflected XSS in a URL) runs in `vaultd`'s tab too; the record's own login page, used when the
 record names one, keeps the agent's URL out of it. The login name may appear on the logged-in page, and the model then
