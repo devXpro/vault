@@ -1,8 +1,10 @@
 package paseo_test
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/devXpro/vault/internal/vaultd/backend"
 	"github.com/devXpro/vault/internal/vaultd/backend/paseo"
 	"github.com/devXpro/vault/internal/vaultd/backend/paseo/paseotest"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 const (
@@ -77,20 +80,36 @@ func check(t *testing.T, got backend.FillResult, want backend.Outcome, detail st
 	}
 }
 
+// checkHandedOver checks that the result names vaultd's own open tab, which browser_list_tabs now lists as the only tab.
+func checkHandedOver(t *testing.T, f *paseotest.Fake, res backend.FillResult) {
+	t.Helper()
+	ids := f.TabIDs()
+	if res.Tab == "" || res.Tab == f.Browser || len(ids) != 1 || ids[0] != res.Tab {
+		t.Fatalf("tab %q, listed %v", res.Tab, ids)
+	}
+	if !wire.TabSyntax.MatchString(res.Tab) {
+		t.Fatalf("tab %q is not a valid report tab", res.Tab)
+	}
+}
+
 func TestOneStepLogin(t *testing.T) {
 	for _, sse := range []bool{false, true} {
 		f := paseotest.New(t.TempDir())
 		f.SSE = sse
 		b := newBackend(t, f)
-		check(t, fill(t, b, f.Target()), backend.Done, "")
+		res := fill(t, b, f.Target())
+		check(t, res, backend.Done, "")
 		if len(f.Got) != 1 || f.Got[0].Login != markerLogin || f.Got[0].Password != markerPassword {
 			t.Fatalf("the page did not get the values: %d", len(f.Got))
 		}
-		// The fill ran in a tab vaultd opened at the agent tab's page; it was emptied and closed, and the agent's
-		// tab was reloaded to show the logged-in site.
-		if len(f.Opened) != 1 || f.Opened[0] != f.URL || f.Closed != 1 || f.OpenTabs() != 0 || f.AgentReloads != 1 {
-			t.Fatalf("tabs: opened %v closed %d reloads %d", f.Opened, f.Closed, f.AgentReloads)
+		// The fill ran in a tab vaultd opened at the agent tab's page; it was emptied and handed to the agent, whose
+		// login tab was closed (no reload: the session lives in the new tab).
+		if len(f.Opened) != 1 || f.Opened[0] != f.URL || f.Closed != 0 || f.OpenTabs() != 1 || f.AgentReloads != 0 ||
+			f.AgentCloses != 1 || f.AgentTabOpen() {
+			t.Fatalf("tabs: opened %v closed %d reloads %d agent closes %d", f.Opened, f.Closed, f.AgentReloads,
+				f.AgentCloses)
 		}
+		checkHandedOver(t, f, res)
 		if f.Cleared == 0 || f.ClearMarks[0] == "" {
 			t.Fatalf("not cleared after done: %d %v", f.Cleared, f.ClearMarks)
 		}
@@ -187,17 +206,18 @@ func TestOutcomes(t *testing.T) {
 	}
 }
 
-// Every outcome after a hand-over empties what vaultd filled (SR2 H1), and vaultd's tab is closed unless the site
-// asks for a code in it.
+// Every outcome after a hand-over empties what vaultd filled (SR2 H1). After done and needs_code vaultd's tab stays
+// open for the agent and its login tab is closed; after every other outcome vaultd's tab is closed and the agent's
+// stays.
 func TestEveryOutcomeClears(t *testing.T) {
 	cases := []struct {
 		name     string
 		set      func(f *paseotest.Fake)
 		want     backend.Outcome
-		keepsTab bool
+		keepsTab bool // vaultd's tab is handed to the agent
 	}{
-		{"done", nil, backend.Done, false},
-		{"done, then another origin", func(f *paseotest.Fake) { f.After.OtherOrigin = true }, backend.Done, false},
+		{"done", nil, backend.Done, true},
+		{"done, then another origin", func(f *paseotest.Fake) { f.After.OtherOrigin = true }, backend.Done, true},
 		{"needs a code", func(f *paseotest.Fake) { f.After.OTP = true }, backend.NeedsCode, true},
 		{"rejected", func(f *paseotest.Fake) { f.After.Password = true }, backend.Rejected, false},
 		{"cannot send", func(f *paseotest.Fake) {
@@ -206,7 +226,7 @@ func TestEveryOutcomeClears(t *testing.T) {
 		{"form posts elsewhere", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "wrong_site", "form_action" },
 			backend.WrongSite, false},
 		{"two steps", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{Login: true}, {Password: true}} },
-			backend.Done, false},
+			backend.Done, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -215,7 +235,8 @@ func TestEveryOutcomeClears(t *testing.T) {
 			if c.set != nil {
 				c.set(f)
 			}
-			if got := fill(t, newBackend(t, f), f.Target()); got.Outcome != c.want {
+			got := fill(t, newBackend(t, f), f.Target())
+			if got.Outcome != c.want {
 				t.Fatalf("outcome %s, want %s", got.Outcome, c.want)
 			}
 			if f.Cleared != 1 {
@@ -224,11 +245,67 @@ func TestEveryOutcomeClears(t *testing.T) {
 			if open := f.OpenTabs(); open != map[bool]int{true: 1, false: 0}[c.keepsTab] {
 				t.Fatalf("vaultd's tabs left open: %d", open)
 			}
-			if want := map[bool]int{true: 1, false: 0}[c.want == backend.Done]; f.AgentReloads != want {
-				t.Fatalf("agent tab reloads %d, want %d", f.AgentReloads, want)
+			if f.AgentReloads != 0 {
+				t.Fatalf("agent tab reloaded %d times", f.AgentReloads)
+			}
+			if c.keepsTab {
+				checkHandedOver(t, f, got)
+				if f.AgentCloses != 1 || f.AgentTabOpen() {
+					t.Fatalf("agent's login tab closes: %d", f.AgentCloses)
+				}
+			} else if got.Tab != "" || f.AgentCloses != 0 || !f.AgentTabOpen() {
+				t.Fatalf("tab %q handed over after %s, agent closes %d", got.Tab, c.want, f.AgentCloses)
 			}
 			noLeak(t, f)
 		})
+	}
+}
+
+// A failure to close the agent's login tab does not turn done into a failure: the tab is still reported.
+func TestHandOverSurvivesCloseFailure(t *testing.T) {
+	for _, code := range []string{"browser_timeout", "browser_denied", "browser_tab_not_found", "browser_unknown_error"} {
+		f := paseotest.New(t.TempDir())
+		f.AgentCloseErr = code
+		var logs bytes.Buffer
+		b, err := paseo.New(f.Server.URL, slog.New(slog.NewTextHandler(&logs, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.PageWait, b.Settle, b.Step, b.UploadWait = 300*time.Millisecond, 200*time.Millisecond,
+			5*time.Millisecond, 200*time.Millisecond
+		res := fill(t, b, f.Target())
+		check(t, res, backend.Done, "")
+		if res.Tab == "" || f.OpenTabs() != 1 || f.Closed != 0 || f.AgentCloses != 0 {
+			t.Fatalf("%s: tab %q open %d closed %d", code, res.Tab, f.OpenTabs(), f.Closed)
+		}
+		if gone := code == "browser_tab_not_found"; gone == strings.Contains(logs.String(), paseo.DetailAgentTabOpen) {
+			t.Fatalf("%s: log detail missing or unexpected: %s", code, logs.String())
+		}
+		noLeak(t, f)
+		f.Close()
+	}
+}
+
+// When the field-clearing function cannot run, the tab may still hold a value: it is not handed over.
+func TestNoHandOverWithoutClear(t *testing.T) {
+	for _, otp := range []bool{false, true} {
+		f := paseotest.New(t.TempDir())
+		f.ClearFails = true
+		f.After.OTP = otp
+		res := fill(t, newBackend(t, f), f.Target())
+		if want := map[bool]backend.Outcome{false: backend.Done, true: backend.NeedsCode}[otp]; res.Outcome != want {
+			t.Fatalf("outcome %s, want %s", res.Outcome, want)
+		}
+		if res.Tab != "" || f.AgentCloses != 0 || !f.AgentTabOpen() {
+			t.Fatalf("otp=%v: tab %q agent closes %d", otp, res.Tab, f.AgentCloses)
+		}
+		// done: as before the hand-over (vaultd's tab closed, the agent's reloaded); needs_code: the tab stays.
+		wantOpen, wantReloads := map[bool]int{false: 0, true: 1}[otp], map[bool]int{false: 1, true: 0}[otp]
+		if f.OpenTabs() != wantOpen || f.AgentReloads != wantReloads {
+			t.Fatalf("otp=%v: open %d reloads %d", otp, f.OpenTabs(), f.AgentReloads)
+		}
+		noLeak(t, f)
+		f.Close()
 	}
 }
 

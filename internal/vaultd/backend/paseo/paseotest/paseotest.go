@@ -2,7 +2,8 @@
 // tools the Paseo backend calls, simulates the agent's tab and the tab vaultd opens with browser_new_tab (a login
 // page: forms in steps, what follows the last one), plays the page functions by their purpose, decrypts the uploaded
 // drop file with the key of the armed function as the page would, and records every call so that tests can check that
-// no value ever travels in a tool argument and that nothing but a list and a reload touches the agent's tab.
+// no value ever travels in a tool argument and that nothing but a list, a reload and the close of the agent's login
+// tab (the hand-over after a login) touches the agent's tab.
 package paseotest
 
 import (
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -51,25 +53,28 @@ type Received struct {
 type Fake struct {
 	Server *httptest.Server
 
-	mu          sync.Mutex
-	Agent       string
-	Browser     string // the agent's tab
-	Cwd         string
-	WorkspaceID string
-	URL         string // the agent tab's URL
-	Forms       []Form
-	After       After
-	ArmAnswer   string            // overrides the arm function's answer ("wrong_site", "tampered")
-	Refuse      string            // the page function refuses at sending: the state it records ("wrong_site")
-	RefuseCode  string            // and its detail ("form_action")
-	LandOn      string            // vaultd's tab lands on this URL instead of the one asked for (a redirect)
-	NewTabID    string            // the id browser_new_tab answers (default: a fresh one)
-	ToolErr     map[string]string // tool -> Paseo browser error code
-	Down        bool              // answer 503
-	SSE         bool              // answer as an event stream
-	Delay       time.Duration     // before every answer
-	NoRead      bool              // the page never reads the uploaded file
+	mu            sync.Mutex
+	Agent         string
+	Browser       string // the agent's tab
+	Cwd           string
+	WorkspaceID   string
+	URL           string // the agent tab's URL
+	Forms         []Form
+	After         After
+	ArmAnswer     string            // overrides the arm function's answer ("wrong_site", "tampered")
+	Refuse        string            // the page function refuses at sending: the state it records ("wrong_site")
+	RefuseCode    string            // and its detail ("form_action")
+	LandOn        string            // vaultd's tab lands on this URL instead of the one asked for (a redirect)
+	NewTabID      string            // the id browser_new_tab answers (default: a fresh one)
+	ToolErr       map[string]string // tool -> Paseo browser error code
+	Down          bool              // answer 503
+	SSE           bool              // answer as an event stream
+	Delay         time.Duration     // before every answer
+	NoRead        bool              // the page never reads the uploaded file
+	ClearFails    bool              // the clear function cannot run (a tool error)
+	AgentCloseErr string            // browser_close_tab of the agent's own tab answers this Paseo error code
 
+	agentGone bool // the agent's tab was closed
 	idx       int
 	tabs      map[string]string // vaultd's open tabs -> URL
 	armed     map[string]any
@@ -84,6 +89,7 @@ type Fake struct {
 	Opened       []string // the URLs vaultd's tabs were opened at
 	Closed       int      // vaultd's tabs closed
 	AgentReloads int      // reloads of the agent's tab
+	AgentCloses  int      // successful closes of the agent's tab (the hand-over)
 	AgentTouched []string // any other tool on the agent's tab (must stay empty)
 }
 
@@ -102,6 +108,24 @@ func New(cwd string) *Fake {
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	return f
+}
+
+// AgentTabOpen tells whether the agent's own tab is still open.
+func (f *Fake) AgentTabOpen() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.agentGone
+}
+
+// TabIDs are the browserIds browser_list_tabs would list now, the agent's own tab first when it is open.
+func (f *Fake) TabIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ids []string
+	for _, t := range f.listTabs() {
+		ids = append(ids, t["browserId"].(string))
+	}
+	return ids
 }
 
 // Target is the vault target of the fake's tab.
@@ -217,11 +241,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 	id, _ := args["browserId"].(string)
 	switch name {
 	case "browser_list_tabs":
-		tabs := []map[string]any{{"browserId": f.Browser, "workspaceId": f.WorkspaceID, "url": f.URL, "title": "Log in"}}
-		for t, u := range f.tabs {
-			tabs = append(tabs, map[string]any{"browserId": t, "workspaceId": f.WorkspaceID, "url": u, "title": "Log in"})
-		}
-		return map[string]any{"command": "list_tabs", "tabs": tabs}, ""
+		return map[string]any{"command": "list_tabs", "tabs": f.listTabs()}, ""
 	case "browser_new_tab":
 		u, _ := args["url"].(string)
 		f.Opened = append(f.Opened, u)
@@ -237,9 +257,20 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 		return map[string]any{"command": "new_tab", "browserId": tid, "workspaceId": f.WorkspaceID, "url": u}, ""
 	}
 	if id == f.Browser {
-		if name == "browser_reload" {
+		if f.agentGone {
+			return nil, "browser_tab_not_found"
+		}
+		switch name {
+		case "browser_reload":
 			f.AgentReloads++
 			return map[string]any{"command": "reload", "browserId": id}, ""
+		case "browser_close_tab":
+			if f.AgentCloseErr != "" {
+				return nil, f.AgentCloseErr
+			}
+			f.agentGone = true
+			f.AgentCloses++
+			return map[string]any{"command": "close_tab", "browserId": id}, ""
 		}
 		f.AgentTouched = append(f.AgentTouched, name)
 		return nil, "browser_unsupported"
@@ -257,6 +288,9 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 			"format": "aria-yaml", "snapshot": f.snapshot(), "truncated": false}, ""
 	case "browser_evaluate":
 		fn, _ := args["function"].(string)
+		if f.ClearFails && strings.Contains(fn, "Empties, in the page") {
+			return nil, "browser_timeout"
+		}
 		res := f.evaluate(fn)
 		j, _ := json.Marshal(res)
 		return map[string]any{"command": "evaluate", "browserId": id, "resultJson": string(j),
@@ -266,6 +300,25 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 	default:
 		return nil, "browser_unsupported"
 	}
+}
+
+// listTabs is browser_list_tabs' answer: the agent's tab while it is open, then vaultd's open tabs by id.
+func (f *Fake) listTabs() []map[string]any {
+	var tabs []map[string]any
+	if !f.agentGone {
+		tabs = append(tabs, map[string]any{"browserId": f.Browser, "workspaceId": f.WorkspaceID, "url": f.URL,
+			"title": "Log in"})
+	}
+	ids := make([]string, 0, len(f.tabs))
+	for t := range f.tabs {
+		ids = append(ids, t)
+	}
+	sort.Strings(ids)
+	for _, t := range ids {
+		tabs = append(tabs, map[string]any{"browserId": t, "workspaceId": f.WorkspaceID, "url": f.tabs[t],
+			"title": "Log in"})
+	}
+	return tabs
 }
 
 func (f *Fake) snapshot() string {
@@ -437,5 +490,12 @@ func decrypt(path string, cfg map[string]any) (Received, error) {
 func (f *Fake) Reset() {
 	f.mu.Lock()
 	f.idx = 0
+	f.mu.Unlock()
+}
+
+// ReopenAgentTab brings the agent's own tab back after a hand-over closed it (a new task of the same agent).
+func (f *Fake) ReopenAgentTab() {
+	f.mu.Lock()
+	f.agentGone = false
 	f.mu.Unlock()
 }

@@ -55,6 +55,9 @@ type FillRequest struct {
 type FillResult struct {
 	Outcome Outcome
 	Detail  string // a short code (^[a-z_]{1,32}$) for logs and the report
+	// Tab (done and needs_code only) is the backend's own tab where the site's session now continues, handed to the
+	// agent after its login tab was closed (a Paseo browserId, wire.TabSyntax); "" when there is none.
+	Tab string
 }
 
 // Backend fills a login form. It MUST NOT log, store or return a value, and MUST fill only a document whose origin,

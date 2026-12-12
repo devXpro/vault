@@ -114,6 +114,7 @@ type shortKey struct {
 type doneReq struct {
 	outcome   backend.Outcome
 	detail    string
+	tab       string // the tab handed to the agent after done or needs_code, "" when none
 	reported  bool
 	reporting bool
 	at        time.Time

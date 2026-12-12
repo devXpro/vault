@@ -39,6 +39,7 @@ type recBackend struct {
 	got     []string
 	origins [][]string
 	outcome backend.Outcome
+	tab     string // the tab the backend hands to the agent
 	prefix  string // "browser" when empty
 }
 
@@ -62,7 +63,7 @@ func (b *recBackend) Fill(_ context.Context, r backend.FillRequest) backend.Fill
 	if o == "" {
 		o = backend.Done
 	}
-	return backend.FillResult{Outcome: o}
+	return backend.FillResult{Outcome: o, Tab: b.tab}
 }
 
 // syncBuf is a log sink safe for concurrent writes.
@@ -185,6 +186,37 @@ func login(t *testing.T, e *env, rcv, req string) vaulttest.Key {
 }
 
 func exp() int64 { return time.Now().Add(time.Minute).Unix() }
+
+// The report carries the backend's tab after done and needs_code only, and only when it has the syntax of a tab.
+func TestReportCarriesTab(t *testing.T) {
+	b := &recBackend{}
+	e := newEnv(t, store.NewMemory(""), b)
+	r := e.pair(t)
+	e.start(t)
+	dev := vaulttest.NewDevice()
+	for i, c := range []struct {
+		outcome backend.Outcome
+		tab     string
+		want    string
+	}{
+		{backend.Done, "1765480000001-1", "1765480000001-1"},
+		{backend.NeedsCode, "1765480000001-2", "1765480000001-2"},
+		{backend.Rejected, "1765480000001-3", ""},
+		{backend.Done, "not a tab!", ""},
+		{backend.Done, "", ""},
+	} {
+		b.mu.Lock()
+		b.outcome, b.tab = c.outcome, c.tab
+		b.mu.Unlock()
+		req := "lr_TTTTTTTTTTTTTTTTTTTTT" + string(rune('A'+i))
+		k := login(t, e, r.ID, req)
+		e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
+			Envelope: e.v.Seal(dev, k, site, "bella@example.com", "pw", target, exp())})
+		if rep := report(t, e.v); rep.Outcome != string(c.outcome) || rep.Tab != c.want {
+			t.Fatalf("case %d: report %+v, want tab %q", i, rep, c.want)
+		}
+	}
+}
 
 func TestPairLoginReport(t *testing.T) {
 	b := &recBackend{}
@@ -459,19 +491,22 @@ func TestNoLeak(t *testing.T) {
 	k := login(t, e, r.ID, req)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
 		Envelope: e.v.Seal(dev, k, site, markerLogin, markerPassword, fp.Target(), exp())})
-	if rep := report(t, e.v); rep.Outcome != "done" {
+	// The report names vaultd's own tab, which the agent continues in; its login tab was closed.
+	if rep := report(t, e.v); rep.Outcome != "done" || rep.Tab == "" || rep.Tab == fp.Browser ||
+		!wire.TabSyntax.MatchString(rep.Tab) || fp.AgentTabOpen() {
 		t.Fatalf("report %+v", rep)
 	}
-	// A second login whose fill fails after the hand-over.
+	// A second login whose fill fails after the hand-over, in a new tab of the agent's.
 	fp.Lock()
 	fp.After.Password = true
 	fp.Unlock()
 	fp.Reset()
+	fp.ReopenAgentTab()
 	req2 := "lr_LLLLLLLLLLLLLLLLLLLLLL"
 	k2 := login(t, e, r.ID, req2)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req2,
 		Envelope: e.v.Seal(dev, k2, site, markerLogin, markerPassword, fp.Target(), exp())})
-	if rep := report(t, e.v); rep.Outcome != "rejected" {
+	if rep := report(t, e.v); rep.Outcome != "rejected" || rep.Tab != "" || !fp.AgentTabOpen() {
 		t.Fatalf("report %+v", rep)
 	}
 	e.halt()

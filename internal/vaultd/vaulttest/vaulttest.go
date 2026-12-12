@@ -53,6 +53,7 @@ type Report struct {
 	Req     string
 	Outcome string
 	Detail  string
+	Tab     string
 }
 
 // Vault is the fake. Hub is the address vaultd pairs with (the httptest server's URL). Issuer is what the hub calls
@@ -388,7 +389,7 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
 			return
 		}
-		v.Reports <- Report{Rcv: rc.ID, Req: rep.Req, Outcome: rep.Outcome, Detail: rep.Detail}
+		v.Reports <- Report{Rcv: rc.ID, Req: rep.Req, Outcome: rep.Outcome, Detail: rep.Detail, Tab: rep.Tab}
 		answer(w, http.StatusOK, struct{}{})
 	case wire.OpUnpair:
 		v.mu.Lock()

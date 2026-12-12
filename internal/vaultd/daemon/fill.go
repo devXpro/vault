@@ -22,8 +22,9 @@ import (
 // fill opens an envelope with the request's key, checks it, runs the backend and reports (§9.4-9.7).
 func (d *Daemon) fill(ctx context.Context, p *store.Pairing, client *api.Client, req, value string,
 	rounds map[int]*shortKey) {
-	outcome, detail := d.openAndFill(ctx, p, req, value, rounds)
-	dr := &doneReq{outcome: outcome, detail: detail, at: d.now()}
+	var tab string
+	outcome, detail := d.openAndFill(ctx, p, req, value, rounds, &tab)
+	dr := &doneReq{outcome: outcome, detail: detail, tab: tab, at: d.now()}
 	d.mu.Lock()
 	delete(d.filling, req)
 	d.done[req] = dr
@@ -37,7 +38,7 @@ func (d *Daemon) fill(ctx context.Context, p *store.Pairing, client *api.Client,
 }
 
 func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value string,
-	rounds map[int]*shortKey) (backend.Outcome, string) {
+	rounds map[int]*shortKey, tab *string) (backend.Outcome, string) {
 	kid, _, err := confirm.ParseEnvelope(value)
 	if err != nil {
 		return backend.EnvelopeInvalid, "format"
@@ -110,6 +111,9 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	if !wire.DetailCode.MatchString(detail) {
 		detail = ""
 	}
+	if (res.Outcome == backend.Done || res.Outcome == backend.NeedsCode) && wire.TabSyntax.MatchString(res.Tab) {
+		*tab = res.Tab // the tab the agent continues in (D4)
+	}
 	return res.Outcome, detail
 }
 
@@ -148,7 +152,7 @@ func (d *Daemon) report(ctx context.Context, p *store.Pairing, client *api.Clien
 	for {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		err := client.Call(cctx, key, wire.OpReport, wire.Report{Common: d.common(p), Req: req,
-			Outcome: string(dr.outcome), Detail: dr.detail}, nil)
+			Outcome: string(dr.outcome), Detail: dr.detail, Tab: dr.tab}, nil)
 		cancel()
 		if err == nil {
 			d.mu.Lock()

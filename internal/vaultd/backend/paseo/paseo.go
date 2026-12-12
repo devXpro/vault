@@ -5,8 +5,9 @@
 // argument; the file holds AES-GCM ciphertext whose key is only in the page function's text.
 //
 // The fill never happens in the agent's own tab: vaultd opens a tab of its own (browser_new_tab, a tab no window of
-// the agent's pages holds a reference to), fills and settles there, empties every field it filled, closes it and
-// reloads the agent's tab, which shares the browser profile's cookies and so shows the logged-in site.
+// the agent's pages holds a reference to), fills and settles there and empties every field it filled. After a login
+// (done, needs_code) the tab is handed to the agent and the agent's login tab is closed, so that a site which keeps
+// its session in one tab is not reloaded away from it; after every other outcome vaultd's tab is closed.
 package paseo
 
 import (
@@ -43,6 +44,9 @@ const DefaultBase = "http://127.0.0.1:6767"
 
 // DropDir is the directory in the agent's workspace that holds the encrypted file for the seconds of a hand-over.
 const DropDir = ".vaultd-drop"
+
+// DetailAgentTabOpen is the log detail code of a hand-over whose agent login tab could not be closed.
+const DetailAgentTabOpen = "agent_tab_open"
 
 var (
 	//go:embed js/arm.js
@@ -140,22 +144,37 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 	if ctx.Err() != nil && res.Outcome != backend.Done && res.Outcome != backend.NeedsCode {
 		res = result(backend.Timeout, "deadline")
 	}
-	f.finish(ctx, res)
+	f.finish(ctx, &res)
 	b.log.Debug("paseo fill ended", "outcome", string(res.Outcome), "detail", res.Detail)
 	return res
 }
 
-// finish runs after every fill, whatever its outcome: it empties every field vaultd filled in its tab, closes the
-// tab (unless the site now asks for a one-time code there: the agent goes on in it, emptied), and after a done
-// reloads the agent's tab so that it shows the logged-in site.
-func (f *fill) finish(ctx context.Context, res backend.FillResult) {
+// finish runs after every fill, whatever its outcome: it empties every field vaultd filled in its tab. After done
+// and needs_code it then hands vaultd's tab (emptied) to the agent: it closes the agent's login tab and reports the
+// tab's id in res.Tab, so that a site which keeps its session in one tab (a bank) is not reloaded away from it. After
+// every other outcome it closes vaultd's tab and leaves the agent's. When the field-clearing page function fails, the
+// tab may still hold a value: it is not handed over (done closes it and reloads the agent's tab, needs_code leaves it
+// as it is) and res.Tab stays empty.
+func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 	if f.tab == "" {
 		return
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	cleared := true
 	if f.touched {
-		f.clear(cctx)
+		cleared = f.clear(cctx)
+	}
+	handOver := res.Outcome == backend.Done || res.Outcome == backend.NeedsCode
+	if handOver && cleared {
+		// A failure to close the agent's tab never turns the outcome into a failure: the login went through, and the
+		// agent gets the tab all the same.
+		if _, err := f.c.call(cctx, "browser_close_tab", map[string]any{"browserId": f.agentTab}); err != nil &&
+			!alreadyClosed(err) {
+			f.b.log.Warn("paseo: the agent's login tab not closed", "detail", DetailAgentTabOpen, "kind", kindOf(err))
+		}
+		res.Tab = f.tab
+		return
 	}
 	if res.Outcome != backend.NeedsCode {
 		if _, err := f.c.call(cctx, "browser_close_tab", map[string]any{"browserId": f.tab}); err != nil {
@@ -167,6 +186,12 @@ func (f *fill) finish(ctx context.Context, res backend.FillResult) {
 			f.b.log.Debug("paseo: the agent's tab not reloaded", "kind", kindOf(err))
 		}
 	}
+}
+
+// alreadyClosed is a tool error that says the tab is gone: nothing is left to close.
+func alreadyClosed(err error) bool {
+	var ce *callError
+	return errors.As(err, &ce) && (ce.code == "browser_tab_not_found" || ce.code == "browser_tab_closed")
 }
 
 // fill is one fill's state.
@@ -508,11 +533,14 @@ func (f *fill) read(ctx context.Context, cfg map[string]any, peek bool) roundSta
 	return st
 }
 
-// clear empties every field vaultd filled and every password field of vaultd's tab (clear.js).
-func (f *fill) clear(ctx context.Context) {
+// clear empties every field vaultd filled and every password field of vaultd's tab (clear.js); false when it could
+// not run.
+func (f *fill) clear(ctx context.Context) bool {
 	if _, err := f.eval(ctx, clearJS, map[string]any{"m": f.mark}, ""); err != nil {
 		f.b.log.Debug("paseo clear failed", "kind", kindOf(err))
+		return false
 	}
+	return true
 }
 
 // eval runs a page function with its constants and returns its result as JSON.
