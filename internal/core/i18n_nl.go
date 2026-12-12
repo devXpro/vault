@@ -109,7 +109,6 @@ var textsNL = map[string]string{
 	"ref.pair_misses":       "Te veel codes die bij geen enkele Mac horen. Probeer het over een uur opnieuw.",
 	"ref.pair_confirms":     "Je iPhone kreeg al het maximum aan goedkeuringsverzoeken voor 10 minuten. Probeer het over een paar minuten opnieuw.",
 	"confirm.pair_title":    "%s koppelen?",
-	"confirm.pair_code":     "Code: %s",
 	"confirm.pair_for":      "Voor: %s",
 	"alert.pair_no_devices": "Geen van je iPhones kan een koppeling goedkeuren. Werk de Family Hub-app bij en koppel opnieuw.",
 }

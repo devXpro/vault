@@ -109,7 +109,6 @@ var textsZHHant = map[string]string{
 	"ref.pair_misses":       "太多代碼沒有符合任何 Mac。請一小時後再試。",
 	"ref.pair_confirms":     "你的 iPhone 在 10 分鐘內收到的核准請求已達上限。請幾分鐘後再試。",
 	"confirm.pair_title":    "配對 %s？",
-	"confirm.pair_code":     "代碼：%s",
 	"confirm.pair_for":      "用於：%s",
 	"alert.pair_no_devices": "你的 iPhone 都無法核准配對。請更新 Family Hub App 後再配對。",
 }

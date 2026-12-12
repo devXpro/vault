@@ -709,8 +709,8 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
      32-byte capability (its hash in the receiver; the capability itself, and for `mode: memory` a re-pair ticket,
      kept in clear in the sealed state until the receiver fetched them, step 5);
    - the trust confirmation (hub contract A1, `OutboxItem.Trust`, no bundle): id `vault:pair:<rcv>`, kind `confirm`,
-     `requires: device`, title `Pair <name>?` in the person's language, lines `Code: XXXX XXXX XXXX XXXX` and
-     `For: Paseo` (the backends), `code` the first 4 characters of the fingerprint, 5 minutes,
+     `requires: device`, title `Pair <name>?` in the person's language, one line `For: Paseo` (the backends; no
+     code line: the phone checks the code itself, A5), `code` the first 4 characters of the fingerprint, 5 minutes,
      `trust {id: rcv, name, identity: pub}`. It counts against the person's confirmation budget.
 
    If that write fails the binding is undone, so the code works again. The form answers with the toast

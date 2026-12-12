@@ -109,7 +109,6 @@ var textsDE = map[string]string{
 	"ref.pair_misses":       "Zu viele Codes, die zu keinem Mac passen. Versuche es in einer Stunde erneut.",
 	"ref.pair_confirms":     "Dein iPhone hat schon die meisten Bestätigungsanfragen für 10 Minuten erhalten. Versuche es in ein paar Minuten erneut.",
 	"confirm.pair_title":    "%s koppeln?",
-	"confirm.pair_code":     "Code: %s",
 	"confirm.pair_for":      "Für: %s",
 	"alert.pair_no_devices": "Keines deiner iPhones kann eine Kopplung bestätigen. Aktualisiere die Family-Hub-App und kopple erneut.",
 }

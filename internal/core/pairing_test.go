@@ -61,7 +61,7 @@ func TestPairFlow(t *testing.T) {
 		t.Fatalf("the trust confirmation breaks the contract: %v", err)
 	}
 	if item.Kind != contract.NotifyConfirm || item.Requires != contract.RequiresDevice || item.Bundle != nil ||
-		item.Title != "Pair mac?" || !slices.Equal(item.Lines, []string{"Code: " + fp, "For: Paseo"}) ||
+		item.Title != "Pair mac?" || !slices.Equal(item.Lines, []string{"For: Paseo"}) ||
 		item.Code != wire.PairCode(fp)[:4] || item.Trust == nil ||
 		*item.Trust != (contract.ConfirmTrust{ID: rc.ID, Name: "mac", Identity: r.pub()}) ||
 		item.ExpiresAt != e.clock.now().Add(pairLife).UTC().Format(time.RFC3339) {

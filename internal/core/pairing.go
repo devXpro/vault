@@ -403,7 +403,7 @@ func (s *Service) pairForm(ctx context.Context, c Caller, req contract.FormReque
 		fp := confirm.Fingerprint(pub)
 		item := contract.OutboxItem{ID: trustID(rcv), Account: st.acc, Person: st.person, Kind: contract.NotifyConfirm,
 			Title: tr(lang, "confirm.pair_title", rc.Name),
-			Lines: []string{tr(lang, "confirm.pair_code", fp), tr(lang, "confirm.pair_for", backendNames(rc.Backends))},
+			Lines: []string{tr(lang, "confirm.pair_for", backendNames(rc.Backends))},
 			Code:  wire.PairCode(fp)[:4], Requires: contract.RequiresDevice, CreatedAt: now.UTC().Format(time.RFC3339),
 			ExpiresAt: now.Add(pairLife).UTC().Format(time.RFC3339),
 			Trust:     &contract.ConfirmTrust{ID: rcv, Name: rc.Name, Identity: info.Pub}}

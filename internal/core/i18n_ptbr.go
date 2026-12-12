@@ -109,7 +109,6 @@ var textsPTBR = map[string]string{
 	"ref.pair_misses":       "Códigos demais que não correspondem a nenhum Mac. Tente de novo em uma hora.",
 	"ref.pair_confirms":     "Seu iPhone já recebeu o máximo de pedidos de aprovação para 10 minutos. Tente de novo em alguns minutos.",
 	"confirm.pair_title":    "Parear %s?",
-	"confirm.pair_code":     "Código: %s",
 	"confirm.pair_for":      "Para: %s",
 	"alert.pair_no_devices": "Nenhum iPhone seu pode aprovar um pareamento. Atualize o app Family Hub e pareie de novo.",
 }

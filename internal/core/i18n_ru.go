@@ -109,7 +109,6 @@ var textsRU = map[string]string{
 	"ref.pair_misses":       "Слишком много кодов, которые не подходят ни к одному Mac. Попробуйте через час.",
 	"ref.pair_confirms":     "Ваш iPhone уже получил максимум запросов на подтверждение за 10 минут. Попробуйте через несколько минут.",
 	"confirm.pair_title":    "Связать %s?",
-	"confirm.pair_code":     "Код: %s",
 	"confirm.pair_for":      "Для: %s",
 	"alert.pair_no_devices": "Ни один ваш iPhone не может подтвердить связывание. Обновите приложение Family Hub и свяжите снова.",
 }

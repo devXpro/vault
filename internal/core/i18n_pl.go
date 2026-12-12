@@ -109,7 +109,6 @@ var textsPL = map[string]string{
 	"ref.pair_misses":       "Za dużo kodów, które nie pasują do żadnego Maca. Spróbuj za godzinę.",
 	"ref.pair_confirms":     "Twój iPhone dostał już najwięcej próśb o zatwierdzenie na 10 minut. Spróbuj za kilka minut.",
 	"confirm.pair_title":    "Sparować %s?",
-	"confirm.pair_code":     "Kod: %s",
 	"confirm.pair_for":      "Dla: %s",
 	"alert.pair_no_devices": "Żaden twój iPhone nie może zatwierdzić parowania. Zaktualizuj aplikację Family Hub i sparuj ponownie.",
 }

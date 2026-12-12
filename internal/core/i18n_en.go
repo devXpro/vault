@@ -111,7 +111,6 @@ var textsEN = map[string]string{
 	"ref.pair_misses":       "Too many codes that match no Mac. Try again in an hour.",
 	"ref.pair_confirms":     "Your iPhone already got the most approval requests for 10 minutes. Try again in a few minutes.",
 	"confirm.pair_title":    "Pair %s?",
-	"confirm.pair_code":     "Code: %s",
 	"confirm.pair_for":      "For: %s",
 	"alert.pair_no_devices": "No iPhone of yours can approve a pairing. Update the Family Hub app, then pair again.",
 }

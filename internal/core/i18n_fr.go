@@ -109,7 +109,6 @@ var textsFR = map[string]string{
 	"ref.pair_misses":       "Trop de codes qui ne correspondent à aucun Mac. Réessayez dans une heure.",
 	"ref.pair_confirms":     "Votre iPhone a déjà reçu le maximum de demandes d’approbation pour 10 minutes. Réessayez dans quelques minutes.",
 	"confirm.pair_title":    "Appairer %s ?",
-	"confirm.pair_code":     "Code : %s",
 	"confirm.pair_for":      "Pour : %s",
 	"alert.pair_no_devices": "Aucun de vos iPhone ne peut approuver un appairage. Mettez à jour l’app Family Hub, puis appairez de nouveau.",
 }

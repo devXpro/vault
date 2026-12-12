@@ -109,7 +109,6 @@ var textsAR = map[string]string{
 	"ref.pair_misses":       "رموز كثيرة جدًا لا تطابق أي Mac. حاول مرة أخرى بعد ساعة.",
 	"ref.pair_confirms":     "تلقى iPhone الخاص بك بالفعل الحد الأقصى من طلبات الموافقة خلال 10 دقائق. حاول مرة أخرى بعد بضع دقائق.",
 	"confirm.pair_title":    "اقتران %s؟",
-	"confirm.pair_code":     "الرمز: %s",
 	"confirm.pair_for":      "لـ: %s",
 	"alert.pair_no_devices": "لا يوجد iPhone لديك يمكنه الموافقة على الاقتران. حدِّث تطبيق Family Hub ثم أعد الاقتران.",
 }

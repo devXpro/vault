@@ -109,7 +109,6 @@ var textsIT = map[string]string{
 	"ref.pair_misses":       "Troppi codici che non corrispondono a nessun Mac. Riprova tra un’ora.",
 	"ref.pair_confirms":     "Il tuo iPhone ha già ricevuto il massimo delle richieste di approvazione per 10 minuti. Riprova tra qualche minuto.",
 	"confirm.pair_title":    "Abbinare %s?",
-	"confirm.pair_code":     "Codice: %s",
 	"confirm.pair_for":      "Per: %s",
 	"alert.pair_no_devices": "Nessun tuo iPhone può approvare un abbinamento. Aggiorna l’app Family Hub, poi abbina di nuovo.",
 }

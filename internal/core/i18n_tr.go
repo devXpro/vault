@@ -109,7 +109,6 @@ var textsTR = map[string]string{
 	"ref.pair_misses":       "Hiçbir Mac ile eşleşmeyen çok fazla kod. Bir saat sonra yeniden deneyin.",
 	"ref.pair_confirms":     "iPhone’unuz 10 dakika için en fazla onay isteğini zaten aldı. Birkaç dakika sonra yeniden deneyin.",
 	"confirm.pair_title":    "%s eşleştirilsin mi?",
-	"confirm.pair_code":     "Kod: %s",
 	"confirm.pair_for":      "Kullanım: %s",
 	"alert.pair_no_devices": "Hiçbir iPhone’unuz bir eşleştirmeyi onaylayamıyor. Family Hub uygulamasını güncelleyin ve yeniden eşleştirin.",
 }
