@@ -35,7 +35,8 @@ tools:
 storage:
   database: mongo
 person_delete: true
-# alert: a pick ("which login?") and a revoked receiver; confirm: every login, show and re-pair, approved with Face ID.
+# alert: a pick ("which login?") and a revoked receiver; confirm: every login, show, pairing and re-pair, approved with
+# Face ID.
 notify: [alert, confirm]
 tab:
   title:
@@ -55,7 +56,7 @@ tab:
     "zh-Hant": "保險庫"
   icon: wallet
 # Records are added and changed from the iPhone app only: the login and the password are sealed to the phone
-# (seal: device), and the website is bound into that seal (docs/PROTOCOL.md §4.2).
+# (seal: device), and the website is bound into that seal (docs/PROTOCOL.md §4.2). The form pair pairs a receiver.
 forms:
   add:
     title:
@@ -319,6 +320,75 @@ forms:
           "zh-Hans": "显示在手机上的提示"
           "zh-Hant": "顯示在手機上的提示"
         type: text
+  # Pairing (docs/PROTOCOL.md §8.3): the code the Mac shows, scanned or typed. The iPhone app keeps it for 10 minutes
+  # and checks the key of the trust confirmation that follows against it (pins: receiver).
+  pair:
+    title:
+      en: "Pair a Mac"
+      ru: "Связать Mac"
+      uk: "Зв’язати Mac"
+      pl: "Sparuj Maca"
+      de: "Mac koppeln"
+      fr: "Appairer un Mac"
+      es: "Emparejar un Mac"
+      it: "Abbina un Mac"
+      nl: "Mac koppelen"
+      "pt-BR": "Parear um Mac"
+      tr: "Mac eşleştir"
+      ar: "اقتران Mac"
+      "zh-Hans": "配对 Mac"
+      "zh-Hant": "配對 Mac"
+    description:
+      en: "On the Mac, press Connect in the Vault plugin of Paseo (or run vaultd pair). Scan the QR code it shows, or type its code. Then approve with Face ID."
+      ru: "На Mac нажмите «Подключить» в плагине Vault в Paseo (или запустите vaultd pair). Отсканируйте показанный QR-код или введите код. Затем подтвердите через Face ID."
+      uk: "На Mac натисніть «Підключити» в плагіні Vault у Paseo (або запустіть vaultd pair). Відскануйте показаний QR-код або введіть код. Потім підтвердьте через Face ID."
+      pl: "Na Macu naciśnij „Połącz” we wtyczce Vault w Paseo (albo uruchom vaultd pair). Zeskanuj pokazany kod QR albo wpisz kod. Potem zatwierdź przez Face ID."
+      de: "Drücke auf dem Mac im Vault-Plugin von Paseo auf „Verbinden“ (oder starte vaultd pair). Scanne den angezeigten QR-Code oder gib den Code ein. Bestätige dann mit Face ID."
+      fr: "Sur le Mac, appuyez sur « Connecter » dans le plugin Vault de Paseo (ou lancez vaultd pair). Scannez le code QR affiché ou saisissez le code. Puis approuvez avec Face ID."
+      es: "En el Mac, pulsa «Conectar» en el plugin Vault de Paseo (o ejecuta vaultd pair). Escanea el código QR que muestra o escribe el código. Luego aprueba con Face ID."
+      it: "Sul Mac premi «Connetti» nel plugin Vault di Paseo (o esegui vaultd pair). Scansiona il codice QR mostrato o inserisci il codice. Poi approva con Face ID."
+      nl: "Druk op de Mac op ‘Verbinden’ in de Vault-plug-in van Paseo (of start vaultd pair). Scan de getoonde QR-code of typ de code. Keur daarna goed met Face ID."
+      "pt-BR": "No Mac, toque em “Conectar” no plugin Vault do Paseo (ou rode vaultd pair). Escaneie o código QR mostrado ou digite o código. Depois aprove com o Face ID."
+      tr: "Mac’te Paseo’nun Vault eklentisinde “Bağlan”a basın (ya da vaultd pair çalıştırın). Gösterilen QR kodunu tarayın veya kodu yazın. Ardından Face ID ile onaylayın."
+      ar: "على الـ Mac، اضغط «اتصال» في إضافة Vault في Paseo (أو شغّل vaultd pair). امسح رمز QR المعروض أو اكتب الرمز. ثم وافق باستخدام Face ID."
+      "zh-Hans": "在 Mac 上，点按 Paseo 中 Vault 插件的“连接”（或运行 vaultd pair）。扫描显示的二维码或输入代码，然后用 Face ID 批准。"
+      "zh-Hant": "在 Mac 上，點按 Paseo 中 Vault 外掛的「連接」（或執行 vaultd pair）。掃描顯示的 QR 碼或輸入代碼，然後用 Face ID 核准。"
+    submit:
+      en: "Pair"
+      ru: "Связать"
+      uk: "Зв’язати"
+      pl: "Sparuj"
+      de: "Koppeln"
+      fr: "Appairer"
+      es: "Emparejar"
+      it: "Abbina"
+      nl: "Koppelen"
+      "pt-BR": "Parear"
+      tr: "Eşleştir"
+      ar: "اقتران"
+      "zh-Hans": "配对"
+      "zh-Hant": "配對"
+    fields:
+      - key: code
+        label:
+          en: "Code from the Mac"
+          ru: "Код с Mac"
+          uk: "Код із Mac"
+          pl: "Kod z Maca"
+          de: "Code vom Mac"
+          fr: "Code du Mac"
+          es: "Código del Mac"
+          it: "Codice dal Mac"
+          nl: "Code van de Mac"
+          "pt-BR": "Código do Mac"
+          tr: "Mac’teki kod"
+          ar: "الرمز من الـ Mac"
+          "zh-Hans": "Mac 上的代码"
+          "zh-Hant": "Mac 上的代碼"
+        type: text
+        required: true
+        scan: qr
+        pins: receiver
 limits:
   memory: 256m
   cpus: 0.5

@@ -116,9 +116,11 @@ func (h hubClient) token(scope, method, target string, body []byte, public bool)
 	c := contract.IdentityClaims{Issuer: issuer, Audience: wire.Module, Client: h.client, Scope: scope,
 		IssuedAt: now, ExpiresAt: now + 60, ID: rand.Text(), Method: method, Target: target,
 		BodyHash: contract.BodyHash(body)}
-	if public {
+	switch {
+	case public:
 		c.Client, c.Scope = contract.ClientHub, contract.ScopePublic
-	} else {
+	case scope == contract.ScopeOutbox: // about the module as a whole: no person
+	default:
 		c.Subject, c.Account, c.Name, c.Role = h.sub, h.acc, "Alice", "owner"
 		if scope == contract.ScopeApp {
 			c.App, c.Client = "memoapp", contract.ClientApp
@@ -213,37 +215,76 @@ func TestDoors(t *testing.T) {
 	}
 }
 
-// TestPairOverHTTP: the screen makes a code, a receiver pairs through the public sub-path and polls; a wrong body is
-// invalid, a wrong capability denied.
+// TestPairOverHTTP: pairing v2 through the hub's doors: pair_start on the public sub-path, the person's form pair, the
+// trust confirmation from the outbox approved by a phone, pair_wait; then the receiver polls. A wrong body is invalid,
+// a wrong capability denied, and the v1 op pair is gone.
 func TestPairOverHTTP(t *testing.T) {
 	ts, signer := start(t)
 	h := hubClient{t: t, ts: ts, signer: signer, acc: "acc_family", sub: "per_alice", client: contract.ClientHub}
-	code, body := h.do(contract.ScopeTab, http.MethodPost, contract.PathTabAction, contract.TabActionRequest{Action: "pair"})
-	if code != http.StatusOK {
-		t.Fatalf("pair action: %d %s", code, body)
-	}
-	var res contract.TabActionResult
-	if err := json.Unmarshal(body, &res); err != nil {
-		t.Fatal(err)
-	}
-	var pairing string
-	for _, s := range res.Document.Sections {
-		if s.ID == "pairing" {
-			pairing = s.Rows[0].Title
-		}
-	}
-	if len(pairing) != 11 {
-		t.Fatalf("no pairing code on the screen: %s", body)
-	}
 	id, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	pub := confirm.Encode(confirm.PublicKey(id))
-	b, _ := wire.Sign(id, wire.OpPair, wire.Pair{Code: pairing, Name: "mac", Pub: pub, Backends: []string{"paseo"},
-		Mode: wire.ModeKeychain, TS: time.Now().Unix(), N: wire.Nonce()})
-	code, body = h.do(contract.ScopePublic, http.MethodPost, "/api/public/v1/pair", b)
-	var pa wire.PairAnswer
-	if code != http.StatusOK || json.Unmarshal(body, &pa) != nil || pa.Hub != issuer || pa.Cap == "" {
-		t.Fatalf("pair: %d %s", code, body)
+	public := func(op string, payload any) (int, []byte) {
+		b, _ := wire.Sign(id, op, payload)
+		return h.do(contract.ScopePublic, http.MethodPost, "/api/public/v1/"+op, b)
 	}
+	code, body := public(wire.OpPairStart, wire.PairStart{Pub: pub, Name: "Mac", Backends: []string{"paseo"},
+		Mode: wire.ModeKeychain, TS: time.Now().Unix(), N: wire.Nonce()})
+	var started wire.PairStartAnswer
+	if code != http.StatusOK || json.Unmarshal(body, &started) != nil || started.Hub != issuer ||
+		started.Code != wire.PairCode(confirm.Fingerprint(confirm.PublicKey(id))) {
+		t.Fatalf("pair_start: %d %s", code, body)
+	}
+	if code, _ := public(wire.OpPair, wire.Pair{Code: "ABCDE12345", Name: "mac", Pub: pub, Backends: []string{"paseo"},
+		Mode: wire.ModeKeychain, TS: time.Now().Unix(), N: wire.Nonce()}); code != http.StatusNotFound {
+		t.Fatalf("the v1 op pair: %d", code)
+	}
+
+	code, body = h.do(contract.ScopeForm, http.MethodPost, "/hub/v1/forms/pair",
+		contract.FormRequest{Values: map[string]string{"code": strings.ToLower(started.Code)}, Action: "pair"})
+	var res contract.TabActionResult
+	if code != http.StatusOK || json.Unmarshal(body, &res) != nil || res.Toast == "" {
+		t.Fatalf("the form pair: %d %s", code, body)
+	}
+	code, body = h.do(contract.ScopeForm, http.MethodPost, "/hub/v1/forms/pair",
+		contract.FormRequest{Values: map[string]string{"code": "nope"}, Action: "pair"})
+	var ref contract.FormRefusal
+	if code != http.StatusUnprocessableEntity || json.Unmarshal(body, &ref) != nil || ref.Error != "invalid" ||
+		ref.Field != "code" || ref.Message == "" {
+		t.Fatalf("a bad code: %d %s", code, body)
+	}
+
+	var item contract.OutboxItem
+	code, body = h.do(contract.ScopeOutbox, http.MethodGet, contract.PathOutbox, nil)
+	var box contract.Outbox
+	if code != http.StatusOK || json.Unmarshal(body, &box) != nil {
+		t.Fatalf("outbox: %d %s", code, body)
+	}
+	for _, it := range box.Items {
+		if strings.HasPrefix(it.ID, "vault:pair:") {
+			item = it
+		}
+	}
+	if item.Trust == nil || item.Trust.Identity != pub || item.Trust.Name != "mac" {
+		t.Fatalf("no trust confirmation: %s", body)
+	}
+	phone, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	devicePub := confirm.PublicKey(phone)
+	d := confirm.Decision{Request: confirm.RequestHash(issuer, wire.Module, item), Decision: contract.ResultApproved,
+		DeviceKey: confirm.KID(devicePub), DecidedAt: time.Now().UnixMilli()}
+	sig, _ := confirm.Sign(phone, d.Statement())
+	result := contract.NotifyResult{ID: item.ID, State: contract.ResultApproved, At: time.Now().UTC().Format(time.RFC3339),
+		Confirm: &contract.ConfirmAnswer{Via: contract.ViaDevice, DecidedAt: d.DecidedAt, DeviceKey: d.DeviceKey,
+			DevicePub: confirm.Encode(devicePub), Request: confirm.Encode(d.Request), Sig: confirm.Encode(sig)}}
+	if code, body := h.do(contract.ScopeNotify, http.MethodPost, contract.PathNotifyResult, result); code != http.StatusNoContent {
+		t.Fatalf("result: %d %s", code, body)
+	}
+	code, body = public(wire.OpPairWait, wire.PairWait{Pub: pub, TS: time.Now().Unix(), N: wire.Nonce()})
+	var pa wire.PairWaitAnswer
+	if code != http.StatusOK || json.Unmarshal(body, &pa) != nil || pa.Status != wire.PairPaired || pa.Hub != issuer ||
+		pa.Cap == "" || pa.Name != "mac" || pa.Device != confirm.Encode(devicePub) {
+		t.Fatalf("pair_wait: %d %s", code, body)
+	}
+	pairing := started.Code
 	poll := func(capability string) (int, []byte) {
 		b, _ := wire.Sign(id, wire.OpPoll, wire.Poll{Common: wire.Common{Rcv: pa.Rcv, Cap: capability,
 			TS: time.Now().Unix(), N: wire.Nonce()}})

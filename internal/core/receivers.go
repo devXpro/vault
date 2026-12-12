@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/devXpro/family-hub/pkg/contract"
@@ -31,17 +30,16 @@ type APIError struct {
 func (e *APIError) Error() string { return "receiver api: " + e.Code }
 
 var (
-	apiDenied   = &APIError{Status: 403, Code: wire.ErrDenied}
-	apiRevoked  = &APIError{Status: 403, Code: wire.ErrRevoked}
-	apiInvalid  = &APIError{Status: 400, Code: wire.ErrInvalid}
-	apiNameUsed = &APIError{Status: 409, Code: wire.ErrNameTaken}
+	apiDenied  = &APIError{Status: 403, Code: wire.ErrDenied}
+	apiRevoked = &APIError{Status: 403, Code: wire.ErrRevoked}
+	apiInvalid = &APIError{Status: 400, Code: wire.ErrInvalid}
 )
 
 func apiLimited(retry time.Duration) *APIError {
 	return &APIError{Status: 429, Code: wire.ErrRateLimited, RetryAfter: max(1, int(retry/time.Second))}
 }
 
-// Per receiver limits (PROTOCOL §8.8) and the pairing guard (§8.3).
+// Per receiver limits (PROTOCOL §8.8).
 var opLimits = map[string]struct {
 	n      int
 	window time.Duration
@@ -52,14 +50,6 @@ var opLimits = map[string]struct {
 	wire.OpUnpair: {6, time.Minute},
 	wire.OpRepair: {40, 10 * time.Minute},
 }
-
-const (
-	pairFailWindow = time.Hour
-	pairFailMax    = 20
-	pairPause      = 15 * time.Minute
-	codeAlphabet   = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // Crockford base32
-	codeLen        = 10
-)
 
 // dummyKey verifies the signature of a call that names no receiver, so that an unknown receiver costs about the same
 // time as a known one.
@@ -74,7 +64,8 @@ var dummyKey = func() []byte {
 // Receive serves one call of the receiver API: op is the path's last segment, body the request body. The answer is the
 // JSON to send with 200; an *APIError is a refusal.
 func (s *Service) Receive(ctx context.Context, op string, body []byte) (any, error) {
-	if !slices.Contains([]string{wire.OpPair, wire.OpRepair, wire.OpPoll, wire.OpKey, wire.OpReport, wire.OpUnpair}, op) {
+	if !slices.Contains([]string{wire.OpPairStart, wire.OpPairWait, wire.OpRepair, wire.OpPoll, wire.OpKey, wire.OpReport,
+		wire.OpUnpair}, op) {
 		return nil, &APIError{Status: 404, Code: "not_found"}
 	}
 	var b wire.Body
@@ -82,8 +73,10 @@ func (s *Service) Receive(ctx context.Context, op string, body []byte) (any, err
 		return nil, apiInvalid
 	}
 	switch op {
-	case wire.OpPair:
-		return s.pair(ctx, b)
+	case wire.OpPairStart:
+		return s.pairStart(ctx, b)
+	case wire.OpPairWait:
+		return s.pairWait(ctx, b)
 	case wire.OpRepair:
 		return s.repair(ctx, b)
 	}
@@ -175,10 +168,12 @@ func (s *Service) authenticate(ctx context.Context, op string, b wire.Body) (aut
 		return authed{}, err
 	}
 	var refusal error
+	handed := "" // the code of a pairing this call ends the hand-over of
 	err = s.update(ctx, doc.Acc, doc.Person, func(st *State, now time.Time) error {
-		refusal = nil
+		refusal, handed = nil, ""
 		rc := st.receiver(c.Rcv)
-		if rc == nil {
+		if rc == nil || rc.pairing() {
+			// A receiver whose pairing the person has not approved is not there yet.
 			refusal = apiDenied
 			return errSkip
 		}
@@ -228,6 +223,10 @@ func (s *Service) authenticate(ctx context.Context, op string, b wire.Body) (aut
 			return errSkip
 		}
 		changed := false
+		if rc.Pair != nil && op == wire.OpPoll {
+			// The receiver has its pairing: the capability in clear and the pending pairing go (PROTOCOL §8.3).
+			handed, rc.Pair, changed = rc.Pair.Code, nil, true
+		}
 		if rc.Issue {
 			// The new generation is in use: its re-pair is over, the old one's ticket goes.
 			rc.Issue, changed = false, true
@@ -250,6 +249,9 @@ func (s *Service) authenticate(ctx context.Context, op string, b wire.Body) (aut
 	}
 	if refusal != nil {
 		return authed{}, refusal
+	}
+	if handed != "" {
+		s.handedOut(ctx, handed)
 	}
 	// Limits per instance (M2): a copy of the receiver spends its own budget, never the real one's.
 	if l := opLimits[op]; !s.limits.allow(op+"|"+c.Rcv+"|"+c.Inst, l.n, l.window, s.now()) {
@@ -404,132 +406,6 @@ func (s *Service) key(ctx context.Context, a authed, p wire.Key) (any, error) {
 		return nil, refusal
 	}
 	return struct{}{}, nil
-}
-
-// normalizeCode is a pairing code as typed: upper case, spaces and dashes gone, O as 0, I and L as 1. "" when it is
-// not 10 characters of Crockford base32 then.
-func normalizeCode(s string) string {
-	s = strings.ToUpper(s)
-	s = strings.NewReplacer(" ", "", "-", "", "O", "0", "I", "1", "L", "1").Replace(s)
-	if len(s) != codeLen || strings.Trim(s, codeAlphabet) != "" {
-		return ""
-	}
-	return s
-}
-
-// newPairingCode is 10 random characters of Crockford base32 (50 bits).
-func newPairingCode() string {
-	b := make([]byte, codeLen)
-	_, _ = rand.Read(b)
-	for i := range b {
-		b[i] = codeAlphabet[b[i]&31]
-	}
-	return string(b)
-}
-
-// pairFailed counts a wrong pairing code; 20 in an hour pause pairing for 15 minutes (PROTOCOL §8.3).
-func (s *Service) pairFailed(now time.Time) {
-	s.pairMu.Lock()
-	defer s.pairMu.Unlock()
-	s.pairFailures = slices.DeleteFunc(s.pairFailures, func(t time.Time) bool { return now.Sub(t) >= pairFailWindow })
-	s.pairFailures = append(s.pairFailures, now)
-	if len(s.pairFailures) >= pairFailMax {
-		s.pairPaused = now.Add(pairPause)
-		s.pairFailures = nil
-		s.log.Warn("pairing paused after many wrong codes")
-	}
-}
-
-// pairingPaused is how long pairing stays paused, 0 when it is not.
-func (s *Service) pairingPaused(now time.Time) time.Duration {
-	s.pairMu.Lock()
-	defer s.pairMu.Unlock()
-	return max(0, s.pairPaused.Sub(now))
-}
-
-var knownBackends = []string{wire.BackendPaseo, wire.BackendBrowser}
-
-// pair pairs a receiver with an open pairing code (PROTOCOL §8.3).
-func (s *Service) pair(ctx context.Context, b wire.Body) (any, error) {
-	raw, sig, err := wire.Open(b)
-	if err != nil {
-		return nil, apiInvalid
-	}
-	var p wire.Pair
-	if json.Unmarshal(raw, &p) != nil {
-		return nil, apiInvalid
-	}
-	pub, err := confirm.DecodeKey(p.Pub)
-	if err != nil {
-		return nil, apiInvalid
-	}
-	if wire.Verify(pub, wire.OpPair, b.P, sig) != nil {
-		return nil, apiDenied
-	}
-	now := s.now()
-	if d := s.pairingPaused(now); d > 0 {
-		return nil, apiLimited(d)
-	}
-	if !s.freshCall(p.Pub, p.TS, p.N, now) {
-		return nil, apiDenied
-	}
-	if !wire.ReceiverName.MatchString(p.Name) || p.Mode != wire.ModeKeychain && p.Mode != wire.ModeMemory ||
-		len(p.Backends) == 0 || len(p.Backends) > len(knownBackends) {
-		return nil, apiInvalid
-	}
-	for i, be := range p.Backends {
-		if !slices.Contains(knownBackends, be) || slices.Contains(p.Backends[:i], be) {
-			return nil, apiInvalid
-		}
-	}
-	code := normalizeCode(p.Code)
-	if code == "" {
-		s.pairFailed(now)
-		return nil, apiDenied
-	}
-	hash := hashHex(code)
-	doc, err := s.store.ByPairHash(ctx, hash)
-	if errors.Is(err, store.ErrNotFound) {
-		s.pairFailed(now)
-		return nil, apiDenied
-	}
-	if err != nil {
-		return nil, err
-	}
-	var ans wire.PairAnswer
-	var refusal error
-	err = s.update(ctx, doc.Acc, doc.Person, func(st *State, now time.Time) error {
-		if st.Pairing == nil || st.Pairing.Hash != hash {
-			refusal = apiDenied
-			return errSkip
-		}
-		if st.liveReceiver(p.Name) != nil {
-			refusal = apiNameUsed
-			return errSkip
-		}
-		capability := newSecret()
-		rc := Receiver{ID: newID("rcv_"), Name: p.Name, Identity: p.Pub, Cap: hashHex(capability),
-			Backends: slices.Clone(p.Backends), Mode: p.Mode, Created: now.Unix(), Seen: now.Unix()}
-		ans = wire.PairAnswer{Rcv: rc.ID, Cap: capability, Name: rc.Name, Fingerprint: confirm.Fingerprint(pub), Hub: s.hub}
-		if p.Mode == wire.ModeMemory {
-			ticket := newSecret()
-			rc.Ticket, ans.Ticket = hashHex(ticket), ticket
-		}
-		st.Receivers = append(st.Receivers, rc)
-		st.Pairing = nil
-		s.log.Info("receiver paired", "receiver", rc.ID, "mode", rc.Mode)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if errors.Is(refusal, apiDenied) {
-		s.pairFailed(now)
-	}
-	if refusal != nil {
-		return nil, refusal
-	}
-	return ans, nil
 }
 
 // repair re-pairs a receiver in memory mode after a restart, once the person approves on the phone (PROTOCOL §8.7).

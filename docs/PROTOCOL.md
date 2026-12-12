@@ -99,10 +99,10 @@ vault/
 | Record id | `rec_` + 22 base64url characters (16 random bytes). Internal; never shown to an assistant. |
 | Receiver id | `rcv_` + 22 base64url characters. One per pairing **generation**: a re-pair makes a new id (§8.7). |
 | Request id | `lr_` + 22 base64url characters. |
-| Receiver name | `^[a-z][a-z0-9-]{0,31}$`, unique among the person's receivers that are not revoked. Chosen at pairing. |
+| Receiver name | `^[a-z][a-z0-9-]{0,31}$`, unique among the person's receivers that are not revoked. vault makes it at pairing from the receiver's suggestion (the computer's name), with `-2`, `-3`… when taken (§8.3); nobody types it. |
 | Alias | `^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$`, unique per person, never `recent` (reserved). |
 | Request code | 4 decimal digits, unique among the person's open requests. Not a secret: a match check for the person. |
-| Pairing code | 10 characters of Crockford base32 (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`), shown `XXXXX-XXXXX`. Input is normalised: upper-case, spaces and `-` removed, `O`→`0`, `I`/`L`→`1`. |
+| Pairing code | The receiver's identity key's fingerprint without spaces: 16 characters of RFC 4648 base32 (`A`–`Z`, `2`–`7`), 80 bits (`wire.PairCode`, `wire.PairCodeSyntax`). The receiver shows it `XXXX XXXX XXXX XXXX` and as a QR code of the 16 characters. Not a secret: it names a public key. Input is normalised (`wire.NormCode`): spaces, dashes and line breaks removed, upper case. |
 | Capability | 32 random bytes, base64url without padding (43 characters). vault stores only its SHA-256. |
 | Re-pair ticket | 32 random bytes, base64url (43 characters). vault stores only its SHA-256. |
 | Target | `^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._:/-]{1,200}$`. Opaque to vault. Paseo: `paseo:<agentId>/<browserId>` (§10). |
@@ -114,15 +114,15 @@ Crypto (C2's, `pkg/contract/confirm`; none of it is reimplemented here):
 
 | Thing | Format |
 |---|---|
-| Keys on the wire | P-256, base64url of the **65-byte uncompressed point** (X9.63, CryptoKit's `x963Representation`): `pair.pub`, `repair.pub`, `key.pub`, the confirm item's receiver `identity` and `key`. Not SPKI. `confirm.PublicKey`, `confirm.DecodeKey`. |
+| Keys on the wire | P-256, base64url of the **65-byte uncompressed point** (X9.63, CryptoKit's `x963Representation`): `pair_start.pub`, `pair_wait.pub`, `repair.pub`, `key.pub`, the `device` of a pairing, the confirm item's receiver `identity` and `key`. Not SPKI. `confirm.PublicKey`, `confirm.DecodeKey`. |
 | Signatures | ECDSA P-256 over SHA-256 of the message, raw `r‖s`, 64 bytes, base64url (`confirm.Sign`, `confirm.Verify`). |
 | Message framing | Every signed or bound message is a **Tuple**: each field a 4-byte big-endian length then its bytes, the first field a label. There is no JSON canonicalisation anywhere. The one exception is the receiver API's own signed body (§8.1), which signs the base64url text of the payload. |
 | Receiver identity key | ECDSA P-256. One per receiver generation. |
 | Short-lived key | P-256 key agreement, a fresh one per login request and round, private part in memory only. Envelopes to it are HPKE (RFC 9180) base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM, single-shot (`crypto/hpke`, Go 1.26+). |
 | `kid` | `confirm.KID(pub)`: base64url of SHA-256(65-byte key)[:16], 22 characters. Derived, never chosen. vault refuses a `key` whose `kid` differs. |
-| Fingerprint | `confirm.Fingerprint(pub)`: SHA-256(65-byte key)[:10] in RFC 4648 base32 (A–Z, 2–7), shown `XXXX XXXX XXXX XXXX`. `vaultd`, vault's screen and the phone's trust step all call this one function; `vaultd` refuses a `pair` or `repair` answer whose fingerprint is not its key's. |
+| Fingerprint | `confirm.Fingerprint(pub)`: SHA-256(65-byte key)[:10] in RFC 4648 base32 (A–Z, 2–7), shown `XXXX XXXX XXXX XXXX`. `vaultd`, vault's screen and the phone all call this one function; without its spaces it is the pairing code (§8.3). `vaultd` refuses a `pair_wait` or `repair` answer whose fingerprint is not its key's. |
 | Key statement | `confirm.ReceiverKeyStatement(hub, "vault", rcv, pub, not_after, req)` = Tuple(`fh-receiver-key/v1`, hub, module, receiver id, the key (65 raw bytes), `not_after` in decimal, nonce), signed by the identity key. The nonce is the **request id**; the round is not in the statement (two rounds differ by the key itself). vault checks it with `confirm.Verify` before using the key and puts exactly the same fields in the confirm item's `bundle.receiver` (`id`, `name`, `identity`, `key`, `key_exp` = `not_after`, `key_nonce` = request id, `key_sig`); the phone runs `confirm.CheckReceiverKey`. The phone accepts a statement only when it has not expired and expires at most 1 h ahead. |
-| `hub` | The hub's public URL, `$HUB_ISSUER`, no trailing slash. Bound into every statement, bundle and envelope. vault tells `vaultd` the exact string in the pair answer (`hub`, §8.2); `vaultd` keeps it as the pairing's `issuer` and uses it for everything it signs or checks. The address typed at pairing is only used to reach the hub. |
+| `hub` | The hub's public URL, `$HUB_ISSUER`, no trailing slash. Bound into every statement, bundle and envelope. vault tells `vaultd` the exact string in the `pair_start` and `pair_wait` answers (`hub`, §8.2); `vaultd` keeps it as the pairing's `issuer` and uses it for everything it signs or checks. The address typed at pairing is only used to reach the hub. |
 | Bundle | `dsealed.v2.<kid>.<b64url ct>.<b64url sig>`, at most 3072 characters. Plaintext `{"v":1,"values":{…},"bound":{…}}` (≤ 2048 bytes), padded to a multiple of 256. `values` holds every device-sealed field with a value (`login`, `password`); `bound` holds **every text field of the submission** (`site`, `alias`, `hint`), authenticated. Bound to hub, module, account, person, **form** and kid, so a bundle of one form or person cannot be used for another. `sig` (family-hub FX-M1) is made by the phone's own **bundle key** (never registered, never leaves the phone) over `confirm.BundleStatement` (the binding and the SHA-256 of the ciphertext): the phone opens only bundles it signed itself, so nobody who holds its public agree key (the hub, a module) can make it re-seal values of their own. The signature does not bind which record a bundle is stored under: vault binds that through `expect` (`site` and `alias`, §7.2). vault keeps the string byte for byte. |
 | Envelope | `fhenv.v1.<kid of the short-lived key>.<b64url ct>`, at most 6144 characters; plaintext JSON ≤ 4096 bytes. HPKE info binds hub, module, receiver id, kid and the confirm item id (`vault:<request id>`). The plaintext carries `values`, `bound`, `context`, `confirm`, `request`, `approved_at`, the device's signing key `device_pub` and its signature over all of it (H11). `confirm.OpenEnvelope` verifies the signature. |
 | Decision | The phone signs `Tuple(fh-confirm-decision/v1, request hash, state, reason, device key, decided_at ms, SHA-256(envelope))`; vault checks an approval with `confirm.VerifyAnswer`. Denials may be unsigned. |
@@ -159,15 +159,19 @@ Per person, vault also keeps:
 
 Storage: Mongo (`storage.database: mongo`), **one document per (`acc`, `person`)** holding the whole person state as
 one AES-256-GCM blob under the account's data key (wrapped by `HUB_KEK`; AAD `vault/key/<acc>` and
-`vault/<acc>/person/<id>`). Records (at most 500), receivers, requests, the outbox and the open pairing code are inside
-the blob, so no alias, site, hint, receiver name or request is ever plaintext in the database. Beside the blob the
-document has plaintext index fields that are only random ids, hashes and times: the receiver ids, the SHA-256 of the
-open pairing code, the next timeout and the unacknowledged outbox ids. Every change of a person is one write with
+`vault/<acc>/person/<id>`). Records (at most 500), receivers (with an open pairing's capability in clear until the
+receiver fetched it, §8.3), requests and the outbox are inside the blob, so no alias, site, hint, receiver name or
+request is ever plaintext in the database. Beside the blob the document has plaintext index fields that are only
+random ids, hashes and times: the receiver ids, the next timeout and the unacknowledged outbox ids. Pending pairings
+(§8.3) belong to no person until a person enters their code, so they are documents of their own in a second
+collection, found by the code (a fingerprint of a public key); their key, suggested name, backends and mode are sealed
+under a key derived from `HUB_KEK` (HMAC-SHA256 of a fixed label; AAD `vault/pairings/pairing/<code>`), and beside that
+they hold only times, the binding's account, person and receiver ids, and the end (`denied`, `expired`). Every change of a person is one write with
 optimistic versioning under an in-process per-person lock, so a request, the receiver it touches and the outbox item it
 causes are atomic (the contract's "item in the same write") without Mongo transactions. A memory backend exists for
 tests. Cost: a person with 500 records rewrites about 1.6 MB per change; a bundle is about 3 KB. Online state, long-poll
 wake-ups, nonces and rate limits are in memory (the deployer runs one process). Account delete drops the account key
-and every document; person delete erases the person's document.
+and every document; person delete erases the person's document; both drop the pending pairings bound to them.
 
 ### 4.2 Adding, editing, deleting (R5: phone only)
 
@@ -294,13 +298,14 @@ the registrable domain of one of its origins. Loose matches only order the candi
 ## 5. The vault screen
 
 The module's tab document (hub contract "Tabs", plus C1's document actions and form actions). `refresh_after` is 15
-while a pairing code, a pick or a re-pair is open, else 300. Texts below are the English ones; the `ru` ones are
+while a pick or a re-pair is open, else 300. Texts below are the English ones; the `ru` ones are
 added with the translations (X1). Times are relative ("in 4 min", "5 min ago"): the module does not know the person's
 time zone. The document is checked against `contract.ParseTabDocument` and `CheckTabForms` in tests, also with 500
 records (the screen then shows the first rows that fit, with the footer "Showing N of M logins.").
 
-Document actions (C1, at most 2): **Add** (id `add`, opens form `add`), **Pair** (id `pair`, creates a pairing code,
-§8.3).
+Document actions (C1, at most 2): **Add** (id `add`, opens form `add`), **Pair** (id `pair`, opens form `pair`:
+the code the Mac shows, scanned or typed, §8.3). Either posted as a plain tab action (an app older than forms) is
+refused `update_app`.
 
 Sections, in order, each only when non-empty:
 
@@ -311,21 +316,19 @@ Sections, in order, each only when non-empty:
    `decline`; a candidate that needs a name, §4.3, has the badge `Needs a short name` and its **Use** is refused).
    Then the section `repairs`: a row per pending re-pair, title `Receiver “<name>” restarted`, subtitle
    `New key <fingerprint>. Approve on your phone (code <code>).` (no action: the confirm item carries the decision).
-2. **Pairing** (id `pairing`): when a code is open: one row `code`, title the code `XXXXX-XXXXX`, subtitle
-   `Hub: https://hub.example.com · valid in 9 min`, footer `Type the code into vaultd pair or the Paseo plugin. It
-   works once.`, action **Cancel** (id `cancel`).
-3. **Logins** (id `logins`): one row per record, sorted by alias. Title alias; subtitle the first origin's host (and
+2. **Logins** (id `logins`): one row per record, sorted by alias. Title alias; subtitle the first origin's host (and
    `+N` more); `detail` the hint; badge `Recent` (accent) on `recent`, or `Needs a short name` (warning) for a login that
    needs a name (§4.3: its subtitle is then the sentence, and its actions are **Edit** and **Delete** only). Actions
    (a row has at most 4): **Use next** (id
    `use_next`, marks `recent`), **Show** (id `show`, §6.5), **Edit** (id `edit`, form `edit`), **Delete** (id `delete`).
-4. **Receivers** (id `receivers`): one row per receiver that is not revoked, row id = receiver id. Title the name;
-   subtitle `Key <fingerprint> · seen 2 min ago`; badge `online` (success) / `offline` (neutral) / `not trusted yet`
-   (warning, before the phone has pinned it); actions **Forget logins** (`forget`, clears `known`, the list `vault_aliases` gives for it, with a question)
+3. **Receivers** (id `receivers`): one row per receiver that is not revoked and not waiting for its pairing's
+   approval (§8.3), row id = receiver id. Title the name; subtitle `Key <fingerprint> · seen 2 min ago`; badge
+   `online` (success) / `offline` (neutral) / `not trusted yet` (warning: a generation a re-pair made, §8.7, before
+   the phone has pinned it; a receiver paired by §8.3 is trusted from its approval on); actions **Forget logins** (`forget`, clears `known`, the list `vault_aliases` gives for it, with a question)
    and **Revoke** (`revoke`, destructive, question "Revoke <name>? It stops working until you pair it again.").
    Revoked by the tripwire: badge `revoked` (danger) for 7 days, subtitle `Two copies used it. Pair again if this
    was you.`
-5. **Recent requests** (id `requests`): the last 20 requests, metadata only: title `<alias or requested> → <receiver>`,
+4. **Recent requests** (id `requests`): the last 20 requests, metadata only: title `<alias or requested> → <receiver>`,
    subtitle the outcome word, `detail` how long ago. No action.
 
 `empty`: title "No logins yet", text "Add one from your iPhone with Add. Assistants can then log in to that site
@@ -361,7 +364,7 @@ Input: `{"receiver"?: string}` (receiver-name syntax).
 
 - Without `receiver`: `{"receivers":[{"name":"mac","online":true}]}`, text `Receivers: mac (online), server (offline).
   Call vault_aliases with a receiver to see the logins it can use.` No receivers: text `No receiver is paired. The
-  owner pairs one on the Vault screen of the Family Hub.`
+  owner pairs one from the Mac (the Vault plugin of Paseo, or vaultd pair) and the Family Hub app on the iPhone.`
 - With `receiver`: `{"receiver":"mac","online":true,"aliases":["bank.example","mail.example"],"recent":true}`.
   `aliases` are the receiver's `known` records' aliases, sorted. `recent` is `true` when the person has a `recent`
   record (whether or not it is known to the receiver; the alias is not given). Text: `mac can use: bank.example,
@@ -606,7 +609,8 @@ The assistant's view is the same in both paths: `waiting` until the confirm's ou
 Every call is `POST https://<hub>/api/vault/public/v1/<op>`; the hub's public sub-path forwards it to the module as
 `POST /api/public/v1/<op>` with the `X-Hub-Public` header (the module's `http.api` is `/api`, and nothing else under
 `/api` is served). vault verifies `X-Hub-Public` first (401 without it, hub contract), then authorizes by the body. Ops:
-`pair`, `poll`, `key`, `report`, `repair`, `unpair`; any other op answers `404 not_found`. Bodies are at most 8 KiB (the
+`pair_start`, `pair_wait`, `poll`, `key`, `report`, `repair`, `unpair`; any other op answers `404 not_found` (so does
+`pair`, the pairing of v1.0, removed in v1.1: an older `vaultd` must update). Bodies are at most 8 KiB (the
 hub's limit); every body of this protocol is under 2 KiB. Answers are JSON, `Content-Type: application/json`.
 
 Request body:
@@ -617,10 +621,10 @@ Request body:
 
 The signature is ECDSA P-256 SHA-256 over the ASCII bytes `fh-vault/v1\n<op>\n<p>` (the base64url text of `p`, so no
 JSON canonicalisation is needed). The payload JSON is at most 4096 bytes. vault decodes `p` only to find the key that must verify it (`rcv`'s
-current identity key; for `pair` and `repair` the `pub` in it), verifies the signature, and acts on no other field
-before that.
+current identity key; for `pair_start`, `pair_wait` and `repair` the `pub` in it), verifies the signature, and acts on
+no other field before that.
 
-Payload fields common to every op but `pair` and `repair`:
+Payload fields common to every op but `pair_start`, `pair_wait` and `repair`:
 
 | Field | Meaning |
 |---|---|
@@ -641,9 +645,8 @@ revoked generation must pass `ts` and `n` too before anything else happens (L1).
 |---|---|
 | `403 {"error":"denied"}` | anything unknown or wrong. The same body and, as far as practical, the same timing for every cause. |
 | `403 {"error":"revoked"}` | only to a call whose capability and signature are right for a revoked receiver (the capability's hash is kept 30 days for this, §8.8). `vaultd` stops and says so. |
-| `409 {"error":"name_taken"}` | `pair`: the name belongs to a live receiver of the person |
 | `400 {"error":"invalid"}` | a body that is not `{p, s}`; a payload that is not JSON; after the signature checked, a payload whose fields break this protocol |
-| `429 {"error":"rate_limited"}` + `Retry-After` | vault's own limits (§8.8) and the pairing pause (§8.3); the hub's own 429 looks the same to `vaultd` |
+| `429 {"error":"rate_limited"}` + `Retry-After` | vault's own limits (§8.8) and the cap of pending pairings (§8.3); the hub's own 429 looks the same to `vaultd` |
 | `404 {"error":"not_found"}` | an unknown op |
 
 Hub limits to fit (public sub-path): per client address 30 POST a minute, burst 10. `vaultd` makes about 2.5 POST a
@@ -653,42 +656,95 @@ minute while idle (one held poll every ~25 s) and 2–3 more per login.
 
 | op | Payload (besides the common fields) | Answer 200 |
 |---|---|---|
-| `pair` | `code` (normalised, 10 characters), `name`, `pub` (identity key, X9.63), `backends` (e.g. `["paseo"]`), `mode` (`keychain` or `memory`), `ts`, `n` — no `rcv`/`cap`; signed by the key in `pub` | `{"rcv","cap","name","fingerprint","ticket"?,"hub"}` |
+| `pair_start` | `pub` (the new identity key, X9.63), `name` (a suggestion: the computer's name), `backends` (e.g. `["paseo"]`), `mode` (`keychain` or `memory`), `ts`, `n`, `inst`? — no `rcv`/`cap`; signed by the key in `pub` | `{"code","expires_at","hub"}` |
+| `pair_wait` | `pub`, `wait` (0–25 s), `ts`, `n`, `inst`? — signed by the key in `pub` | `{"status":"waiting"}` / `{"status":"confirming","name"}` / `{"status":"paired","name","rcv","cap","fingerprint","hub","device","ticket"?}` / `{"status":"denied"}` / `{"status":"expired"}` / `403 denied` |
 | `poll` | `wait` (0–25 s) | `{"events":[…]}` |
 | `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6) | `{}` |
 | `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done` or `needs_code`, `wire.TabSyntax`) | `{}` |
 | `repair` | `old` (the previous receiver id), `ticket`, `name`, `pub` (the new identity key), `wait` (0–25), `ts`, `n` — signed by the new key | `{"status":"pending"}` / `{"status":"approved","rcv","cap","ticket","fingerprint"}` / `403 denied` |
 | `unpair` | — | `{}` (the receiver is revoked) |
 
-Syntax `vaultd` enforces on answers: `rcv` `^rcv_[A-Za-z0-9_-]{22}$`; `cap` and `ticket` 43 base64url characters; `fingerprint`
-exactly `confirm.Fingerprint` of the key it sent. The pair answer's `hub` is the hub's `HUB_ISSUER` (§3): a plain `https`
-URL (`http` only for a loopback host) without user info, query, fragment, trailing slash or white space; `vaultd`
-refuses a pairing whose answer names anything else, and falls back to the typed address when the answer has no `hub`
-(a vault from before the field).
+Syntax `vaultd` enforces on answers: `code` exactly `wire.PairCode` of its own key's fingerprint; `rcv`
+`^rcv_[A-Za-z0-9_-]{22}$`; `cap` and `ticket` 43 base64url characters; `fingerprint` exactly `confirm.Fingerprint` of the
+key it sent; `device` a P-256 key (65-byte point, base64url); `name` the receiver-name syntax. The `hub` of `pair_start`
+and of a `paired` answer is the hub's `HUB_ISSUER` (§3): a plain `https` URL (`http` only for a loopback host) without
+user info, query, fragment, trailing slash or white space; `vaultd` refuses a pairing whose answer names anything else.
 
 ### 8.3 Pairing
 
-1. The person taps **Pair** on the vault screen. vault creates a pairing code: 10 characters (50 bits), valid
-   **10 minutes**, single use, at most one open code per person (a new one replaces the old). vault stores only
-   SHA-256 of the normalised code with (`acc`, `person`, expiry). The screen shows the code and the hub's address
-   (`HUB_ISSUER`).
-2. The person types the hub address, a name and the code into `vaultd pair` or the plugin's pairing screen.
-3. `vaultd` creates its identity key and calls `pair`. vault checks: the code is open and not expired; the
-   proof-of-possession signature verifies with `pub`; `name` is free among the person's live receivers
-   (`409 {"error":"name_taken"}` otherwise: the person revokes the old one first); `backends` is a non-empty list of
-   known prefixes (`paseo`, `browser`). The code is kept (inside the encrypted person state) until used or expired,
-   because the screen shows it for 10 minutes; the database index holds only its hash.
-4. vault creates the receiver (id, name, identity key, capability hash, backends, mode, created/seen times,
-   `trusted: false`), consumes the code, and answers with the capability, the fingerprint of `pub`, and, for
-   `mode: memory`, a re-pair ticket, and `hub`, the hub's `HUB_ISSUER`. `vaultd` checks that the fingerprint equals its
-   own, keeps `hub` as its `issuer` (§3) and prints the fingerprint.
-5. The phone pins the identity key at the first login with this receiver (C2's trust step, H6: "Trust receiver
-   <name>, key <fingerprint>?"). The person compares the fingerprint with the one `vaultd` printed or the plugin shows.
-   vault marks the receiver `trusted: true` after its first `approved` result.
+Pairing (v1.1) starts on the receiver and ends with one Face ID on the phone. The pairing code is the receiver's key
+fingerprint, so the phone checks the key it is asked to trust against what the person scanned or typed: nobody
+compares fingerprints by eye, and nobody types a name or a code on the Mac.
 
-Wrong codes (unknown, malformed, expired, used) are counted across the whole module; after 20 in an hour every `pair`
-is refused for 15 minutes (`429`, the right code too), and every open pairing section shows "Pairing is paused for 15
-minutes after many wrong codes." With 50-bit codes this is a denial-of-service guard, not the security of the code.
+1. **`pair_start`.** `vaultd` makes a new identity key (in memory until the pairing ends) and calls `pair_start` with
+   it, a suggested name (the computer's name), its backends and its mode. vault checks the signature (proof of
+   possession), `ts` and `n`, the mode, and that `backends` is a non-empty list of known prefixes (`paseo`,
+   `browser`) without repeats (`400 invalid` otherwise). It keeps a **pending pairing** under the code
+   `wire.PairCode(confirm.Fingerprint(pub))`: the key, the suggestion cleaned to the receiver-name syntax (lower case,
+   any other character a dash, cut to 32 characters, starting with a letter; `receiver` when nothing is left), the
+   backends and the mode, sealed (§4.1); no person; expiry **10 minutes**. It answers `{"code","expires_at","hub"}`.
+   The same key again refreshes the expiry and answers the same code (a pairing already bound answers its code and
+   changes nothing). At most **500** pending pairings that have not expired exist in the whole module: past that a new
+   key gets `429 rate_limited` (`Retry-After: 60`); expired ones are dropped once a minute.
+2. **The receiver shows the code**: `XXXX XXXX XXXX XXXX` and a QR code of the 16 characters (§10, §9.2), and calls
+   `pair_wait`.
+3. **The form `pair`.** On the phone the person opens the vault screen's **Pair** (the form `pair`: one required text
+   field `code`, `scan: qr`, `pins: receiver`, label "Code from the Mac") and scans the QR or types the code. The app
+   keeps what it sent for 10 minutes (hub contract G-PIN). vault takes the value through `wire.NormCode` and:
+   - it does not match `wire.PairCodeSyntax` → field error `invalid` (`Enter the 16 letters and digits the Mac shows,
+     or scan its QR code.`);
+   - no pending pairing has that code, or it expired, or a person bound it already → field error `not_found`
+     (`No Mac is waiting with this code. Press Connect on the Mac again and scan the new code.`). These **misses**
+     count per person: after **10 in an hour** the form answers `429 rate_limited` (`Too many codes that match no
+     Mac. Try again in an hour.`), for a right code too. Codes are 80-bit fingerprints of keys nobody but the receiver
+     has seen; the limit keeps the form from being a cheap probe, it is not what protects the code;
+   - the person's confirmation budget (§6.4) is spent → `429 rate_limited` (`Your iPhone already got the most
+     approval requests for 10 minutes. Try again in a few minutes.`), and the code stays free.
+
+   Otherwise vault **binds** the pending pairing to (account, person) (a versioned write: of two people entering one
+   code at once, one gets `not_found`) and then, **in one write of the person's state**, creates the receiver and asks
+   the phone to trust it:
+   - the receiver: a new id, the name (the cleaned suggestion, or with `-2`, `-3`… when a live receiver of the person
+     has it, cut to stay within 32 characters), identity = `pub`, the backends, the mode, `trusted: false`, a new
+     32-byte capability (its hash in the receiver; the capability itself, and for `mode: memory` a re-pair ticket,
+     kept in clear in the sealed state until the receiver fetched them, step 5);
+   - the trust confirmation (hub contract A1, `OutboxItem.Trust`, no bundle): id `vault:pair:<rcv>`, kind `confirm`,
+     `requires: device`, title `Pair <name>?` in the person's language, lines `Code: XXXX XXXX XXXX XXXX` and
+     `For: Paseo` (the backends), `code` the first 4 characters of the fingerprint, 5 minutes,
+     `trust {id: rcv, name, identity: pub}`. It counts against the person's confirmation budget.
+
+   If that write fails the binding is undone, so the code works again. The form answers with the toast
+   `Confirm on your iPhone.` A receiver waiting for its decision is not on the screen, cannot make any call (its
+   capability is still vault's alone, and vault refuses it anyway), and `pair_wait` answers `confirming` with its
+   name.
+4. **The phone** (hub contract A5, G-PIN): when what this phone sent in the form equals `NormCode(Fingerprint(identity))`
+   it shows `Pair <name>?` with "Matches the code you entered", and Approve (Face ID) pins `identity` for (hub,
+   `vault`, rcv), the same pin a bundle confirmation uses, so no login of this receiver asks to trust it again. A
+   different code kept → "This is not the code you entered", Approve disabled. Nothing kept (the form was sent from
+   the web or another phone) → the fingerprint to compare with the Mac's screen. Only phones that registered the
+   `trust` confirmation feature get it; when none can, the result is `no_devices` at once.
+5. **The result of `vault:pair:<rcv>`.**
+   - `approved`, checked with `confirm.VerifyAnswer` → the receiver is `trusted: true` and keeps
+     `device = Confirm.DevicePub`, the signing key of the phone that approved. `pair_wait` answers `paired` with
+     `name`, `rcv`, `cap`, `fingerprint`, `hub` (`HUB_ISSUER`), `device` (and `ticket` in memory mode), the same answer
+     for **2 minutes** or until the receiver's first authenticated `poll`, whichever comes first. Then the capability
+     in clear leaves the state and the pending pairing is deleted: `pair_wait` answers `403 denied`. `vaultd` checks
+     the answer (§8.2), stores the pairing with `device` as its one pinned phone (§9.5) and polls.
+   - `denied`, `failed`, `no_devices`, `refused`, or an approval that does not verify → the pending pairing ends
+     `denied` and the receiver is deleted (its confirmation leaves the outbox if the hub has not taken it).
+     `no_devices` also sends the person an alert: `No iPhone of yours can approve a pairing. Update the Family Hub
+     app, then pair again.`
+   - `expired`, or no result within the confirmation's 5 minutes and 1 more → the pending pairing ends `expired` and
+     the receiver is deleted.
+
+`pair_wait` is held up to `wait` seconds while its answer stays the one it found first and is `waiting` or
+`confirming`: it answers at once when a person enters the code, and again when the phone decides. Its answers:
+`waiting` (unbound), `confirming` (`name`), `paired` (as above), `denied`, `expired` (also an unbound pairing past its
+10 minutes, until it is dropped); `403 denied` for a key that never called `pair_start`, a pairing already fetched or
+dropped, a deleted person's. Limits: 30 `pair_wait` a minute per key, 2 held at once per pairing (`429`).
+
+A restart of `vaultd` during a pairing loses its key: the pairing lapses and the person starts again. The v1.0
+pairing (`pair` with a code the vault screen showed) is gone; receivers paired with it keep working.
 
 ### 8.4 Capability
 
@@ -793,7 +849,8 @@ vault's own limits per receiver and `vaultd` instance (`inst`, §8.1; M2: a copy
 minute (a login makes four or five quick polls, because events come back at
 once; a held poll ends every 25 s), `key` and `report` 10 a minute, `unpair` 6 a minute; at most 6 instances of one
 receiver within 10 minutes (a seventh is answered `429` until older ones age out). `repair` 40 per 10 minutes
-(counted per old receiver id), and at most 3 re-pair confirmations per ticket in 10 minutes (§8.7).
+(counted per old receiver id), and at most 3 re-pair confirmations per ticket in 10 minutes (§8.7). Pairing (§8.3):
+500 pending pairings in the module, 30 `pair_wait` a minute per key, 10 codes an hour per person that match nothing.
 
 ### 8.9 Tripwire
 
@@ -1156,12 +1213,13 @@ forms:
   add:  {site: text url required; login: sealed seal=device username required; password: sealed seal=device
          current-password required; alias: text (optional: empty is the site's domain); hint: text}
   edit: {the same five fields, none required}
+  pair: {code: text required scan=qr pins=receiver}
 limits: {memory: 256m, cpus: 0.5, pids: 128}
 ```
 
 The `ru` tab title and screen texts come with the translations (X1). Because of `forms`, `autocomplete` and
 `seal: device`, an older hub refuses the manifest (strict parse): the hub needs the stage-1 and stage-2 contract before
-this module is installed.
+this module is installed. Because of `scan` and `pins` (v1.1), it needs the hub with trust confirmations (H15).
 
 `http.api` exists for the public sub-path only: every app-scoped request under `/api` (outside `/api/public/`) is
 verified and then answered `404`. No `setup`, no `secrets`, no `egress`.
@@ -1186,6 +1244,7 @@ What vault needs from C1/C2's general mechanisms. None of it is about passwords.
 | H12 | **Limits that fit.** Per person per module at least 20 confirms in 10 minutes; `expires_at` up to 5 minutes; a `code` of 4 digits; `context` up to 1 KiB; envelope (base64url) at most 6 KiB. | C2 |
 | H13 | **Document actions** (2) and **row actions that open forms**. | C1 |
 | H14 | **Autocomplete hints** `url`, `username`, `current-password`. | C1 |
+| H15 | **Pairing v2** (v1.1): a confirmation that only asks the phone to pin a receiver's identity key (`trust`, no bundle), delivered only to phones that can approve it; a form text field the app can fill from a QR code (`scan: qr`) and whose value the app keeps to check the next trust confirmation against (`pins: receiver`). | S35 A |
 
 As delivered by C1/C2 (the contract wins over the table above where they differ):
 
@@ -1202,6 +1261,9 @@ As delivered by C1/C2 (the contract wins over the table above where they differ)
   `expires_at` at most 15 minutes and 60 s ahead; a 4-digit `code` is allowed. The person may mute a module's
   confirmations: they are still taken and wait in the app's list, so vault sees no difference.
 - **H2, H3, H13, H14** are C1's forms: `seal: device` only in a form's fields, row-opened forms, `autocomplete`.
+- **H15** is `OutboxItem.Trust` (`ConfirmTrust {id, name, identity}`), the `trust` confirmation feature of a device
+  registration, and the form field options `scan: qr` and `pins: receiver` (`PinsKeepSeconds` 600). The answer to a
+  trust confirmation is a signed decision with no envelope; `confirm.VerifyAnswer` checks it as any other.
 
 ## 13. Live checks
 

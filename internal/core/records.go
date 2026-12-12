@@ -141,6 +141,8 @@ func (st *State) opener(form string, q contract.TabActionRequest) (*Record, *Ref
 	switch {
 	case form == formAdd && q.Section == "" && q.Row == "" && q.Action == formAdd:
 		return nil, nil
+	case form == formPair && q.Section == "" && q.Row == "" && q.Action == actPair:
+		return nil, nil
 	case form == formEdit && q.Section == secLogins && q.Action == formEdit:
 		if rec := st.record(q.Row); rec != nil {
 			return rec, nil
@@ -149,8 +151,8 @@ func (st *State) opener(form string, q contract.TabActionRequest) (*Record, *Ref
 	return nil, refGone
 }
 
-// FormGet answers what a form needs now (GET /hub/v1/forms/{form}): nothing for add, the record's alias and hint for
-// an edit. No key: the login and the password are sealed to the person's phone.
+// FormGet answers what a form needs now (GET /hub/v1/forms/{form}): nothing for add and pair, the record's alias and
+// hint for an edit. No key: the login and the password are sealed to the person's phone.
 func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract.TabActionRequest) (contract.FormState, error) {
 	st, err := s.view(ctx, c.Acc, c.Sub)
 	if err != nil {
@@ -161,7 +163,10 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 	if ref != nil {
 		return contract.FormState{}, localize(ref, lang)
 	}
-	if form == formAdd {
+	switch form {
+	case formPair:
+		return contract.FormState{}, nil
+	case formAdd:
 		if len(st.Records) >= maxRecords {
 			return contract.FormState{}, localize(refTooMany, lang)
 		}
@@ -180,10 +185,13 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 }
 
 // FormPost takes a submitted form (POST /hub/v1/forms/{form}). Records change only here, from the iPhone app (R5): the
-// hub lets a form with fields sealed to the device be sent from the app only.
+// hub lets a form with fields sealed to the device be sent from the app only. The form pair binds a pairing (pairForm).
 func (s *Service) FormPost(ctx context.Context, c Caller, form string, req contract.FormRequest) (contract.TabActionResult, error) {
 	var res contract.TabActionResult
 	lang := languageOf(ctx)
+	if form == formPair {
+		return s.pairForm(ctx, c, req, lang)
+	}
 	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
 		st.Lang = lang
 		rec, ref := st.opener(form, contract.TabActionRequest{Section: req.Section, Row: req.Row, Action: req.Action})

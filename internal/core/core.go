@@ -59,9 +59,9 @@ type Service struct {
 	limits    limiter
 	nonces    nonces
 
-	pairMu       sync.Mutex
-	pairFailures []time.Time
-	pairPaused   time.Time
+	pairBox   *crypt.Box // seals the details of pending pairings, which belong to no account yet
+	pendMu    sync.Mutex // orders the changes of pending pairings in this process
+	pendSwept time.Time  // when the expired pending pairings were last dropped
 }
 
 // New returns the Service.
@@ -69,8 +69,12 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Store == nil || len(cfg.KEK) != crypt.KeySize || cfg.Hub == "" {
 		return nil, errors.New("core: a store, a 32-byte KEK and the hub's URL are required")
 	}
+	box, err := crypt.NewBox(pairingKey(cfg.KEK), pairingAccount)
+	if err != nil {
+		return nil, err
+	}
 	s := &Service{store: cfg.Store, kek: cfg.KEK, hub: cfg.Hub, log: cfg.Log, now: cfg.Now,
-		keys: map[string][]byte{}, waiters: map[string]chan struct{}{}}
+		keys: map[string][]byte{}, waiters: map[string]chan struct{}{}, pairBox: box}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
@@ -216,8 +220,8 @@ func (st *State) language() string {
 }
 
 func (st *State) empty() bool {
-	return len(st.Records) == 0 && len(st.Receivers) == 0 && len(st.Requests) == 0 && st.Pairing == nil &&
-		len(st.Outbox) == 0 && st.Recent == ""
+	return len(st.Records) == 0 && len(st.Receivers) == 0 && len(st.Requests) == 0 && len(st.Outbox) == 0 &&
+		st.Recent == ""
 }
 
 func (s *Service) put(ctx context.Context, doc store.Doc, st *State) error {
@@ -235,10 +239,6 @@ func (s *Service) put(ctx context.Context, doc store.Doc, st *State) error {
 	for _, rc := range st.Receivers {
 		doc.Receivers = append(doc.Receivers, rc.ID)
 	}
-	doc.PairHash = ""
-	if st.Pairing != nil {
-		doc.PairHash = st.Pairing.Hash
-	}
 	doc.OutIDs = doc.OutIDs[:0]
 	for _, it := range st.Outbox {
 		doc.OutIDs = append(doc.OutIDs, it.ID)
@@ -250,9 +250,15 @@ func (s *Service) put(ctx context.Context, doc store.Doc, st *State) error {
 
 // changed is a channel closed at the person's next change.
 func (s *Service) changed(acc, person string) <-chan struct{} {
+	return s.changedKey(personKey(acc, person))
+}
+
+func (s *Service) wake(acc, person string) { s.wakeKey(personKey(acc, person)) }
+
+// changedKey is a channel closed at the next wakeKey of k: a person (personKey) or a pending pairing (pairKey).
+func (s *Service) changedKey(k string) <-chan struct{} {
 	s.waitMu.Lock()
 	defer s.waitMu.Unlock()
-	k := personKey(acc, person)
 	ch, ok := s.waiters[k]
 	if !ok {
 		ch = make(chan struct{})
@@ -261,10 +267,9 @@ func (s *Service) changed(acc, person string) <-chan struct{} {
 	return ch
 }
 
-func (s *Service) wake(acc, person string) {
+func (s *Service) wakeKey(k string) {
 	s.waitMu.Lock()
 	defer s.waitMu.Unlock()
-	k := personKey(acc, person)
 	if ch, ok := s.waiters[k]; ok {
 		close(ch)
 		delete(s.waiters, k)
@@ -377,6 +382,15 @@ func (l *limiter) allow(key string, n int, window time.Duration, now time.Time) 
 	}
 	l.m[key] = append(ts, now)
 	return true
+}
+
+// full reports whether n events of key happened within window, without recording one.
+func (l *limiter) full(key string, n int, window time.Duration, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ts := slices.DeleteFunc(l.m[key], func(t time.Time) bool { return now.Sub(t) >= window })
+	l.m[key] = ts
+	return len(ts) >= n
 }
 
 // nonces remembers the receiver calls' nonces for 5 minutes.

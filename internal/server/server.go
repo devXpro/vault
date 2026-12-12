@@ -244,7 +244,7 @@ func receiverOp(r *http.Request) (string, bool) {
 	}
 	op := r.URL.Path[len(prefix):]
 	for _, c := range op {
-		if c < 'a' || c > 'z' {
+		if (c < 'a' || c > 'z') && c != '_' {
 			return "", false
 		}
 	}

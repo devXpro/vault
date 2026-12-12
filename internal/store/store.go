@@ -29,8 +29,6 @@ type Doc struct {
 	// Receivers are the ids of every receiver the person has, revoked ones included: the receiver API finds the
 	// person by them.
 	Receivers []string
-	// PairHash is the hex SHA-256 of the person's open pairing code, "" when none.
-	PairHash string
 	// Due is the Unix second of the next timed change of the state (a timeout, an expiry, a cleanup), 0 when none.
 	Due int64
 	// OutIDs are the ids of the outbox items the hub has not acknowledged yet.
@@ -47,8 +45,6 @@ type Store interface {
 	Get(ctx context.Context, acc, person string) (Doc, error)
 	// ByReceiver is the document that holds a receiver id, ErrNotFound when none does.
 	ByReceiver(ctx context.Context, rcv string) (Doc, error)
-	// ByPairHash is the document whose open pairing code has this hash, ErrNotFound when none has.
-	ByPairHash(ctx context.Context, hash string) (Doc, error)
 	// ByOutIDs are the documents that hold any of these outbox ids.
 	ByOutIDs(ctx context.Context, ids []string) ([]Doc, error)
 	// WithOutbox are documents that hold outbox items, at most limit.
@@ -58,10 +54,45 @@ type Store interface {
 	// Put stores a document over the version it was read at (0: a new one) and returns its new version;
 	// ErrConflict when the stored one has another version.
 	Put(ctx context.Context, d Doc) (int64, error)
-	// DeletePerson removes a person's document; a missing one is fine.
+	// DeletePerson removes a person's document and the pairings bound to the person; a missing one is fine.
 	DeletePerson(ctx context.Context, acc, person string) error
-	// DeleteAccount removes the account's key and every document of it.
+	// DeleteAccount removes the account's key, every document of it and the pairings bound to it.
 	DeleteAccount(ctx context.Context, acc string) error
+
+	// GetPairing is the pending pairing under a code, ErrNotFound when there is none.
+	GetPairing(ctx context.Context, code string) (Pairing, error)
+	// PutPairing stores a pending pairing over the version it was read at (0: a new one) and returns its new version;
+	// ErrConflict when the stored one has another version (or, for a new one, exists).
+	PutPairing(ctx context.Context, p Pairing) (int64, error)
+	// DeletePairing removes a pending pairing; a missing one is fine.
+	DeletePairing(ctx context.Context, code string) error
+	// CountPairings is how many pending pairings have not expired at now.
+	CountPairings(ctx context.Context, now int64) (int, error)
+	// DropPairings removes the pending pairings expired at now.
+	DropPairings(ctx context.Context, now int64) error
 	// Ping reports whether the store answers.
 	Ping(ctx context.Context) error
+}
+
+// Pairing is a pending pairing (PROTOCOL §8.3): a receiver that called pair_start, kept under its pairing code until a
+// person enters the code, and then until its pairing is decided and handed out. It belongs to no person until bound.
+// Its index fields are the code (the fingerprint of the receiver's public identity key), times and random ids; the
+// receiver's key, name, backends and mode are in Sealed.
+type Pairing struct {
+	Code string
+	// Ver is the pairing's version: 0 for one not stored yet. PutPairing stores only over the same version.
+	Ver int64
+	// Sealed is the receiver's public key, suggested name, backends and mode, sealed by the module (package core).
+	Sealed []byte
+	// Expires is the Unix second it is dropped at: 10 minutes after the receiver's last pair_start while unbound,
+	// later once bound (the confirmation, then the hand-over).
+	Expires int64
+	// Acc, Person and Rcv are the person who entered the code and the receiver made for it; empty while unbound.
+	Acc    string
+	Person string
+	Rcv    string
+	// Deadline (bound) is when the person's answer is due at the latest: past it, a receiver that is gone expired.
+	Deadline int64
+	// Status (bound) is the end of a pairing that failed, "denied" or "expired"; empty otherwise.
+	Status string
 }

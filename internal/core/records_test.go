@@ -315,6 +315,9 @@ func TestRecentAndScreenActions(t *testing.T) {
 	if _, err := act(secLogins, second, actEdit); refusalCode(err) != "update_app" {
 		t.Fatal("edit as an action")
 	}
+	if _, err := act("", "", actPair); refusalCode(err) != "update_app" {
+		t.Fatal("pair as an action")
+	}
 	// Unknown rows and actions: gone.
 	for _, q := range [][3]string{{secLogins, "rec_none", actDelete}, {secLogins, second, "nope"},
 		{secReceivers, "rcv_none", actRevoke}, {secPickPrefix + "lr_none", second, actPick}, {"x", "y", "z"}} {
@@ -325,13 +328,6 @@ func TestRecentAndScreenActions(t *testing.T) {
 	// Forget logins.
 	if _, err := act(secReceivers, mac.rcv, actForget); err != nil {
 		t.Fatal(err)
-	}
-	// Pairing: a code, then cancel.
-	if _, err := act("", "", actPair); err != nil || e.state(a).Pairing == nil {
-		t.Fatal("pair")
-	}
-	if _, err := act(secPairing, rowCode, actCancel); err != nil || e.state(a).Pairing != nil {
-		t.Fatal("cancel")
 	}
 }
 
@@ -385,7 +381,10 @@ func TestScreenDocument(t *testing.T) {
 		t.Fatalf("empty screen %+v %v", empty, err)
 	}
 	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
-	e.pairingCode(a)
+	// A receiver whose pairing waits for the phone is not listed.
+	if _, err := e.submitPair(a, e.newReceiver().start("pending", wire.ModeKeychain)); err != nil {
+		t.Fatal(err)
+	}
 	doc, err := e.svc.Tab(e.ctx, a)
 	if err != nil {
 		t.Fatal(err)
@@ -394,7 +393,7 @@ func TestScreenDocument(t *testing.T) {
 	if _, err := contract.ParseTabDocument(raw); err != nil {
 		t.Fatalf("the screen breaks the tab rules: %v", err)
 	}
-	m := contract.Manifest{Forms: map[string]contract.Form{formAdd: {}, formEdit: {}}}
+	m := contract.Manifest{Forms: map[string]contract.Form{formAdd: {}, formEdit: {}, formPair: {}}}
 	if err := contract.CheckTabForms(doc, m.Forms); err != nil {
 		t.Fatalf("the screen names an unknown form: %v", err)
 	}
@@ -402,8 +401,11 @@ func TestScreenDocument(t *testing.T) {
 	for _, s := range doc.Sections {
 		ids = append(ids, s.ID)
 	}
-	if !slices.Equal(ids, []string{secPairing, secLogins, secReceivers, secRequests}) {
+	if !slices.Equal(ids, []string{secLogins, secReceivers, secRequests}) {
 		t.Fatalf("sections %v", ids)
+	}
+	if strings.Contains(string(raw), "pending") {
+		t.Fatal("a receiver waiting for the phone is listed")
 	}
 	if !strings.Contains(string(raw), confirm.Fingerprint(confirm.PublicKey(mac.identity))) || !strings.Contains(string(raw), id) {
 		t.Fatal("the receivers or the requests are missing")

@@ -560,6 +560,8 @@ func (s *Service) Result(ctx context.Context, c Caller, res contract.NotifyResul
 			s.loginResult(st, r, res, now)
 			return nil
 		})
+	case strings.HasPrefix(res.ID, "vault:pair:"):
+		return s.pairResult(ctx, c, res)
 	case strings.HasPrefix(res.ID, "vault:rp:"):
 		return s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
 			for i := range st.Receivers {
