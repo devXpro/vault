@@ -31,8 +31,8 @@ const (
 	LoginSent Outcome = "login_sent"
 )
 
-// MaxFill is the longest a fill may take.
-const MaxFill = 30 * time.Second
+// MaxFill is the longest a fill may take (vault waits 60 s for a report after it hands out the envelope).
+const MaxFill = 45 * time.Second
 
 // Fields are the values of one login. The caller owns them and wipes them after Fill returns.
 type Fields struct {

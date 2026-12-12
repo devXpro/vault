@@ -15,6 +15,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,6 +84,10 @@ type Vault struct {
 	repairDev string // the device key a re-pair answer names (SetRepairDevice)
 	// RepairAnswer decides a re-pair: "approved", "denied" or "pending" (default "approved").
 	RepairAnswer string
+	// V110 makes the fake refuse, as invalid, a report whose outcome a v1.1.0 module does not know (the v1.1.1
+	// outcomes not_accepted, login_rejected, login_sent), as that module does; refused records them.
+	V110    bool
+	refused []Report
 
 	Keys    chan Key
 	Reports chan Report
@@ -364,10 +369,17 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
 			return
 		}
+		got := Report{Rcv: rc.ID, Req: rep.Req, Outcome: rep.Outcome, Detail: rep.Detail, Tab: rep.Tab}
 		v.mu.Lock()
+		if v.V110 && !slices.Contains(v110Outcomes, rep.Outcome) {
+			v.refused = append(v.refused, got)
+			v.mu.Unlock()
+			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
+			return
+		}
 		delete(v.sticky[rc.ID], rep.Req)
 		v.mu.Unlock()
-		v.Reports <- Report{Rcv: rc.ID, Req: rep.Req, Outcome: rep.Outcome, Detail: rep.Detail, Tab: rep.Tab}
+		v.Reports <- got
 		answer(w, http.StatusOK, struct{}{})
 	case wire.OpUnpair:
 		v.mu.Lock()
@@ -377,6 +389,18 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 	default:
 		answer(w, http.StatusNotFound, wire.ErrorAnswer{Error: "not_found"})
 	}
+}
+
+// v110Outcomes are the outcomes a v1.1.0 module accepts in a report.
+var v110Outcomes = []string{wire.OutcomeDone, wire.OutcomeNeedsCode, wire.OutcomeRejected, wire.OutcomeWrongSite,
+	wire.OutcomeNoLoginForm, wire.OutcomeTargetGone, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout,
+	wire.OutcomeEnvelopeInvalid}
+
+// Refused are the reports the fake refused as a v1.1.0 module would (V110), in order.
+func (v *Vault) Refused() []Report {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Clone(v.refused)
 }
 
 // receiverOf is the confirm receiver the phone would check for a published key.
