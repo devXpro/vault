@@ -7,6 +7,7 @@ import (
 	"crypto/ecdh"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -38,8 +39,12 @@ type Context struct {
 	Exp    int64  `json:"exp"`
 }
 
+// DeviceChanged is the refusal of an envelope signed by another device than the one pinned at pairing (D7): a new
+// phone, a reset of its keys, or a key the hub slipped in. The person pairs again.
+const DeviceChanged = "device_changed"
+
 // Refusal is why an envelope was refused: a short code for the log and the report detail. Device is the device key
-// that signed an envelope vaultd does not trust yet (Code "device_unpinned"), so the person can compare and trust it.
+// that signed an envelope refused with DeviceChanged, for the log.
 type Refusal struct {
 	Code   string
 	Device []byte
@@ -67,11 +72,9 @@ type Params struct {
 	Rcv string // our receiver id
 	Req string // the request the key was made for
 	Now time.Time
-	// Devices are the pinned device signing keys (base64url). Empty: the first envelope pins its device (TOFU).
+	// Devices are the pinned device signing keys (base64url): the phone that approved the pairing. An envelope signed
+	// by any other key is refused; with none pinned, every envelope is.
 	Devices []string
-	// Expect are the normalised fingerprints of the phones named at pairing (store.NormFP): with no device pinned yet,
-	// only one of them may be pinned. Empty: the first envelope pins whatever device signed it (TOFU).
-	Expect []string
 	// Backend gives the backend for a target's prefix, nil when vaultd runs none for it.
 	Backend func(prefix string) backend.Backend
 }
@@ -82,8 +85,9 @@ type Opened struct {
 	Origins []string
 	URL     string // the record's login page (origin.LoginURL of the bound site), "" when it names none
 	Fields  backend.Fields
-	Device  []byte // the device signing key (65 bytes)
-	Pin     bool   // the first envelope after pairing: Device is to be pinned
+	// Alias is the record's alias from the context, or the host of the bound site when it names none: for the
+	// status's recent logins only.
+	Alias string
 }
 
 // Open opens value with priv and checks it: the HPKE binding (hub, module, receiver, key, confirmation), the device
@@ -105,12 +109,8 @@ func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 	if err != nil {
 		return nil, refuse("signature")
 	}
-	pin := len(p.Devices) == 0
-	if pin && len(p.Expect) > 0 && !slices.Contains(p.Expect, normFP(confirm.Fingerprint(dev))) {
-		return nil, &Refusal{Code: "device_unpinned", Device: dev}
-	}
-	if !pin && !slices.Contains(p.Devices, confirm.Encode(dev)) {
-		return nil, &Refusal{Code: "device_unpinned", Device: dev}
+	if !slices.Contains(p.Devices, confirm.Encode(dev)) {
+		return nil, &Refusal{Code: DeviceChanged, Device: dev}
 	}
 	var c Context
 	if err := json.Unmarshal([]byte(env.Context), &c); err != nil {
@@ -136,13 +136,18 @@ func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 	if !okP || password == "" || strings.IndexByte(login, 0) >= 0 || strings.IndexByte(password, 0) >= 0 {
 		return nil, refuse("values")
 	}
+	alias := c.Alias
+	if alias == "" && len(origins) > 0 {
+		if u, err := url.Parse(origins[0]); err == nil {
+			alias = u.Hostname()
+		}
+	}
 	return &Opened{
 		Target:  c.Target,
 		Origins: origins,
 		URL:     origin.LoginURL(site),
 		Fields:  backend.Fields{Login: []byte(login), Password: []byte(password)},
-		Device:  dev,
-		Pin:     pin,
+		Alias:   alias,
 	}, nil
 }
 
@@ -152,9 +157,4 @@ func wipeEnvelope(e *confirm.Envelope) {
 	clear(e.Values)
 	clear(e.Bound)
 	e.Values, e.Bound = nil, nil
-}
-
-// normFP is how fingerprints compare, as store.NormFP: upper case, without spaces and dashes.
-func normFP(s string) string {
-	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(s))
 }

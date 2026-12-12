@@ -6,15 +6,13 @@ package daemon
 import (
 	"context"
 	"crypto/ecdh"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
 	"log/slog"
-	"regexp"
+	mathrand "math/rand/v2"
 	"slices"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -29,6 +27,7 @@ import (
 // States of the daemon (§9.3).
 const (
 	StateUnpaired  = "unpaired"
+	StatePairing   = "pairing"
 	StatePaired    = "paired"
 	StateRepairing = "repairing"
 	StateRevoked   = "revoked"
@@ -45,16 +44,35 @@ const (
 	clockSkew      = 2 * time.Minute
 	republishAfter = 3 * time.Second
 	recentFills    = 10
+	// busyWait is the longest pause after a poll whose only events are envelopes vaultd is still filling (vault
+	// repeats them until the report): the end of the fill ends it sooner.
+	busyWait = 3 * time.Second
+	// Pauses after a 429: at least minLimited, doubling up to maxLimited, with jitter; longer when Retry-After says so.
+	minLimited = 2 * time.Second
+	maxLimited = 30 * time.Second
 )
 
-// Errors of Pair, TrustDevice and Unpair; their text is the control socket's error code.
+// Errors of the daemon's operations; their text is the control socket's error code.
 var (
 	ErrAlreadyPaired = errors.New("already_paired")
 	ErrInvalid       = errors.New("invalid")
-	ErrUnknownDevice = errors.New("unknown_device")
 	ErrNotPaired     = errors.New("not_paired")
-	ErrFingerprint   = errors.New("fingerprint_mismatch")
 	ErrStore         = errors.New("store")
+	ErrUnreachable   = errors.New("unreachable")
+	ErrRateLimited   = errors.New("rate_limited")
+)
+
+// Codes of Status.LastError the Paseo plugin turns into sentences (with pair_expired, pair_denied and
+// poll_superseded).
+const (
+	errStore          = "store"
+	errKeychainDenied = "keychain_denied"
+	errDeviceChanged  = "device_changed"
+	errRevoked        = "revoked"
+	errUnreachable    = "unreachable"
+	errRateLimited    = "rate_limited"
+	errPaseo          = "paseo_unavailable"
+	errSuperseded     = "poll_superseded"
 )
 
 // Config is what a daemon needs.
@@ -70,6 +88,12 @@ type Config struct {
 	// QuickPoll is how fast an empty poll answer must come to count as cut short by another copy's poll (1 s by
 	// default; vault holds a poll 25 s).
 	QuickPoll time.Duration
+	// Limits space all calls to the hub (api.DefaultLimits when nil).
+	Limits *api.Limits
+	// EventGap is the least time between a poll that brought events and the next one (1 s by default).
+	EventGap time.Duration
+	// Hostname gives the computer's name for the receiver name vaultd suggests (os.Hostname by default).
+	Hostname func() (string, error)
 }
 
 // Fill is a fill's outcome as status shows it.
@@ -77,29 +101,37 @@ type Fill struct {
 	Req     string `json:"req"`
 	Outcome string `json:"outcome"`
 	At      int64  `json:"at"`
+	// Alias is the record's alias the envelope named, or its site's host; "" when the envelope did not open.
+	Alias string `json:"alias"`
 }
 
-// Status is what the control socket's status answers. Nothing secret.
+// PairingStatus is a pairing in progress as status shows it: the code to scan or type on the phone.
+type PairingStatus struct {
+	Code      string `json:"code"`   // the identity key's fingerprint, in groups of four
+	QRPNG     string `json:"qr_png"` // base64 of a PNG of a QR code of the code without spaces
+	ExpiresAt int64  `json:"expires_at"`
+	Phase     string `json:"phase"` // PhaseScan or PhaseConfirm
+}
+
+// Phases of a pairing.
+const (
+	PhaseScan    = "scan"    // nobody entered the code yet
+	PhaseConfirm = "confirm" // a person entered it; the phone asks them to pair
+)
+
+// Status is what the control socket's status answers (the Paseo plugin's only view). Nothing secret.
 type Status struct {
-	State              string   `json:"state"`
-	Mode               string   `json:"mode"`
-	Name               string   `json:"name,omitempty"`
-	Hub                string   `json:"hub,omitempty"`
-	Fingerprint        string   `json:"fingerprint,omitempty"`
-	Online             bool     `json:"online"`
-	DeviceFingerprints []string `json:"device_fingerprints"`
-	RefusedDevice      string   `json:"refused_device,omitempty"`
-	// UnconfirmedDevices are pinned on first use and not yet confirmed against the app (SR2 L3).
-	UnconfirmedDevices []string `json:"unconfirmed_devices"`
-	// ExpectedDevices are the phones named at pairing, while none is pinned yet.
-	ExpectedDevices []string `json:"expected_devices,omitempty"`
-	// PinsSuspect: an envelope came from an unknown device while others are pinned. Either the phone changed, or the
-	// pinned key is not the person's phone (a forged first login): replace rather than add, unless both phones are
-	// the person's.
-	PinsSuspect bool   `json:"pins_suspect,omitempty"`
-	LastError   string `json:"last_error,omitempty"`
-	Version     string `json:"version"`
-	Recent      []Fill `json:"recent"`
+	State   string `json:"state"`
+	Mode    string `json:"mode"`
+	Version string `json:"version"`
+	// Hub is the current pairing's hub, or the last one used; "" when never set.
+	Hub         string         `json:"hub"`
+	Name        string         `json:"name"`
+	Fingerprint string         `json:"fingerprint"`
+	Online      bool           `json:"online"`
+	Pairing     *PairingStatus `json:"pairing,omitempty"`
+	LastError   string         `json:"last_error"`
+	Recent      []Fill         `json:"recent"`
 }
 
 // shortKey is one short-lived key: for one request and round, in memory only.
@@ -128,16 +160,20 @@ type Daemon struct {
 	state     string
 	pairing   *store.Pairing
 	client    *api.Client
+	pend      *pending // a pairing in progress
+	starting  bool     // a pair_start is on its way
+	lastHub   string
 	lastPoll  time.Time
 	lastError string
-	refused   []byte
 	keys      map[string]map[int]*shortKey
 	done      map[string]*doneReq
 	filling   map[string]bool
 	recent    []Fill
+	aliases   map[string]string // request id → alias, for recent
 	targets   map[string]*sync.Mutex
 	wake      chan struct{}
 	fills     sync.WaitGroup
+	polling   atomic.Bool
 	inst      string                 // this process's instance id (wire.Common.Inst), new at every start
 	bound     map[string]boundTarget // targets vault_target made (BindTarget)
 }
@@ -156,13 +192,28 @@ func New(cfg Config) *Daemon {
 	if cfg.QuickPoll == 0 {
 		cfg.QuickPoll = time.Second
 	}
+	if cfg.Limits == nil {
+		cfg.Limits = &api.DefaultLimits
+	}
+	if cfg.EventGap == 0 {
+		cfg.EventGap = time.Second
+	}
+	limit := api.NewLimiter(*cfg.Limits)
+	mk := cfg.NewClient
+	cfg.NewClient = func(hub string) *api.Client { // every client of this daemon shares one limiter
+		c := mk(hub)
+		c.Limit = limit
+		return c
+	}
 	return &Daemon{
 		cfg:     cfg,
 		log:     cfg.Log,
 		state:   StateUnpaired,
+		lastHub: cfg.Store.LastHub(),
 		keys:    map[string]map[int]*shortKey{},
 		done:    map[string]*doneReq{},
 		filling: map[string]bool{},
+		aliases: map[string]string{},
 		targets: map[string]*sync.Mutex{},
 		wake:    make(chan struct{}, 1),
 		inst:    wire.Nonce(),
@@ -203,229 +254,62 @@ func (d *Daemon) Status() Status {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	s := Status{
-		State:              d.state,
-		Mode:               d.cfg.Store.Mode(),
-		Online:             d.state == StatePaired && !d.lastPoll.IsZero() && d.now().Sub(d.lastPoll) < onlineFor,
-		DeviceFingerprints: []string{},
-		UnconfirmedDevices: []string{},
-		LastError:          d.lastError,
-		Version:            d.cfg.Version,
-		Recent:             slices.Clone(d.recent),
+		State:     d.state,
+		Mode:      d.cfg.Store.Mode(),
+		Version:   d.cfg.Version,
+		Hub:       d.lastHub,
+		Online:    d.state == StatePaired && !d.lastPoll.IsZero() && d.now().Sub(d.lastPoll) < onlineFor,
+		LastError: d.lastError,
+		Recent:    make([]Fill, 0, len(d.recent)),
 	}
-	if s.Recent == nil {
-		s.Recent = []Fill{}
+	for _, f := range d.recent {
+		f.Alias = d.aliases[f.Req]
+		s.Recent = append(s.Recent, f)
 	}
 	if p := d.pairing; p != nil {
 		s.Name, s.Hub, s.Fingerprint = p.Name, p.Hub, p.Fingerprint()
-		s.DeviceFingerprints = p.DeviceFingerprints()
-		s.UnconfirmedDevices = p.UnconfirmedFingerprints()
-		if len(p.Devices) == 0 {
-			s.ExpectedDevices = slices.Clone(p.Expect)
-		}
-		s.PinsSuspect = d.refused != nil && len(p.Devices) > 0
 	}
-	if d.refused != nil {
-		s.RefusedDevice = confirm.Fingerprint(d.refused)
+	if pd := d.pend; pd != nil {
+		s.Name, s.Hub, s.Fingerprint = pd.name, pd.hub, confirm.Fingerprint(pd.pub)
+		s.Pairing = &PairingStatus{Code: s.Fingerprint, QRPNG: pd.qr, ExpiresAt: pd.expires, Phase: pd.phase}
 	}
 	return s
 }
 
-// NormalizeCode normalises a pairing code (§3): upper case, spaces and dashes removed, O→0, I and L→1; it must then
-// be 10 characters of Crockford base32.
-func NormalizeCode(code string) (string, bool) {
-	var b strings.Builder
-	for _, r := range strings.ToUpper(code) {
-		switch r {
-		case ' ', '-', '\t':
-			continue
-		case 'O':
-			r = '0'
-		case 'I', 'L':
-			r = '1'
-		}
-		if !strings.ContainsRune("0123456789ABCDEFGHJKMNPQRSTVWXYZ", r) {
-			return "", false
-		}
-		b.WriteRune(r)
-	}
-	if b.Len() != 10 {
-		return "", false
-	}
-	return b.String(), true
-}
-
-// Pair pairs with vault on hub under name with a pairing code (§8.3) and keeps the pairing.
-func (d *Daemon) Pair(ctx context.Context, hub, name, code string) error {
-	return d.PairExpecting(ctx, hub, name, code, nil)
-}
-
-// PairExpecting is Pair with the fingerprints of the phones the person expects to approve logins: the first envelope
-// pins its device only if it is one of them.
-func (d *Daemon) PairExpecting(ctx context.Context, hub, name, code string, devices []string) error {
-	expect, ok := expectedDevices(devices)
-	if !ok {
-		return ErrInvalid
-	}
-	hub, err := api.NormalizeHub(hub)
-	if err != nil || !wire.ReceiverName.MatchString(name) {
-		return ErrInvalid
-	}
-	code, ok = NormalizeCode(code)
-	if !ok {
-		return ErrInvalid
+// noteAlias keeps the alias an opened envelope named for the request's line in recent.
+func (d *Daemon) noteAlias(req, alias string) {
+	if alias != "" && !validLabel(alias) {
+		alias = ""
 	}
 	d.mu.Lock()
-	if d.pairing != nil || d.state == StateRepairing {
-		d.mu.Unlock()
-		return ErrAlreadyPaired
+	defer d.mu.Unlock()
+	d.aliases[req] = alias
+	if len(d.aliases) <= 2*recentFills {
+		return
 	}
-	d.mu.Unlock()
-	if _, err := d.cfg.Store.Load(); err == nil {
-		return ErrAlreadyPaired
-	}
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return err
-	}
-	pub := confirm.PublicKey(priv)
-	client := d.cfg.NewClient(hub)
-	var ans wire.PairAnswer
-	err = client.Call(ctx, priv, wire.OpPair, wire.Pair{
-		Code: code, Name: name, Pub: confirm.Encode(pub), Backends: d.prefixes(), Mode: d.cfg.Store.Mode(),
-		TS: d.now().Unix(), N: wire.Nonce(),
-	}, &ans)
-	if err != nil {
-		d.log.Warn("pairing refused", "error", api.Code(err))
-		return err
-	}
-	if !wire.ReceiverID.MatchString(ans.Rcv) || !wire.Capability.MatchString(ans.Cap) {
-		return ErrInvalid
-	}
-	if ans.Fingerprint != confirm.Fingerprint(pub) {
-		d.log.Warn("pairing answer names another key: not paired")
-		return ErrFingerprint
-	}
-	memory := d.cfg.Store.Mode() == wire.ModeMemory
-	if memory && !wire.Capability.MatchString(ans.Ticket) {
-		return ErrInvalid
-	}
-	p := &store.Pairing{V: 1, Hub: hub, Name: name, Rcv: ans.Rcv, Cap: ans.Cap, Mode: d.cfg.Store.Mode(),
-		Backends: d.prefixes(), Expect: expect}
-	if ans.Hub != "" {
-		// What the hub binds statements and envelopes to is what it says it is, not what was typed.
-		if !api.ValidIssuer(ans.Hub) {
-			d.log.Warn("pairing answer names an invalid hub: not paired")
-			return ErrInvalid
+	for r := range d.aliases {
+		if r != req && !slices.ContainsFunc(d.recent, func(f Fill) bool { return f.Req == r }) {
+			delete(d.aliases, r)
 		}
-		p.Issuer = ans.Hub
 	}
-	if memory {
-		p.Ticket = ans.Ticket
-	}
-	if err := p.SetKey(priv, !memory); err != nil {
-		return err
-	}
-	if err := d.cfg.Store.Save(p); err != nil {
-		d.log.Error("cannot keep the pairing", "error", err.Error())
-		return ErrStore
-	}
-	d.adopt(p, client)
-	d.log.Info("paired", "name", name, "rcv", ans.Rcv, "fingerprint", ans.Fingerprint)
-	return nil
 }
 
 // adopt makes p the current pairing.
 func (d *Daemon) adopt(p *store.Pairing, client *api.Client) {
 	d.mu.Lock()
-	d.pairing, d.client = p, client
-	d.state, d.lastError, d.refused = StatePaired, "", nil
+	d.pairing, d.client, d.pend = p, client, nil
+	d.state, d.lastError, d.lastHub = StatePaired, "", p.Hub
 	d.lastPoll = time.Time{}
 	d.mu.Unlock()
 	d.signal()
 }
 
-// fpRe is a normalised device fingerprint (confirm.Fingerprint without spaces): 16 characters of base32.
-var fpRe = regexp.MustCompile(`^[A-Z2-7]{16}$`)
-
-// maxExpected bounds the phones named at pairing.
-const maxExpected = 4
-
-// expectedDevices normalises the fingerprints named at pairing; false when one is not a fingerprint.
-func expectedDevices(devices []string) ([]string, bool) {
-	if len(devices) > maxExpected {
-		return nil, false
+// storeError is the last_error code of a store failure.
+func storeError(err error) string {
+	if errors.Is(err, store.ErrKeychainDenied) {
+		return errKeychainDenied
 	}
-	var out []string
-	for _, fp := range devices {
-		n := store.NormFP(fp)
-		if !fpRe.MatchString(n) {
-			return nil, false
-		}
-		if !slices.Contains(out, n) {
-			out = append(out, n)
-		}
-	}
-	return out, true
-}
-
-// TrustDevice handles the person's word on a device fingerprint (§9.2 trust-device, SR2 L3). For the device an
-// envelope was refused for, it pins it: in place of every pinned device with replace (the phone changed, or the pinned
-// key was never the person's phone), next to them without. For a device pinned on first use, it confirms it.
-func (d *Daemon) TrustDevice(fp string, replace bool) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.pairing == nil {
-		return ErrNotPaired
-	}
-	p := d.pairing
-	want := store.NormFP(fp)
-	refused := d.refused != nil && want == store.NormFP(confirm.Fingerprint(d.refused))
-	switch {
-	case refused:
-		if replace {
-			p.Devices, p.Unconfirmed = nil, nil
-		}
-		p.Pin(d.refused)
-	case slices.ContainsFunc(p.UnconfirmedFingerprints(), func(u string) bool { return store.NormFP(u) == want }):
-		p.Unconfirmed = slices.DeleteFunc(p.Unconfirmed, func(dv string) bool {
-			b, err := confirm.DecodeKey(dv)
-			return err == nil && store.NormFP(confirm.Fingerprint(b)) == want
-		})
-	default:
-		return ErrUnknownDevice
-	}
-	p.Expect = nil
-	if err := d.cfg.Store.Save(p); err != nil {
-		d.log.Error("cannot keep the pinned device", "error", err.Error())
-		return ErrStore
-	}
-	d.log.Info("device trusted", "device", want, "replace", replace)
-	if refused {
-		d.refused = nil
-		if d.lastError == "device_unpinned" {
-			d.lastError = ""
-		}
-	}
-	return nil
-}
-
-// ForgetDevice removes a pinned device by its fingerprint. With none left, the next envelope pins its device again
-// (only one the person named at pairing, if any).
-func (d *Daemon) ForgetDevice(fp string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.pairing == nil {
-		return ErrNotPaired
-	}
-	if !d.pairing.Unpin(fp) {
-		return ErrUnknownDevice
-	}
-	if err := d.cfg.Store.Save(d.pairing); err != nil {
-		d.log.Error("cannot forget the device", "error", err.Error())
-		return ErrStore
-	}
-	d.log.Info("device forgotten", "device", store.NormFP(fp))
-	return nil
+	return errStore
 }
 
 // Targets the Paseo plugin's vault_target tool made (SR2 L6): vaultd fills only a target an agent asked for itself,
@@ -477,8 +361,9 @@ func (d *Daemon) targetLabel(target string) (string, bool) {
 
 func validLabel(s string) bool { return utf8.ValidString(s) && wire.LabelSyntax.MatchString(s) }
 
-// Unpair tells vault (when it is reachable) and forgets the pairing.
+// Unpair tells vault (when it is reachable) and forgets the pairing; a pairing in progress is cancelled.
 func (d *Daemon) Unpair(ctx context.Context) error {
+	d.CancelPair()
 	d.mu.Lock()
 	p, client := d.pairing, d.client
 	d.mu.Unlock()
@@ -500,12 +385,13 @@ func (d *Daemon) Unpair(ctx context.Context) error {
 	return d.Forget()
 }
 
-// Forget deletes the pairing here only.
+// Forget deletes the pairing here only; the hub stays known for the next pairing.
 func (d *Daemon) Forget() error {
+	d.CancelPair()
 	err := d.cfg.Store.Delete()
 	d.mu.Lock()
 	d.pairing, d.client = nil, nil
-	d.state, d.refused = StateUnpaired, nil
+	d.state, d.lastError = StateUnpaired, ""
 	d.keys = map[string]map[int]*shortKey{}
 	d.mu.Unlock()
 	d.signal()
@@ -527,13 +413,13 @@ func (d *Daemon) revoked(why string) {
 	d.state, d.lastError = StateRevoked, why
 	d.keys = map[string]map[int]*shortKey{}
 	d.mu.Unlock()
-	d.log.Warn("vault revoked this receiver: it stops; pair it again with vaultd pair", "reason", why)
+	d.log.Warn("vault revoked this receiver: it stops; pair it again", "reason", why)
 }
 
 // Run is the daemon until ctx ends: it loads the pairing (or re-pairs in memory mode), then polls.
 func (d *Daemon) Run(ctx context.Context) error {
 	go d.sweep(ctx)
-	backoff := time.Duration(0)
+	backoff, limited := time.Duration(0), time.Duration(0)
 	quick := 0
 	for ctx.Err() == nil {
 		d.mu.Lock()
@@ -546,7 +432,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 					d.log.Info("pairing loaded", "name", lp.Name, "rcv", lp.Rcv)
 					continue
 				} else if !errors.Is(err, store.ErrNotPaired) {
-					d.setError("store")
+					d.setError(storeError(err))
 					d.log.Error("cannot load the pairing", "error", err.Error())
 				}
 				if mem, ok := d.cfg.Store.(*store.Memory); ok {
@@ -566,30 +452,41 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 		switch {
 		case err == nil:
-			backoff = 0
+			backoff, limited = 0, 0
 			d.mu.Lock()
 			d.lastPoll = d.now()
-			if d.lastError != "device_unpinned" {
-				d.lastError = ""
-			}
+			d.clearTransient()
 			d.mu.Unlock()
 			if len(ans.Events) == 0 && d.now().Sub(start) < d.cfg.QuickPoll {
 				quick++
 			} else {
 				quick = 0
 			}
+			busy := d.busyOnly(ans.Events)
 			d.handle(ctx, p, client, ans.Events)
-			if quick >= 5 {
+			switch {
+			case quick >= 5:
 				// A newer poll of the same receiver answers ours at once: another copy may be polling.
-				d.setError("poll_superseded")
+				d.setError(errSuperseded)
 				d.log.Warn("polls end at once: another copy of this receiver may be running")
 				quick = 0
 				d.idle(ctx, 30*time.Second)
+			case busy:
+				// vault repeats the envelope of a fill until its report: wait for the fill, not for vault.
+				d.idle(ctx, busyWait)
+			case len(ans.Events) > 0:
+				pause(ctx, d.cfg.EventGap)
 			}
 		case api.IsCode(err, wire.ErrRevoked):
-			d.revoked("revoked")
+			d.revoked(errRevoked)
+		case api.IsCode(err, wire.ErrRateLimited):
+			d.setError(errRateLimited)
+			limited = nextLimited(limited)
+			wait := max(jitter(limited), api.RetryAfter(err))
+			d.log.Warn("poll failed", "error", api.Code(err), "retry_in", wait.String())
+			pause(ctx, wait)
 		default:
-			d.setError(api.Code(err))
+			d.setError(errUnreachable)
 			backoff = next(backoff)
 			wait := max(backoff, api.RetryAfter(err))
 			d.log.Warn("poll failed", "error", api.Code(err), "retry_in", wait.String())
@@ -600,11 +497,52 @@ func (d *Daemon) Run(ctx context.Context) error {
 	return nil
 }
 
+// busyOnly reports whether every event is an envelope vaultd is still filling or reporting: vault repeats it on every
+// poll until the report, so polling again at once would only spend the hub's rate limit.
+func (d *Daemon) busyOnly(events []wire.Event) bool {
+	if len(events) == 0 {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, ev := range events {
+		if ev.Type != wire.EventEnvelope {
+			return false
+		}
+		if dr := d.done[ev.Req]; !d.filling[ev.Req] && (dr == nil || !dr.reporting) {
+			return false
+		}
+	}
+	return true
+}
+
+// clearTransient drops a last error a working poll disproves. d.mu is held.
+func (d *Daemon) clearTransient() {
+	switch d.lastError {
+	case errDeviceChanged, errPaseo:
+	default:
+		d.lastError = ""
+	}
+}
+
 func next(b time.Duration) time.Duration {
 	if b == 0 {
 		return time.Second
 	}
 	return min(2*b, maxBackoff)
+}
+
+// nextLimited is the next pause after a 429: minLimited, then doubling up to maxLimited.
+func nextLimited(b time.Duration) time.Duration {
+	if b == 0 {
+		return minLimited
+	}
+	return min(2*b, maxLimited)
+}
+
+// jitter is d plus up to a quarter of it, at random, so that copies of vaultd behind one address spread out.
+func jitter(d time.Duration) time.Duration {
+	return d + time.Duration(mathrand.Int64N(int64(d)/4+1)) //nolint:gosec // G404: a retry delay, not a secret
 }
 
 func (d *Daemon) setError(code string) {
@@ -624,12 +562,29 @@ func (d *Daemon) idle(ctx context.Context, wait time.Duration) {
 	}
 }
 
+// pause waits for d or the end of ctx; a wake-up does not end it.
+func pause(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
 func (d *Daemon) common(p *store.Pairing) wire.Common {
 	return wire.Common{Rcv: p.Rcv, Cap: p.Cap, TS: d.now().Unix(), N: wire.Nonce(), Inst: d.inst}
 }
 
+// errPollBusy is poll's answer while another poll is in flight (never expected: Run polls in turn).
+var errPollBusy = errors.New("a poll is in flight")
+
 func (d *Daemon) poll(ctx context.Context, p *store.Pairing, client *api.Client) (wire.PollAnswer, error) {
 	var ans wire.PollAnswer
+	if !d.polling.CompareAndSwap(false, true) {
+		return ans, errPollBusy
+	}
+	defer d.polling.Store(false)
 	key, err := p.Key()
 	if err != nil {
 		return ans, err
@@ -807,5 +762,23 @@ func (d *Daemon) envelope(ctx context.Context, p *store.Pairing, client *api.Cli
 	rounds := d.keys[ev.Req]
 	delete(d.keys, ev.Req)
 	d.mu.Unlock()
-	d.fills.Go(func() { d.fill(ctx, p, client, ev.Req, ev.Envelope, rounds) })
+	d.fills.Go(func() {
+		d.fill(ctx, p, client, ev.Req, ev.Envelope, rounds)
+		d.afterFill(ev.Req)
+	})
+}
+
+// afterFill notes what a fill's outcome says about Paseo and wakes a poll loop that waits for the fill to end.
+func (d *Daemon) afterFill(req string) {
+	d.mu.Lock()
+	if dr := d.done[req]; dr != nil && d.backendFor(wire.BackendPaseo) != nil {
+		switch {
+		case dr.outcome == backend.BackendUnavailable:
+			d.lastError = errPaseo
+		case d.lastError == errPaseo && dr.outcome != backend.EnvelopeInvalid && dr.outcome != backend.TargetGone:
+			d.lastError = ""
+		}
+	}
+	d.mu.Unlock()
+	d.signal()
 }

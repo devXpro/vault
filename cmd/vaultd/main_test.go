@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,34 +38,55 @@ func TestStatusWithoutDaemon(t *testing.T) {
 func TestPairMemoryNeedsTheDaemon(t *testing.T) {
 	dir := shortDir(t)
 	var out, errb bytes.Buffer
-	code := run(context.Background(), []string{"pair", "--dir", dir, "--mode", "memory", "--hub", "https://hub.example.com",
-		"--name", "srv", "ABCDE12345"}, nil, &out, &errb)
-	if code != 1 || !strings.Contains(errb.String(), "VAULTD_PAIR_CODE") {
+	code := run(context.Background(), []string{"pair", "--dir", dir, "--mode", "memory", "--hub", "https://hub.example.com"},
+		nil, &out, &errb)
+	if code != 1 || !strings.Contains(errb.String(), "VAULTD_HUB") {
 		t.Fatalf("pair: %d %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := run(context.Background(), []string{"pair", "--dir", dir, "--hub", "https://hub.example.com", "ABCDE12345"},
+		nil, &out, &errb); code != 1 || !strings.Contains(errb.String(), "takes no code") {
+		t.Fatalf("pair with a code: %d %q", code, errb.String())
 	}
 }
 
-// A memory-mode daemon pairs from the environment at its first start, answers status and pairs over the socket.
+// approveWhenAsked plays the person: it waits for vaultd's pairing code at the fake vault and approves it.
+func approveWhenAsked(t *testing.T, v *vaulttest.Vault) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(v.Codes()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no pairing started")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	code := v.Codes()[0]
+	if _, err := v.Approve(code, vaulttest.NewDevice()); err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+// A memory-mode daemon pairs with VAULTD_HUB at its first start (the code in its log and status), answers status,
+// and refuses a second pairing over the socket.
 func TestRunMemoryMode(t *testing.T) {
 	v := vaulttest.New()
 	defer v.Close()
-	v.AddCode("ABCDE12345")
 	dir := shortDir(t)
 	t.Setenv("VAULTD_HUB", v.Hub)
-	t.Setenv("VAULTD_NAME", "srv")
-	t.Setenv("VAULTD_PAIR_CODE", "abcde-12345")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int)
 	var logs syncBuf
 	go func() {
 		done <- run(ctx, []string{"run", "--dir", dir, "--mode", "memory", "--backend", "browser"}, nil, &logs, &logs)
 	}()
+	pairCode := approveWhenAsked(t, v)
 	var out, errb bytes.Buffer
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		out.Reset()
 		errb.Reset()
-		if run(ctx, []string{"status", "--dir", dir}, nil, &out, &errb) == 0 && strings.Contains(out.String(), "paired") {
+		if run(ctx, []string{"status", "--dir", dir}, nil, &out, &errb) == 0 && strings.Contains(out.String(), "state:       paired") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -72,17 +94,17 @@ func TestRunMemoryMode(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if os.Getenv("VAULTD_PAIR_CODE") != "" {
-		t.Fatal("the pairing code stayed in the environment")
-	}
-	if !strings.Contains(out.String(), "srv") {
+	if !strings.Contains(out.String(), "hub:         "+v.Hub) {
 		t.Fatalf("status: %q", out.String())
+	}
+	if !strings.Contains(strings.ReplaceAll(logs.String(), " ", ""), pairCode) {
+		t.Fatal("the pairing code is not in the log")
 	}
 	// A second pairing over the socket is refused.
 	out.Reset()
 	errb.Reset()
-	if code := run(ctx, []string{"pair", "ABCDE12345", "--dir", dir, "--hub", v.Hub, "--name", "x"}, nil, &out,
-		&errb); code != 1 || !strings.Contains(errb.String(), "already paired") {
+	if code := run(ctx, []string{"pair", "--dir", dir, "--hub", v.Hub}, nil, &out, &errb); code != 1 ||
+		!strings.Contains(errb.String(), "already paired") {
 		t.Fatalf("second pair: %d %q", code, errb.String())
 	}
 	cancel()
@@ -92,8 +114,72 @@ func TestRunMemoryMode(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "control.sock")); err == nil {
 		t.Fatal("socket left behind")
 	}
-	if strings.Contains(logs.String(), "ABCDE") {
-		t.Fatal("the pairing code is in the logs")
+}
+
+// vaultd pair --hub through a running daemon shows the code and the QR code, and ends when the phone approves.
+func TestPairThroughTheDaemon(t *testing.T) {
+	v := vaulttest.New()
+	defer v.Close()
+	dir := shortDir(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int)
+	var logs syncBuf
+	go func() {
+		done <- run(ctx, []string{"run", "--dir", dir, "--mode", "memory", "--backend", "browser"}, nil, &logs, &logs)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for run(ctx, []string{"status", "--dir", dir}, nil, io.Discard, io.Discard) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var out, errb syncBuf
+	paired := make(chan int)
+	go func() { paired <- run(ctx, []string{"pair", "--dir", dir, "--hub", v.Hub}, nil, &out, &errb) }()
+	_ = approveWhenAsked(t, v)
+	select {
+	case code := <-paired:
+		if code != 0 || !strings.Contains(out.String(), "Paired as") || !strings.Contains(out.String(), "▀") ||
+			!strings.Contains(out.String(), "Vault, Pair") {
+			t.Fatalf("pair: %d %q %q", code, out.String(), errb.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("pair did not end: %q", out.String())
+	}
+	cancel()
+	<-done
+}
+
+// run --parent-watch exits cleanly when its stdin reaches its end.
+func TestParentWatch(t *testing.T) {
+	dir := shortDir(t)
+	pr, pw := io.Pipe()
+	done := make(chan int)
+	var logs syncBuf
+	go func() {
+		done <- run(context.Background(), []string{"run", "--parent-watch", "--dir", dir, "--mode", "memory",
+			"--backend", "browser"}, pr, &logs, &logs)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for run(context.Background(), []string{"status", "--dir", dir}, nil, io.Discard, io.Discard) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = pw.Close()
+	select {
+	case code := <-done:
+		if code != 0 || !strings.Contains(logs.String(), "parent is gone") {
+			t.Fatalf("exit %d: %s", code, logs.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("vaultd did not exit when its stdin closed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "control.sock")); err == nil {
+		t.Fatal("socket left behind")
 	}
 }
 

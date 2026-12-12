@@ -3,12 +3,15 @@ package daemon_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 
+	"github.com/devXpro/vault/internal/vaultd/api"
 	"github.com/devXpro/vault/internal/vaultd/backend"
 	"github.com/devXpro/vault/internal/vaultd/backend/paseo"
 	"github.com/devXpro/vault/internal/vaultd/backend/paseo/paseotest"
@@ -26,7 +30,6 @@ import (
 )
 
 const (
-	code           = "ABCDE12345"
 	site           = "https://bank.example/login"
 	target         = "browser:s1/t1"
 	markerLogin    = "bella-marker-login@example.com"
@@ -87,9 +90,21 @@ type env struct {
 	v    *vaulttest.Vault
 	d    *daemon.Daemon
 	st   store.Store
+	dev  *ecdsa.PrivateKey // the phone that approves the pairing
 	logs *syncBuf
 	stop context.CancelFunc
 	done chan struct{}
+}
+
+// fast are limits that never slow a test down; the calm polling tests use the defaults.
+var fast = &api.Limits{}
+
+// testConfig is a daemon's config for tests: fast limits and gaps, a fixed host name.
+func testConfig(st store.Store, logs io.Writer, bs ...backend.Backend) daemon.Config {
+	return daemon.Config{Store: st, Backends: bs, Version: "test", QuickPoll: 50 * time.Millisecond,
+		Limits: fast, EventGap: 10 * time.Millisecond,
+		Hostname: func() (string, error) { return "Alices-MacBook-Pro.local", nil },
+		Log:      slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 }
 
 func newEnv(t *testing.T, st store.Store, bs ...backend.Backend) *env {
@@ -97,9 +112,7 @@ func newEnv(t *testing.T, st store.Store, bs ...backend.Backend) *env {
 	v := vaulttest.New()
 	t.Cleanup(v.Close)
 	logs := &syncBuf{}
-	d := daemon.New(daemon.Config{Store: st, Backends: bs, Version: "test", QuickPoll: 50 * time.Millisecond,
-		Log: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
-	return &env{v: v, d: d, st: st, logs: logs}
+	return &env{v: v, d: daemon.New(testConfig(st, logs, bs...)), st: st, logs: logs, dev: vaulttest.NewDevice()}
 }
 
 func (e *env) start(t *testing.T) {
@@ -121,17 +134,46 @@ func (e *env) halt() {
 	}
 }
 
+// pair pairs e's daemon (pairing v2), approved by e.dev.
 func (e *env) pair(t *testing.T) *vaulttest.Receiver {
 	t.Helper()
-	e.v.AddCode(code)
-	if err := e.d.Pair(context.Background(), e.v.Hub, "mac", "abcde-12345"); err != nil {
+	return pairWith(t, e.v, e.d, e.dev)
+}
+
+// pairWith starts a pairing of d with v, waits for its code, approves it with dev and waits until d is paired.
+func pairWith(t *testing.T, v *vaulttest.Vault, d *daemon.Daemon, dev *ecdsa.PrivateKey) *vaulttest.Receiver {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := d.StartPair(ctx, v.Hub); err != nil {
 		t.Fatal(err)
 	}
-	r := e.v.Only()
-	if r == nil {
-		t.Fatal("not paired")
+	st := waitState(t, d, daemon.StatePairing)
+	if st.Pairing == nil {
+		t.Fatalf("no pairing in the status: %+v", st)
 	}
+	r, err := v.Approve(st.Pairing.Code, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, d, daemon.StatePaired)
 	return r
+}
+
+// waitState waits until d's state is want and gives the status.
+func waitState(t *testing.T, d *daemon.Daemon, want string) daemon.Status {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st := d.Status()
+		if st.State == want {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("state %q, want %q: %+v", st.State, want, st)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func key(t *testing.T, v *vaulttest.Vault) vaulttest.Key {
@@ -191,7 +233,8 @@ func TestPairLoginReport(t *testing.T) {
 	e := newEnv(t, store.NewMemory(""), b)
 	r := e.pair(t)
 	st := e.d.Status()
-	if st.State != daemon.StatePaired || st.Fingerprint != confirm.Fingerprint(r.Identity) || st.Name != "mac" {
+	if st.State != daemon.StatePaired || st.Fingerprint != confirm.Fingerprint(r.Identity) ||
+		st.Name != "alices-macbook-pro" || st.Pairing != nil || st.Hub != e.v.Hub {
 		t.Fatalf("status after pairing: %+v", st)
 	}
 	if r.Mode != wire.ModeMemory || len(r.Backends) != 1 || r.Backends[0] != "browser" {
@@ -200,9 +243,8 @@ func TestPairLoginReport(t *testing.T) {
 	e.start(t)
 	req := "lr_AAAAAAAAAAAAAAAAAAAAAA"
 	k := login(t, e, r.ID, req)
-	dev := vaulttest.NewDevice()
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
-		Envelope: e.v.Seal(dev, k, site, "bella@example.com", "pw-1", target, exp())})
+		Envelope: e.v.Seal(e.dev, k, site, "bella@example.com", "pw-1", target, exp())})
 	rep := report(t, e.v)
 	if rep.Req != req || rep.Outcome != "done" {
 		t.Fatalf("report %+v", rep)
@@ -211,15 +253,13 @@ func TestPairLoginReport(t *testing.T) {
 		t.Fatalf("backend got %v", b.got)
 	}
 	st = e.d.Status()
-	if len(st.DeviceFingerprints) != 1 || st.DeviceFingerprints[0] != confirm.Fingerprint(confirm.PublicKey(dev)) {
-		t.Fatalf("device not pinned: %+v", st)
-	}
-	if len(st.Recent) != 1 || st.Recent[0].Outcome != "done" {
+	if len(st.Recent) != 1 || st.Recent[0].Outcome != "done" || st.Recent[0].Req != req ||
+		st.Recent[0].Alias != "bank.example" {
 		t.Fatalf("recent %+v", st.Recent)
 	}
 	// A repeated envelope event (vault missed the report) repeats the report, not the fill.
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
-		Envelope: e.v.Seal(dev, k, site, "x", "y", target, exp())})
+		Envelope: e.v.Seal(e.dev, k, site, "x", "y", target, exp())})
 	time.Sleep(500 * time.Millisecond)
 	if len(b.got) != 1 {
 		t.Fatal("filled twice")
@@ -229,20 +269,19 @@ func TestPairLoginReport(t *testing.T) {
 func TestPairRefusals(t *testing.T) {
 	e := newEnv(t, store.NewMemory(""), &recBackend{})
 	ctx := context.Background()
-	if err := e.d.Pair(ctx, e.v.Hub, "mac", "short"); !errors.Is(err, daemon.ErrInvalid) {
-		t.Fatalf("bad code: %v", err)
+	for _, hub := range []string{"http://hub.example.com", "https://hub.example.com/x", ""} {
+		if err := e.d.StartPair(ctx, hub); !errors.Is(err, daemon.ErrInvalid) {
+			t.Fatalf("hub %q: %v", hub, err)
+		}
 	}
-	if err := e.d.Pair(ctx, e.v.Hub, "Mac!", code); !errors.Is(err, daemon.ErrInvalid) {
-		t.Fatalf("bad name: %v", err)
+	if err := e.d.StartPair(ctx, "http://127.0.0.1:1"); !errors.Is(err, daemon.ErrUnreachable) {
+		t.Fatalf("no hub there: %v", err)
 	}
-	if err := e.d.Pair(ctx, "http://hub.example.com", "mac", code); !errors.Is(err, daemon.ErrInvalid) {
-		t.Fatalf("plain http hub: %v", err)
-	}
-	if err := e.d.Pair(ctx, e.v.Hub, "mac", code); err == nil || !strings.Contains(err.Error(), "denied") {
-		t.Fatalf("unknown code: %v", err)
+	if st := e.d.Status(); st.State != daemon.StateUnpaired {
+		t.Fatalf("state %+v", st)
 	}
 	e.pair(t)
-	if err := e.d.Pair(ctx, e.v.Hub, "mac2", code); !errors.Is(err, daemon.ErrAlreadyPaired) {
+	if err := e.d.StartPair(ctx, e.v.Hub); !errors.Is(err, daemon.ErrAlreadyPaired) {
 		t.Fatalf("second pairing: %v", err)
 	}
 }
@@ -285,7 +324,7 @@ func TestEnvelopeRefusals(t *testing.T) {
 	e := newEnv(t, store.NewMemory(""), b)
 	r := e.pair(t)
 	e.start(t)
-	dev := vaulttest.NewDevice()
+	dev := e.dev
 
 	// An envelope for a request vaultd made no key for.
 	req0 := "lr_DDDDDDDDDDDDDDDDDDDDDD"
@@ -297,7 +336,7 @@ func TestEnvelopeRefusals(t *testing.T) {
 		t.Fatalf("report %+v", rep)
 	}
 
-	// The first envelope pins its device; another device is refused and shown.
+	// The phone paired opens; another device is refused: device_changed, nothing filled.
 	req1 := "lr_FFFFFFFFFFFFFFFFFFFFFF"
 	k1 := login(t, e, r.ID, req1)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req1, Envelope: e.v.Seal(dev, k1, site, "a", "b", target, exp())})
@@ -308,24 +347,22 @@ func TestEnvelopeRefusals(t *testing.T) {
 	req2 := "lr_GGGGGGGGGGGGGGGGGGGGGG"
 	k2 := login(t, e, r.ID, req2)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req2, Envelope: e.v.Seal(other, k2, site, "a", "b", target, exp())})
-	if rep := report(t, e.v); rep.Outcome != "envelope_invalid" || rep.Detail != "device_unpinned" {
+	if rep := report(t, e.v); rep.Outcome != "envelope_invalid" || rep.Detail != "device_changed" {
 		t.Fatalf("report %+v", rep)
 	}
-	fp := confirm.Fingerprint(confirm.PublicKey(other))
-	if st := e.d.Status(); st.RefusedDevice != fp || st.LastError != "device_unpinned" {
+	if st := e.d.Status(); st.LastError != "device_changed" {
 		t.Fatalf("status %+v", st)
 	}
-	if err := e.d.TrustDevice("AAAA BBBB CCCC DDDD", false); !errors.Is(err, daemon.ErrUnknownDevice) {
-		t.Fatalf("trusted an unseen device: %v", err)
-	}
-	if err := e.d.TrustDevice(strings.ToLower(strings.ReplaceAll(fp, " ", "-")), false); err != nil {
-		t.Fatal(err)
+	// The refusal stays shown while polls go on, and the paired phone still logs in.
+	time.Sleep(200 * time.Millisecond)
+	if st := e.d.Status(); st.LastError != "device_changed" {
+		t.Fatalf("status after polls %+v", st)
 	}
 	req3 := "lr_HHHHHHHHHHHHHHHHHHHHHH"
 	k3 := login(t, e, r.ID, req3)
-	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req3, Envelope: e.v.Seal(other, k3, site, "a", "b", target, exp())})
+	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req3, Envelope: e.v.Seal(dev, k3, site, "a", "b", target, exp())})
 	if rep := report(t, e.v); rep.Outcome != "done" {
-		t.Fatalf("trusted device refused: %+v", rep)
+		t.Fatalf("the paired phone refused: %+v", rep)
 	}
 
 	// The probe key (round 1) was destroyed by cancel: an envelope to it does not open.
@@ -352,7 +389,7 @@ func TestKeyExpires(t *testing.T) {
 	k := key(t, e.v)
 	time.Sleep(3500 * time.Millisecond)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
-		Envelope: e.v.Seal(vaulttest.NewDevice(), k, site, "a", "b", target, exp())})
+		Envelope: e.v.Seal(e.dev, k, site, "a", "b", target, exp())})
 	if rep := report(t, e.v); rep.Outcome != "envelope_invalid" || rep.Detail != "no_key" {
 		t.Fatalf("expired key opened: %+v", rep)
 	}
@@ -396,8 +433,7 @@ func TestRepairAfterRestart(t *testing.T) {
 			oldTicket, _ := os.ReadFile(filepath.Join(dir, "ticket")) //nolint:gosec // G304: test temp dir
 			// A restart: a new process with a new memory store over the same files.
 			e.v.RepairAnswer = decision
-			d2 := daemon.New(daemon.Config{Store: store.NewMemory(dir), Backends: []backend.Backend{&recBackend{}},
-				Log: slog.New(slog.DiscardHandler), QuickPoll: 50 * time.Millisecond})
+			d2 := daemon.New(testConfig(store.NewMemory(dir), io.Discard, &recBackend{}))
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan struct{})
 			go func() { _ = d2.Run(ctx); close(done) }()
@@ -430,6 +466,17 @@ func TestRepairAfterRestart(t *testing.T) {
 			if err != nil || st.Rcv != nr.ID || ticket == string(oldTicket) {
 				t.Fatal("the new ticket and id were not written")
 			}
+			// The phone pinned at pairing stays pinned across the re-pair.
+			if !slices.Equal(st.Devices, []string{confirm.Encode(confirm.PublicKey(e.dev))}) {
+				t.Fatalf("pin after the re-pair: %v", st.Devices)
+			}
+			req := "lr_AAAAAAAAAAAAAAAAAAAAAA"
+			k := login(t, &env{v: e.v, d: d2}, nr.ID, req)
+			e.v.Push(nr.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
+				Envelope: e.v.Seal(e.dev, k, site, "a", "b", target, exp())})
+			if rep := report(t, e.v); rep.Outcome != "done" {
+				t.Fatalf("the paired phone after the re-pair: %+v", rep)
+			}
 		})
 	}
 }
@@ -454,7 +501,7 @@ func TestNoLeak(t *testing.T) {
 	if err := e.d.BindTarget(fp.Target(), "Fix the build"); err != nil {
 		t.Fatal(err)
 	}
-	dev := vaulttest.NewDevice()
+	dev := e.dev
 	req := "lr_KKKKKKKKKKKKKKKKKKKKKK"
 	k := login(t, e, r.ID, req)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
@@ -518,13 +565,11 @@ func TestNoLeak(t *testing.T) {
 func TestSupersededPolls(t *testing.T) {
 	v := vaulttest.New()
 	defer v.Close()
-	d := daemon.New(daemon.Config{Store: store.NewMemory(""), Backends: []backend.Backend{&recBackend{}},
-		Log: slog.New(slog.DiscardHandler), QuickPoll: 10 * time.Second})
+	cfg := testConfig(store.NewMemory(""), io.Discard, &recBackend{})
+	cfg.QuickPoll = 10 * time.Second
+	d := daemon.New(cfg)
+	pairWith(t, v, d, vaulttest.NewDevice())
 	v.HoldMax = 10 * time.Millisecond
-	v.AddCode(code)
-	if err := d.Pair(context.Background(), v.Hub, "mac", code); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = d.Run(ctx); close(done) }()
@@ -566,15 +611,14 @@ func TestIssuerFromThePairAnswer(t *testing.T) {
 	req := "lr_AAAAAAAAAAAAAAAAAAAAAA"
 	k := login(t, e, r.ID, req)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
-		Envelope: e.v.Seal(vaulttest.NewDevice(), k, site, "bella@example.com", "pw-1", target, exp())})
+		Envelope: e.v.Seal(e.dev, k, site, "bella@example.com", "pw-1", target, exp())})
 	if rep := report(t, e.v); rep.Outcome != "done" {
 		t.Fatalf("report %+v", rep)
 	}
 	e.halt()
 
 	// A restart: the re-pair carries the issuer, and the new generation signs against it.
-	d2 := daemon.New(daemon.Config{Store: store.NewMemory(dir), Backends: []backend.Backend{&recBackend{}},
-		Log: slog.New(slog.DiscardHandler), QuickPoll: 50 * time.Millisecond})
+	d2 := daemon.New(testConfig(store.NewMemory(dir), io.Discard, &recBackend{}))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = d2.Run(ctx); close(done) }()
@@ -599,27 +643,18 @@ func TestIssuerFromThePairAnswer(t *testing.T) {
 	}
 }
 
-// TestPairAnswerWithoutIssuer: a vault that does not name its hub (older) leaves the typed address in charge.
-func TestPairAnswerWithoutIssuer(t *testing.T) {
-	e := newEnv(t, store.NewMemory(t.TempDir()), &recBackend{})
-	e.v.OmitIssuer = true
-	r := e.pair(t)
-	e.start(t)
-	k := login(t, e, r.ID, "lr_AAAAAAAAAAAAAAAAAAAAAA")
-	if k.Round != 2 {
-		t.Fatalf("round %d", k.Round)
-	}
-}
-
-// TestPairAnswerInvalidIssuer: an issuer that is not a plain https URL is refused and nothing is kept.
-func TestPairAnswerInvalidIssuer(t *testing.T) {
-	for _, bad := range []string{"https://hub.example.com/", "ftp://hub.example.com", "https://u:p@hub.example.com",
+// TestPairStartIssuer: pair_start must name the hub's issuer as a plain https URL (or a loopback http one); without
+// it, or with another, nothing starts and nothing is kept.
+func TestPairStartIssuer(t *testing.T) {
+	for _, bad := range []string{"", "https://hub.example.com/", "ftp://hub.example.com", "https://u:p@hub.example.com",
 		"https://hub.example.com?x=1", "hub.example.com", "https://hub example.com", "http://hub.example.com"} {
 		e := newEnv(t, store.NewMemory(t.TempDir()), &recBackend{})
-		e.v.Issuer = bad
-		e.v.AddCode(code)
-		if err := e.d.Pair(context.Background(), e.v.Hub, "mac", code); !errors.Is(err, daemon.ErrInvalid) {
+		e.v.Issuer, e.v.OmitIssuer = bad, bad == ""
+		if err := e.d.StartPair(context.Background(), e.v.Hub); !errors.Is(err, daemon.ErrInvalid) {
 			t.Errorf("issuer %q: %v, want invalid", bad, err)
+		}
+		if st := e.d.Status(); st.State != daemon.StateUnpaired {
+			t.Errorf("issuer %q: state %s", bad, st.State)
 		}
 		if _, err := e.st.Load(); !errors.Is(err, store.ErrNotPaired) {
 			t.Errorf("issuer %q: a pairing was kept", bad)

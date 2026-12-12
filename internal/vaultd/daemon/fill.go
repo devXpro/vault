@@ -52,41 +52,20 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	if priv == nil {
 		return backend.EnvelopeInvalid, "no_key"
 	}
-	d.mu.Lock()
-	devices := append([]string(nil), p.Devices...)
-	expect := append([]string(nil), p.Expect...)
-	d.mu.Unlock()
 	opened, err := envelope.Open(priv, value, envelope.Params{
-		Hub: p.HubIssuer(), Rcv: p.Rcv, Req: req, Now: d.now(), Devices: devices, Expect: expect,
-		Backend: d.backendFor,
+		Hub: p.HubIssuer(), Rcv: p.Rcv, Req: req, Now: d.now(), Devices: p.Devices, Backend: d.backendFor,
 	})
 	if err != nil {
 		var r *envelope.Refusal
-		if errors.As(err, &r) && r.Device != nil {
-			d.mu.Lock()
-			d.refused = r.Device
-			d.lastError = "device_unpinned"
-			d.mu.Unlock()
-			d.log.Warn("envelope signed by a device that is not trusted: compare its fingerprint with the iPhone app, then run vaultd trust-device",
+		if errors.As(err, &r) && r.Code == envelope.DeviceChanged {
+			d.setError(errDeviceChanged)
+			d.log.Warn("envelope signed by another phone than the one paired: nothing filled; pair this Mac again",
 				"req", req, "device", confirm.Fingerprint(r.Device))
 		}
 		return backend.EnvelopeInvalid, envelope.RefusalCode(err)
 	}
 	defer opened.Fields.Wipe()
-	if opened.Pin {
-		d.mu.Lock()
-		p.Pin(opened.Device)
-		if len(p.Expect) == 0 {
-			p.Unconfirmed = append(p.Unconfirmed, confirm.Encode(opened.Device)) // TOFU: the person confirms it later
-		}
-		p.Expect = nil
-		err := d.cfg.Store.Save(p)
-		d.mu.Unlock()
-		if err != nil {
-			d.log.Error("cannot keep the pinned device", "error", err.Error())
-		}
-		d.log.Info("device pinned on first use", "device", confirm.Fingerprint(opened.Device))
-	}
+	d.noteAlias(req, opened.Alias)
 	b := d.backendFor(backend.Prefix(opened.Target))
 	if b == nil {
 		return backend.EnvelopeInvalid, "target"
@@ -220,7 +199,7 @@ func (d *Daemon) repair(ctx context.Context, mem *store.Memory, st store.State, 
 				return
 			}
 			p := &store.Pairing{V: 1, Hub: hub, Issuer: st.Issuer, Name: st.Name, Rcv: ans.Rcv, Cap: ans.Cap,
-				Mode: wire.ModeMemory, Backends: d.prefixes(), Ticket: ans.Ticket}
+				Mode: wire.ModeMemory, Backends: d.prefixes(), Ticket: ans.Ticket, Devices: st.Devices}
 			_ = p.SetKey(priv, false)
 			if err := mem.Save(p); err != nil {
 				d.log.Error("cannot keep the new ticket", "error", err.Error())

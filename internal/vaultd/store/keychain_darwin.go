@@ -231,6 +231,9 @@ func status(op string, st C.OSStatus) error {
 	if st == C.errSecItemNotFound {
 		return ErrNoItem
 	}
+	if st == C.errSecUserCanceled || st == C.errSecAuthFailed || st == C.errSecInteractionNotAllowed {
+		return ErrKeychainDenied
+	}
 	return fmt.Errorf("store: keychain %s failed (OSStatus %d)", op, int(st))
 }
 

@@ -12,8 +12,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,23 +58,27 @@ type Report struct {
 }
 
 // Vault is the fake. Hub is the address vaultd pairs with (the httptest server's URL). Issuer is what the hub calls
-// itself ($HUB_ISSUER): the pair answer names it, and key statements and envelopes are bound to it (by default it is
-// Hub; a test may set another loopback spelling to prove vaultd uses the answer, not the typed address).
+// itself ($HUB_ISSUER): pair_start and pair_wait name it, and key statements and envelopes are bound to it (by default
+// it is Hub; a test may set another loopback spelling to prove vaultd uses the answer, not the typed address).
 type Vault struct {
 	Hub    string
 	Issuer string
-	// OmitIssuer makes the pair answer leave `hub` out, like a vault from before the field existed.
+	// OmitIssuer makes pair_start leave `hub` out (a broken vault: vaultd must refuse it).
 	OmitIssuer bool
 	Server     *httptest.Server
-	// HoldMax bounds how long a poll or repair is held (tests keep it short).
+	// HoldMax bounds how long a poll, a pair_wait or a repair is held (tests keep it short).
 	HoldMax time.Duration
+	// tamper, when set (Tamper), changes a pair_wait answer with status paired before it goes out.
+	tamper func(*wire.PairWaitAnswer)
 
 	mu        sync.Mutex
-	codes     map[string]bool
+	pending   map[string]*Pending // pairings v2 by code
 	receivers map[string]*Receiver
 	events    map[string][]wire.Event
+	sticky    map[string]map[string]string // rcv → request → envelope, answered on every poll until its report
 	nonces    map[string]bool
 	wake      chan struct{}
+	limit     *bucket
 	// RepairAnswer decides a re-pair: "approved", "denied" or "pending" (default "approved").
 	RepairAnswer string
 
@@ -82,15 +88,18 @@ type Vault struct {
 	Bodies [][]byte
 	// Calls counts calls by op.
 	Calls map[string]int
+	// Limited counts the calls answered 429 by the rate limit (SetRateLimit).
+	Limited int
 }
 
 // New starts a fake vault.
 func New() *Vault {
 	v := &Vault{
 		HoldMax:      300 * time.Millisecond,
-		codes:        map[string]bool{},
+		pending:      map[string]*Pending{},
 		receivers:    map[string]*Receiver{},
 		events:       map[string][]wire.Event{},
+		sticky:       map[string]map[string]string{},
 		nonces:       map[string]bool{},
 		wake:         make(chan struct{}),
 		RepairAnswer: wire.RepairApproved,
@@ -115,13 +124,6 @@ func (v *Vault) issuer() string {
 
 // Close stops the server.
 func (v *Vault) Close() { v.Server.Close() }
-
-// AddCode opens a pairing code (normalised form).
-func (v *Vault) AddCode(code string) {
-	v.mu.Lock()
-	v.codes[code] = true
-	v.mu.Unlock()
-}
 
 // Receiver gives a receiver by id.
 func (v *Vault) Receiver(id string) *Receiver {
@@ -218,7 +220,16 @@ func (v *Vault) serve(w http.ResponseWriter, r *http.Request) {
 	v.mu.Lock()
 	v.Bodies = append(v.Bodies, raw)
 	v.Calls[op]++
+	retry, limited := v.limit.take(time.Now())
+	if limited {
+		v.Limited++
+	}
 	v.mu.Unlock()
+	if limited {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		answer(w, http.StatusTooManyRequests, wire.ErrorAnswer{Error: wire.ErrRateLimited})
+		return
+	}
 	var body wire.Body
 	if json.Unmarshal(raw, &body) != nil {
 		answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
@@ -230,8 +241,10 @@ func (v *Vault) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch op {
-	case wire.OpPair:
-		v.pair(w, body, payload)
+	case wire.OpPairStart:
+		v.pairStart(w, body, payload)
+	case wire.OpPairWait:
+		v.pairWait(w, r, body, payload)
 	case wire.OpRepair:
 		v.repair(w, r, body, payload)
 	default:
@@ -250,45 +263,6 @@ func (v *Vault) fresh(ts int64, n string) bool {
 	}
 	v.nonces[n] = true
 	return true
-}
-
-func (v *Vault) pair(w http.ResponseWriter, body wire.Body, payload []byte) {
-	var p wire.Pair
-	if json.Unmarshal(payload, &p) != nil {
-		answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
-		return
-	}
-	pub, err := confirm.DecodeKey(p.Pub)
-	if err != nil || wire.VerifyBody(pub, wire.OpPair, body) != nil || !v.fresh(p.TS, p.N) {
-		answer(w, http.StatusForbidden, wire.ErrorAnswer{Error: wire.ErrDenied})
-		return
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.codes[p.Code] {
-		answer(w, http.StatusForbidden, wire.ErrorAnswer{Error: wire.ErrDenied})
-		return
-	}
-	for _, r := range v.receivers {
-		if r.Name == p.Name && !r.Revoked {
-			answer(w, http.StatusConflict, wire.ErrorAnswer{Error: wire.ErrNameTaken})
-			return
-		}
-	}
-	delete(v.codes, p.Code)
-	c := randCap()
-	rc := &Receiver{ID: randID("rcv_"), Name: p.Name, Identity: pub, CapHash: sha256.Sum256([]byte(c)),
-		Backends: p.Backends, Mode: p.Mode}
-	ans := wire.PairAnswer{Rcv: rc.ID, Cap: c, Name: p.Name, Fingerprint: confirm.Fingerprint(pub)}
-	if !v.OmitIssuer {
-		ans.Hub = v.issuer()
-	}
-	if p.Mode == wire.ModeMemory {
-		rc.Ticket = randCap()
-		ans.Ticket = rc.Ticket
-	}
-	v.receivers[rc.ID] = rc
-	answer(w, http.StatusOK, ans)
 }
 
 func (v *Vault) repair(w http.ResponseWriter, r *http.Request, body wire.Body, payload []byte) {
@@ -388,6 +362,9 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
 			return
 		}
+		v.mu.Lock()
+		delete(v.sticky[rc.ID], rep.Req)
+		v.mu.Unlock()
 		v.Reports <- Report{Rcv: rc.ID, Req: rep.Req, Outcome: rep.Outcome, Detail: rep.Detail}
 		answer(w, http.StatusOK, struct{}{})
 	case wire.OpUnpair:
@@ -408,9 +385,19 @@ func receiverOf(rc *Receiver, k wire.Key) contract.ConfirmReceiver {
 
 func (v *Vault) poll(w http.ResponseWriter, r *http.Request, rcv string) {
 	deadline := time.Now().Add(v.HoldMax)
+	v.mu.Lock()
+	for code, p := range v.pending {
+		if p.answer.Rcv == rcv { // the receiver's first poll ends its pairing record (B2)
+			delete(v.pending, code)
+		}
+	}
+	v.mu.Unlock()
 	for {
 		v.mu.Lock()
 		evs := v.events[rcv]
+		for req, env := range v.sticky[rcv] {
+			evs = append(evs, wire.Event{Type: wire.EventEnvelope, Req: req, Envelope: env})
+		}
 		revoked := v.receivers[rcv].Revoked
 		wake := v.wake
 		if len(evs) > 0 || revoked {
@@ -438,4 +425,65 @@ func (v *Vault) poll(w http.ResponseWriter, r *http.Request, rcv string) {
 		}
 		t.Stop()
 	}
+}
+
+// PushEnvelope hands out an envelope as vault does: on every poll of the receiver until its report arrives.
+func (v *Vault) PushEnvelope(rcv, req, envelope string) {
+	v.mu.Lock()
+	if v.sticky[rcv] == nil {
+		v.sticky[rcv] = map[string]string{}
+	}
+	v.sticky[rcv][req] = envelope
+	v.wakeAll()
+	v.mu.Unlock()
+}
+
+// wakeAll ends every held call's wait. v.mu is held.
+func (v *Vault) wakeAll() {
+	close(v.wake)
+	v.wake = make(chan struct{})
+}
+
+// bucket is the hub's rate limit of a module's public sub-path per address: a token bucket.
+type bucket struct {
+	rate   float64 // tokens a second
+	burst  float64
+	tokens float64
+	last   time.Time
+}
+
+// SetRateLimit makes the fake answer 429 with Retry-After, as the hub does, above perMinute calls a minute with a
+// burst of burst (the hub: 30 and 10).
+func (v *Vault) SetRateLimit(perMinute, burst int) {
+	v.mu.Lock()
+	v.limit = &bucket{rate: float64(perMinute) / 60, burst: float64(burst), tokens: float64(burst), last: time.Now()}
+	v.mu.Unlock()
+}
+
+// take spends a token; without one it gives the seconds until the next.
+func (b *bucket) take(now time.Time) (retry int, limited bool) {
+	if b == nil {
+		return 0, false
+	}
+	b.tokens = math.Min(b.burst, b.tokens+now.Sub(b.last).Seconds()*b.rate)
+	b.last = now
+	if b.tokens >= 1 {
+		b.tokens--
+		return 0, false
+	}
+	return int(math.Ceil((1 - b.tokens) / b.rate)), true
+}
+
+// CallCount is how many calls of op came in.
+func (v *Vault) CallCount(op string) int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.Calls[op]
+}
+
+// LimitedCount is how many calls the rate limit answered 429.
+func (v *Vault) LimitedCount() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.Limited
 }

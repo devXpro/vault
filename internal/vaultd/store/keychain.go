@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sync"
 
@@ -24,6 +23,10 @@ var ErrNoItem = errors.New("store: no such item")
 // ErrForeignItem is an Items answer for an item whose access list lets another program read it without the system's
 // prompt (SR2 M3): vaultd never writes its secrets into such an item and never loads them from one.
 var ErrForeignItem = errors.New("store: the Keychain item is readable by other programs")
+
+// ErrKeychainDenied is an Items answer when macOS refused vaultd the Keychain: the person chose Deny on the system's
+// prompt, or nobody could answer it (no user session).
+var ErrKeychainDenied = errors.New("store: the Keychain access was denied")
 
 // Items is a store of secret items keyed by service and account: the macOS Keychain (NewKeychainItems), or a fake
 // in tests.
@@ -80,6 +83,9 @@ func (k *Keychain) Load() (*Pairing, error) {
 			return nil, ErrNotPaired
 		}
 		return nil, err
+	}
+	if st.Rcv == "" {
+		return nil, ErrNotPaired // only the last hub is kept
 	}
 	account := st.Account
 	if account == "" {
@@ -148,7 +154,7 @@ func (k *Keychain) Save(p *Pairing) error {
 	return nil
 }
 
-// Delete removes the Keychain item and the config.
+// Delete removes the Keychain item; the config keeps only the hub (LastHub).
 func (k *Keychain) Delete() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -160,6 +166,9 @@ func (k *Keychain) Delete() error {
 		}
 		return err
 	}
+	if st.Rcv == "" {
+		return nil // no pairing, only the last hub
+	}
 	account := st.Account
 	if account == "" {
 		account = Account(st.Hub, st.Name)
@@ -168,8 +177,40 @@ func (k *Keychain) Delete() error {
 	if err := k.Items.Delete(Service, account); err != nil && !errors.Is(err, ErrNoItem) {
 		errs = append(errs, err)
 	}
-	if err := os.Remove(filepath.Join(k.Dir, configFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := k.writeHub(st.Hub); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// LastHub is the hub config.json names: the pairing's, or the last one used.
+func (k *Keychain) LastHub() string {
+	var st State
+	if err := readJSON(filepath.Join(k.Dir, configFile), &st); err != nil {
+		return ""
+	}
+	return st.Hub
+}
+
+// KeepHub writes a config that names only hub, unless the config names a pairing.
+func (k *Keychain) KeepHub(hub string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var st State
+	if err := readJSON(filepath.Join(k.Dir, configFile), &st); err == nil && st.Rcv != "" {
+		return nil
+	}
+	return k.writeHub(hub)
+}
+
+// writeHub replaces the config with one that names only hub.
+func (k *Keychain) writeHub(hub string) error {
+	if err := EnsureDir(k.Dir); err != nil {
+		return err
+	}
+	data, err := json.Marshal(State{V: 1, Hub: hub})
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(k.Dir, configFile), data)
 }
