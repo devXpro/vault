@@ -419,10 +419,16 @@ version:
   `unpair` then `pair` with another hub points `vaultd` at a hub the attacker runs. Its fills then
   carry values the attacker chose (the attacker's accounts), never the person's: the person's logins stay sealed to the
   phone and to the real hub's receiver.
-- **`vaultd`'s binary and LaunchAgent**: the plist is the user's, so an unsigned `vaultd` can be started with
-  `DYLD_INSERT_LIBRARIES`, or read with a debugger. `make sign` builds `vaultd` with a Developer ID signature and the
-  hardened runtime (no `get-task-allow`, no DYLD environment entitlement): the dynamic loader then ignores injected
-  libraries and a debugger cannot attach, and the Keychain item's access list names that signed identity.
+- **`vaultd`'s binary, its build and its start**: the binary, the plugin's checkout, the Go it builds with and a
+  LaunchAgent plist are all the user's. Both builds use the hardened runtime with no `get-task-allow` and no DYLD
+  environment entitlement, so the dynamic loader ignores `DYLD_INSERT_LIBRARIES` and a debugger cannot attach: `make
+  sign` with a Developer ID (the Keychain item's access list names that identity, stable across updates), and since
+  v1.1 the Paseo plugin's own build on the Mac, signed ad hoc (D1; it runs `vaultd` as its child, no LaunchAgent).
+  An ad hoc signature changes with every build, so the access list cannot tell a new release from a binary a program
+  of the user swapped in or built from edited sources: macOS asks once for the Keychain item after every rebuild, and
+  that prompt is the only signal. **Always Allow only right after updating the plugin yourself**; a prompt at any
+  other time means something else rebuilt or replaced `vaultd`. Such a binary gets the identity key and the
+  capability (a receiver of its own until it is revoked) and the logins the person approves to it, never a stored one.
 - **The login itself**: such an agent can watch `vaultd`'s tab with a loop of `browser_evaluate` calls, or swap the
   page's builtins before the fill, and take the one login the person approves for it.
 

@@ -52,9 +52,10 @@ One public repository, one Go module `github.com/devXpro/vault`, plus the plugin
 vault/
 ├── README.md  LICENSE  Makefile  hub-module.yaml  Dockerfile  .dockerignore  icon.png  .golangci.yml
 ├── go.mod  go.sum  vendor/           # github.com/devXpro/vault; requires github.com/devXpro/family-hub (pkg/contract)
+│                                     #   and rsc.io/qr (vaultd's QR code); vendored, so vaultd builds offline
 ├── cmd/
 │   ├── vault/main.go                 # the hub module (the only binary in the Docker image)
-│   └── vaultd/main.go                # the receiver daemon: run | pair | status | unpair | forget
+│   └── vaultd/main.go                # the receiver daemon: run | pair | status | unpair | forget | version
 ├── internal/
 │   ├── wire/                         # shared: receiver API types, request signing, ids (§8)
 │   ├── origin/                       # shared: site text → origins, default alias, matching, page origin (§4.4)
@@ -70,15 +71,16 @@ vault/
 │       ├── store/                    # keychain_darwin.go (cgo, Security.framework), memory.go
 │       ├── envelope/                 # opening and checking an envelope
 │       ├── control/                  # the local control socket for the plugin
-│       ├── daemon/                   # pairing, the pull loop, keys, fills, reports, re-pair
+│       ├── daemon/                   # pairing v2, the pinned phone, the pull loop, keys, fills, reports, re-pair
+│       ├── qrcode/                   # the pairing code as a QR code (PNG for the plugin, text for the terminal)
 │       ├── vaulttest/                # a fake vault for vaultd's tests
 │       └── backend/
 │           ├── backend.go            # the Backend interface
 │           ├── paseo/                # the Paseo tab backend + the page functions js/*.js (embedded);
 │           │                         #   pagetest/ runs them in a headless Chromium (make pagetest)
 │           └── browsermodule/        # stage 4: interface stub only
-├── deploy/launchd/vaultd.plist       # LaunchAgent template
-├── paseo-plugin/                     # TypeScript, thin (§10)
+├── deploy/launchd/vaultd.plist       # LaunchAgent template (optional since v1.1: the plugin runs vaultd as its child)
+├── paseo-plugin/                     # TypeScript (§10): builds vaultd from this checkout, runs it, pairs it
 └── docs/PROTOCOL.md  docs/THREATS.md  docs/VAULTD.md
 ```
 
@@ -90,7 +92,8 @@ vault/
 - `internal/wire` and `internal/origin` are the only code both binaries share: there is one copy of each. Origin
   parsing is pinned by `internal/origin/testdata/vectors.json` (`parse`, `alias` and `allowed` cases); the JSON shapes
   of the receiver API by `internal/wire/wire_test.go`; and `internal/interop` runs the two real halves against each
-  other (pairing, a whole login, a quick restart, a clone).
+  other (pairing v2 with the phone's check of the code, a denied and an expired pairing, a restart during a pairing,
+  direct logins with the hand-over tab, a quick restart and its re-pair, an envelope from another phone, a clone).
 
 ## 3. Identifiers, encodings and crypto
 
@@ -661,7 +664,7 @@ minute while idle (one held poll every ~25 s) and 2–3 more per login.
 | `poll` | `wait` (0–25 s) | `{"events":[…]}` |
 | `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6) | `{}` |
 | `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done` or `needs_code`, `wire.TabSyntax`) | `{}` |
-| `repair` | `old` (the previous receiver id), `ticket`, `name`, `pub` (the new identity key), `wait` (0–25), `ts`, `n` — signed by the new key | `{"status":"pending"}` / `{"status":"approved","rcv","cap","ticket","fingerprint"}` / `403 denied` |
+| `repair` | `old` (the previous receiver id), `ticket`, `name`, `pub` (the new identity key), `wait` (0–25), `ts`, `n` — signed by the new key | `{"status":"pending"}` / `{"status":"approved","rcv","cap","ticket","fingerprint","device"}` / `403 denied` |
 | `unpair` | — | `{}` (the receiver is revoked) |
 
 Syntax `vaultd` enforces on answers: `code` exactly `wire.PairCode` of its own key's fingerprint; `rcv`
@@ -825,8 +828,10 @@ with no waiting period.
    the phone's TOFU sees a new receiver and asks to trust its key at first use, H6), carrying over the name, backends
    and `known`; it revokes the old id (reason: superseded). The next `repair` call, signed by the new key, is answered
    `approved` with the new id, a new capability and a new ticket (a lost answer can be fetched again until the new
-   generation's first authenticated call, which also clears the old ticket). `vaultd` writes the new ticket (replacing
-   the old file) and goes on; the `issuer` carries over.
+   generation's first authenticated call, which also clears the old ticket). Since v1.1 the answer also carries
+   `device`, the signing key of the phone that approved the re-pair (`DevicePub` of its decision, kept as the new
+   generation's device): `vaultd` pins it in place of the old one (an answer without it keeps the pin). `vaultd`
+   writes the new ticket (replacing the old file) and goes on; the `issuer` carries over.
 5. Denied or expired → the old receiver is revoked (a ticket used without the person's yes is a sign of theft);
    `repair` answers `denied`. `vaultd` stops and asks for a new pairing. Refused `rate_limited` by the hub → nobody
    decided (the confirmation never reached the person): the pending re-pair is dropped, nothing is revoked, and the
@@ -1205,20 +1210,55 @@ timings, under the same rule. vault logs the same way (request ids, receiver ids
 
 ## 10. Paseo plugin
 
-`paseo-plugin/` is a Paseo plugin (TypeScript, `@getpaseo/plugin`), installed like any other, from a reviewed tag or
-commit (its README says how; never the default branch, L7). It holds no secret, never sees a value, never talks to
-the hub.
+`paseo-plugin/` (v1.1) is a Paseo plugin (TypeScript, `@getpaseo/plugin`, Paseo 0.20.3 or later), installed like any
+other, from a reviewed tag or commit (its README says how; never the default branch, L7). It holds no secret, never
+sees a value, never talks to the hub: it builds and runs `vaultd`, shows its state, and gives agents `vault_target`.
 
-1. **Settings screen** (Settings, Plugins, Vault): shows `vaultd`'s status from the control socket (`status`): name,
-   hub, key fingerprint, online, the last error, recent fills, and the phone keys. A trusted device has **Forget**
-   (`forget_device`); a device pinned on first use and not confirmed has **Confirm** (`trust_device` with its
-   fingerprint); a refused device shows with "Compare it with the fingerprint in the iPhone app", a warning when other
-   devices are pinned (the pinned key may not be the person's phone), an input for its first four characters and two
-   actions, **Replace** (`trust_device` with `replace`) and **Add** (`trust_device`), which do nothing unless those
-   characters match (L3). When not paired: fields Hub, Name, Code, an optional Phone fingerprint, and a "Pair" button →
-   `pair` over the socket. "Unpair" → `unpair`. "vaultd is not running" when the socket is missing. The code is passed
-   straight through, never stored or logged.
-2. **`vault_target(browserId)`**, an agent tool every Paseo agent gets when it opens (an `agent.open.before` hook adds
+1. **Builder** (`server/builder.ts`, D1, D2). The plugin finds its checkout through Paseo's config
+   (`plugins.vault.path`, its parent is the repository; `go.mod` must name `github.com/devXpro/vault` and `cmd/vaultd`
+   must exist) and hashes the sources (`go.mod`, `go.sum`, `vendor/modules.txt`, `cmd/`, `internal/` without tests,
+   plus the plugin's version). When `~/Library/Application Support/vaultd/bin/vaultd` was built from that digest, it
+   starts it; otherwise it builds:
+   - Apple's Command Line Tools for cgo (the Keychain): clang and the SDK under `xcode-select -p` (never
+     `/usr/bin/clang`). Missing: state `needs_clt`, the screen's **Install** opens Apple's installer, and the build
+     goes on by itself once they are in.
+   - Go 1.21 or later from the PATH or the usual places, probed with `GOTOOLCHAIN=local`; none: the official
+     `go<toolchain>.darwin-<arch>.tar.gz` from go.dev, checked against the SHA-256 pinned in `builder.ts` (the version
+     follows `go.mod`'s toolchain line; a test keeps them equal), kept in `~/Library/Application Support/vaultd/go/`.
+   - `go build -mod=vendor -trimpath` with only `HOME`, a system `PATH`, `CGO_ENABLED=1`, `CC`, `SDKROOT` and
+     `GOTOOLCHAIN=auto` (nothing of Paseo's environment), then `codesign --force --sign - --options runtime
+     --identifier vaultd`, verified (`--verify --strict`, `runtime` among the flags), moved into place atomically. Log:
+     `~/Library/Logs/vaultd/build.log`.
+   - The states: `checking`, `downloading_go`, `building`, `needs_clt`, `failed` (with a reason: `no_checkout`,
+     `unsupported_arch`, `go_download`, `go_checksum`, `build`, `sign`, `io`), `ready`.
+   A new ad hoc signature makes macOS ask once more for the Keychain item after each update (Always Allow; D1).
+2. **Child** (`server/supervisor.ts`). `vaultd run --backend paseo --paseo <Paseo's loopback address> --parent-watch
+   [--socket $VAULTD_SOCKET]`, its stdin a pipe the plugin holds (C5: `vaultd` exits at EOF, so it never outlives
+   Paseo), its output in `~/Library/Logs/vaultd/vaultd.log`, its environment only `HOME`, a system `PATH`, `USER`,
+   `LOGNAME`, `TMPDIR` and `LANG`. It is started again after 1, 2, 5, 10, 30, then 60 s when it exits, and at once
+   after a build made a new binary. A `vaultd` that already answers on the control socket (an old LaunchAgent, a
+   terminal) is used instead and none is started; the plugin looks again every 10 s.
+3. **Settings screen** (Settings, Plugins, Vault; D9): one card for the state, in Paseo's language (en, ru, uk).
+   - **Preparing**: the builder's line, **Install** (`needs_clt`) or **Retry** (`failed`, with the build log's path).
+   - **Not paired** (also `revoked`): the hub's address, prefilled with `status.hub`, and **Connect** → `pair {hub}`.
+   - **Pairing**: the QR (`pairing.qr_png`), the code in groups of four, "Waiting for your iPhone" (phase `scan`) or
+     "Confirm with Face ID on your iPhone" (phase `confirm`) with a countdown to `expires_at`, and **Cancel** →
+     `pair_cancel`.
+   - **Paired**: online, the hub's host and the receiver's name, the last login (`recent`), and **⋯** with **Unpair**
+     (`unpair`) and the details (fingerprint, versions, log path). `device_changed` shows **Pair again** (unpair, then
+     Connect).
+   - A problem (`last_error`: `store`, `keychain_denied`, `device_changed`, `revoked`, `unreachable`,
+     `paseo_unavailable`, `pair_expired`, `pair_denied`, `pair_invalid`, `poll_superseded`, `rate_limited`) is one
+     sentence with its fix.
+   There are no name, code or phone-key fields: the name comes from the computer's name (D6) and the phone is pinned
+   at the pairing (D7).
+4. **RPCs** (the screen to the plugin's server side; they never throw): `vault.status` →
+   `{running, error?, status?, prepare: {state, detail, reason?}, child: own|external|starting|waiting|none, log,
+   build_log, plugin_version}` (`status` is §9's C4 status); `vault.pair {hub}` (the plugin adds `https://` when no
+   scheme is typed and refuses a path, a query, credentials or other schemes with `invalid` before any socket call),
+   `vault.pair_cancel`, `vault.unpair` → `{running, error?, status?}`; `vault.install_clt`, `vault.rebuild` →
+   `{running: true}`.
+5. **`vault_target(browserId)`**, an agent tool every Paseo agent gets when it opens (an `agent.open.before` hook adds
    it; it never throws, because a throwing hook would fail the open of every agent). It returns
    `{"target": "paseo:<agentId>/<browserId>"}`, where `agentId` is the **calling** agent's own id as Paseo reports it,
    never an argument, and tells `vaultd` (control op `target`) that this agent made it, with the agent's title (or its
@@ -1226,7 +1266,6 @@ the hub.
    names the agent on the confirmation (L6). When `vaultd` is not running or refuses, the tool answers an error and no
    target. It does not check that the tab exists or belongs to the agent's workspace, because the Paseo plugin API has
    no browser or tab listing; `vaultd` does (§9.6 step 1), so a wrong target fails safe with `target_gone`.
-3. It shows recent fills (request id, outcome, time) read from `vaultd status`; nothing else.
 
 The plugin does not proxy vault's MCP tools: an agent reaches `vault_*` the way it reaches any hub module, through its
 connector to `https://<hub>/mcp/vault`.
@@ -1305,7 +1344,9 @@ As delivered by C1/C2 (the contract wins over the table above where they differ)
 ## 13. Live checks
 
 Everything above is covered by tests against fakes and by `internal/interop` (the real `vaultd` against the real
-module). What only the live system can show, to be checked by the coordinator (see also VAULTD.md):
+module and a simulated phone, pairing v2 included). What only the live system can show, to be checked by the
+coordinator (see also VAULTD.md). For v1.1 the new person's path is items 12 to 14: the plugin installed fresh, no
+LaunchAgent, pairing by QR and by code, and a first login with no extra question.
 
 1. A real fill in a Paseo tab: the target tab is the caller's (`browser_list_tabs` answers its workspace and URL);
    `browser_new_tab` as the agent opens `vaultd`'s tab in the same workspace and **shares the cookie partition** with
@@ -1325,11 +1366,13 @@ module). What only the live system can show, to be checked by the coordinator (s
 4. H1 live on a fake SPA that hides its form after a `fetch` login, and on an OTP step in the same document
    (`make pagetest` covers both in a headless Chromium).
 5. A long `vault_wait` (up to 55 s) through the agent's connector: the assistant's tool timeout.
-6. The Keychain item's access list with a signed (`make sign`) and with an unsigned build (VAULTD.md), and
+6. The Keychain item's access list with a signed (`make sign`) and with the plugin's ad hoc build (VAULTD.md), and
    `VAULTD_KEYCHAIN_TEST=1 go test ./internal/vaultd/store -run TestKeychainItems` (a planted `security
    add-generic-password -A` item is refused, then replaced).
 7. The plugin on a real Paseo (installing from a tag with `--ref`, the hook on open agents, `vault_target` binding a
-   target and the agent's title reaching the phone's confirmation).
+   target and the agent's title reaching the phone's confirmation), and its screen in the real app: the QR image (a
+   `data:` URI) on the desktop and the mobile client, a row with only an error, the "● Online" trailing text, the
+   countdown, and the en, ru and uk texts.
 8. When the Paseo daemon gets a password (THREATS 4.19): how `vaultd` gets a token for the agent MCP endpoint.
 9. The real app and the alias (§4.2, §4.3, §7.2): the add form sends with the Short name empty, and the app leaves an
    empty text field out of the bundle (the confirmation then expects the site only and the sheet shows `site` alone
@@ -1348,3 +1391,28 @@ module). What only the live system can show, to be checked by the coordinator (s
     never used it, `vault_login` by the alias and by the site go straight to "Log in to X?" with no pick alert; with
     two logins for the site, or none, the pick appears. After `done`, `vault_wait` carries `tab` and the sentence of §6.3,
     and the tab it names is in `browser_list_tabs` of the agent, logged in, while the agent's login tab is gone.
+    Whether real Paseo accepts `browser_close_tab` of the agent's own tab when `vaultd` calls it as the agent (the fake
+    does): if it refuses, the agent keeps both tabs and `vaultd`'s log shows `agent_tab_open`; the login still counts.
+    A second login by the same agent needs a new `vault_target` (its target named the closed tab).
+12. The plugin's build on a Mac as a new person has it (§10): installed fresh with `--ref`, no LaunchAgent and no
+    `vaultd` running; without Command Line Tools the screen shows **Install** and the build goes on by itself after
+    Apple's installer; with no Go, the pinned archive is downloaded and checked; `codesign --display` of
+    `~/Library/Application Support/vaultd/bin/vaultd` shows `adhoc,runtime` and `Identifier=vaultd`. The first pairing
+    and every update after it: macOS asks once for the Keychain item, **Always Allow** keeps it quiet until the next
+    update, **Deny** shows `keychain_denied` as one sentence. The child stops with Paseo (no `vaultd` left in `ps`) and
+    comes back with it; an old LaunchAgent's `vaultd` is used instead of a child until it is removed. Today's pairing
+    of a v1.0 `vaultd` keeps working after the update.
+13. Pairing v2 by QR and by code (§8.3, D5–D7): **Connect** shows the QR and the code; in the app, Vault, **Pair**: the
+    camera scans the QR, or the code is typed by hand (with spaces, dashes or in lower case); one Face ID; the screen
+    goes `scan` → `confirm` → **Paired** with the computer's name (a suffix when the name is taken). The three sheet
+    cases: the code entered on this phone matches the key ("Matches the code you entered", Approve); a code entered on
+    this phone that does not match (one Mac's code entered on the phone, another Mac's code entered on the web: the
+    second Mac's confirmation shows "This is not the code you entered", Approve disabled); nothing entered on this phone (the form sent from the web or another phone: the
+    fingerprint to compare with the Mac's screen, Approve enabled). Deny and letting it expire end the Mac's screen with
+    `pair_denied` and `pair_expired`; **Cancel** ends it with no error; quitting Paseo during a pairing comes back
+    unpaired. An old app without `confirm_features: ["trust"]` gets no trust confirmation (`no_devices`, an alert to
+    update).
+14. A first login straight to Face ID (D8): right after the pairing, `vault_login` by an alias that names one login
+    shows the phone "Log in to X?" with its code and nothing else (no pick, no trust step for the Mac); Face ID fills.
+    A login approved from another phone of the person (or after a Face ID reset) is refused on the Mac:
+    `device_changed`, **Pair again** on the screen.

@@ -13,6 +13,8 @@
   gone (`pair` answers `404`). **Old `vaultd` builds must update** to pair; receivers paired before keep working, and
   memory mode keeps its re-pair tickets.
 - The receiver API now serves ops with an underscore in their name (`pair_start`, `pair_wait`).
+- **Re-pair names the phone.** An approved memory-mode re-pair answers `device`, the signing key of the phone that
+  approved it, so `vaultd` pins that phone (a new phone or a Face ID reset approved the re-pair).
 - **A login goes straight to the phone when exactly one login matches.** `vault_login` by an alias, by `recent` or by a
   site that exactly one saved login names no longer needs the person to pick it first with a receiver that never used
   it: the phone shows "Log in to X?" with the site, alias and receiver, and Face ID approves. The person picks only
@@ -35,7 +37,8 @@
   paired (online, the last login, Unpair and details under "⋯"); problems are one sentence with their fix; English,
   Russian and Ukrainian. Gone: the name, code and phone fingerprint fields and the phone keys block. RPCs:
   `vault.status`, `vault.pair {hub}`, `vault.pair_cancel`, `vault.unpair`, `vault.install_clt`, `vault.rebuild`. It
-  needs the `vaultd` of this release (pairing v2, `--parent-watch`) and Paseo 0.20.3 or later.
+  needs the `vaultd` of this release (pairing v2, `--parent-watch`) and Paseo 0.20.3 or later. A pairing that ended
+  because vault's answer did not check out (`pair_invalid`) has its own sentence too.
 ### vaultd
 
 - **Pairing v2.** `vaultd pair --hub URL` (or the plugin's Connect) shows a code, the new identity key's fingerprint,
