@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devXpro/family-hub/pkg/contract"
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 
 	"github.com/devXpro/vault/internal/wire"
@@ -19,8 +18,8 @@ const (
 	target         = "paseo:ag_1/tab_1"
 )
 
-// TestLoginEndToEnd: a first login is picked on the screen, approved on the phone and filled by the receiver; from
-// then on the receiver knows the record and the next login goes straight to the phone.
+// TestLoginEndToEnd: a login by an alias that names one record goes straight to the phone, also the first time for a
+// receiver that never used it (D8); the phone approves and the receiver fills.
 func TestLoginEndToEnd(t *testing.T) {
 	e := newEnv(t)
 	a := e.alice
@@ -33,32 +32,22 @@ func TestLoginEndToEnd(t *testing.T) {
 	if got := e.wait(a, id)["status"]; got != statusWaiting {
 		t.Fatalf("status %s", got)
 	}
-	// The probe: the receiver answers round 1, vault cancels it and, the record being unknown to the receiver,
-	// asks the person to pick.
+	// The probe: the receiver answers round 1, vault cancels it and, the alias naming one record, asks for the real
+	// key at once.
 	ev := r.poll()
 	if len(ev) != 1 || ev[0].Type != wire.EventKeyNeeded || ev[0].Round != 1 {
 		t.Fatalf("events %+v", ev)
 	}
 	r.answer(ev)
-	if got := e.state(a).request(id).State; got != stPicking {
-		t.Fatalf("state %s, want picking", got)
+	if got := e.state(a).request(id).State; got != stKeying {
+		t.Fatalf("state %s, want keying: the receiver never used the record", got)
 	}
-	pick := e.item(pickID(id))
-	if !pick.Urgent || !strings.Contains(pick.Body, code) {
-		t.Fatalf("pick alert %+v", pick)
-	}
-	doc, err := e.svc.Tab(e.ctx, a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if doc.Sections[0].ID != secPickPrefix+id || doc.RefreshAfter != 15 {
-		t.Fatalf("the pick is not first on the screen: %+v", doc.Sections[0])
+	for _, it := range e.outbox() {
+		if it.ID == pickID(id) {
+			t.Fatal("a direct request asked for a pick")
+		}
 	}
 	rec := e.state(a).Records[0]
-	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + id, Row: rec.ID,
-		Action: actPick}); err != nil {
-		t.Fatal(err)
-	}
 	ev = r.poll()
 	if !slices.ContainsFunc(ev, func(x wire.Event) bool { return x.Type == wire.EventCancel && x.Round == 1 }) {
 		t.Fatalf("no cancel of the probe key: %+v", ev)
@@ -112,12 +101,12 @@ func TestLoginEndToEnd(t *testing.T) {
 		t.Fatal("after done: the envelope is kept, or the record is not known, or the receiver not trusted")
 	}
 
-	// The second login goes direct: probe, real key, confirmation; no pick.
+	// The second login, by the site, goes direct too: probe, real key, confirmation; no pick.
 	e.clock.add(time.Second)
 	id2, _ := e.login(a, LoginIn{Site: "https://login.example.com/signin", Receiver: "mac", Target: target})
 	r.answer(r.poll())
 	if got := e.state(a).request(id2).State; got != stKeying {
-		t.Fatalf("a known record was not direct: %s", got)
+		t.Fatalf("a record the site names was not direct: %s", got)
 	}
 	r.answer(r.poll())
 	if e.state(a).request(id2).State != stConfirming {

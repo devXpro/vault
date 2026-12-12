@@ -107,8 +107,12 @@ func (s *Service) Receive(ctx context.Context, op string, body []byte) (any, err
 	case wire.OpReport:
 		var p wire.Report
 		if json.Unmarshal(a.raw, &p) != nil || !wire.RequestID.MatchString(p.Req) || !knownOutcome(p.Outcome) ||
-			p.Detail != "" && !wire.DetailCode.MatchString(p.Detail) {
+			p.Detail != "" && !wire.DetailCode.MatchString(p.Detail) ||
+			p.Tab != "" && !wire.TabSyntax.MatchString(p.Tab) {
 			return nil, apiInvalid
+		}
+		if p.Outcome != wire.OutcomeDone && p.Outcome != wire.OutcomeNeedsCode {
+			p.Tab = "" // a tab is handed over only after a fill that went through
 		}
 		return struct{}{}, s.update(ctx, a.acc, a.person, func(st *State, now time.Time) error {
 			if rc := st.receiver(a.rcv); rc != nil && rc.Revoked == 0 {

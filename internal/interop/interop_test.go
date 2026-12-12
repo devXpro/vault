@@ -305,8 +305,9 @@ func (w *world) online() {
 	})
 }
 
-// login runs one whole login: the person picks the record, approves on the phone, vaultd fills and reports.
-func (w *world) login(r *runner, wantPick bool) {
+// login runs one whole login: the alias names one record, so it goes straight to the phone, the person approves,
+// vaultd fills and reports.
+func (w *world) login(r *runner) {
 	w.t.Helper()
 	ctx := context.Background()
 	res, err := w.svc.Login(ctx, w.alice, core.LoginIn{Alias: "bank.example", Receiver: "mac", Target: target})
@@ -314,17 +315,6 @@ func (w *world) login(r *runner, wantPick bool) {
 		w.t.Fatalf("login: %v", err)
 	}
 	id := res.Data.(map[string]string)["request_id"]
-	if wantPick {
-		eventually(w.t, "the pick on the screen", func() bool {
-			doc, err := w.svc.Tab(ctx, w.alice)
-			return err == nil && len(doc.Sections) > 0 && doc.Sections[0].ID == "pick:"+id && len(doc.Sections[0].Rows) > 0
-		})
-		doc, _ := w.svc.Tab(ctx, w.alice)
-		if _, err := w.svc.TabAction(ctx, w.alice, contract.TabActionRequest{Section: "pick:" + id,
-			Row: doc.Sections[0].Rows[0].ID, Action: "pick"}); err != nil {
-			w.t.Fatal(err)
-		}
-	}
 	var item contract.OutboxItem
 	eventually(w.t, "the confirmation", func() bool {
 		var ok bool
@@ -363,9 +353,9 @@ func TestLoginUsesTheIssuerFromThePairAnswer(t *testing.T) {
 	if err != nil || st.Hub != w.shim.URL || st.Issuer != issuer {
 		t.Fatalf("kept hub %q issuer %q (%v), want the typed %q and the answer's %q", st.Hub, st.Issuer, err, w.shim.URL, issuer)
 	}
-	w.login(r, true)
-	// The record is known to the receiver now: the second login goes straight to the phone.
-	w.login(r, false)
+	// A receiver that never used the record goes straight to the phone, and so does its next login.
+	w.login(r)
+	w.login(r)
 }
 
 // TestQuickRestart: the process dies and comes back at once over the same state files. It re-pairs without any wait,
@@ -398,7 +388,7 @@ func TestQuickRestart(t *testing.T) {
 		t.Fatal("a quick restart tripped the wire")
 	}
 	w.online()
-	w.login(b, true)
+	w.login(b)
 	if _, ok := w.outbox("vault:trip:"); ok {
 		t.Fatal("the wire tripped later")
 	}

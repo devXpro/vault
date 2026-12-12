@@ -128,6 +128,9 @@ type Request struct {
 	Created  int64                `json:"created"`
 	Deadline int64                `json:"deadline,omitempty"` // when the current open state times out
 	Ended    int64                `json:"ended,omitempty"`
+
+	// Tab is the receiver's own tab the site's session continues in, handed to the agent (done and needs_code only).
+	Tab string `json:"tab,omitempty"`
 }
 
 // Request states. The open ones come first; vault_wait shows them all as statusWaiting, the screen as statusWaiting

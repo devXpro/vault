@@ -80,8 +80,8 @@ func targetPrefix(t string) string {
 }
 
 // Login asks for a login on a receiver's tab (PROTOCOL §6.2). The answer is the same whatever the alias or the site:
-// every request starts with a probe of the receiver, and anything the receiver does not know goes to the person as a
-// pick.
+// every request starts with a probe of the receiver; a request that names exactly one record goes straight to the
+// confirmation, anything else goes to the person as a pick.
 func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, error) {
 	var asked string
 	switch {
@@ -136,7 +136,7 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 		if len(st.Logins) >= maxLogins {
 			return toolErr(errRateLimited)
 		}
-		direct := st.direct(rc, in.Alias, asked)
+		direct := st.direct(in.Alias, asked)
 		if direct != nil && st.needsName(direct) {
 			return toolErr(errNeedsName)
 		}
@@ -167,19 +167,18 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 	}, nil
 }
 
-// direct is the record a request goes straight to the confirmation with: the alias names a record the receiver knows,
-// or exactly one record the receiver knows has the site's origin.
-func (st *State) direct(rc *Receiver, alias, site string) *Record {
+// direct is the record a request goes straight to the confirmation with (D8): the alias, or "recent", names a record,
+// or exactly one record has the site's origin. Whether this receiver used the record before does not matter: the
+// confirmation shows the site, the alias and the receiver, and the person approves with Face ID. With nothing or
+// several matches the person picks.
+func (st *State) direct(alias, site string) *Record {
 	if alias != "" {
-		if rec := st.recordByAlias(alias); rec != nil && slices.Contains(rc.Known, rec.ID) {
-			return rec
-		}
-		return nil
+		return st.recordByAlias(alias)
 	}
 	var match *Record
 	for i := range st.Records {
 		rec := &st.Records[i]
-		if slices.Contains(rc.Known, rec.ID) && origin.Exact(site, rec.Origins) {
+		if origin.Exact(site, rec.Origins) {
 			if match != nil {
 				return nil
 			}
@@ -440,7 +439,13 @@ func waitResult(st *State, r *Request) ToolResult {
 	default:
 		text = waitText[status]
 	}
+	if r.Tab != "" && (status == statusDone || status == statusNeedsCode) {
+		text = fmt.Sprintf(waitTabText[status], r.Tab)
+	}
 	data := map[string]string{"request_id": r.ID, "status": status, "message": text}
+	if r.Tab != "" && (status == statusDone || status == statusNeedsCode) {
+		data["tab"] = r.Tab
+	}
 	if status == statusDone {
 		if rec := st.record(r.Record); rec != nil {
 			data["alias"] = rec.Alias
@@ -500,7 +505,7 @@ func (s *Service) Aliases(ctx context.Context, c Caller, receiver string) (ToolR
 	if recent {
 		text += ` "recent" is the login the owner marked last.`
 	}
-	text += " Other sites: call vault_login with the site's address; the owner picks the login on the phone."
+	text += " Other logins: call vault_login with the site's address; the owner picks the login on the phone when it is not clear which one."
 	return ToolResult{Text: text, Data: map[string]any{"receiver": rc.Name, "online": s.presence.online(rc.ID, now),
 		"aliases": aliases, "recent": recent}}, nil
 }
@@ -691,6 +696,7 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 	switch p.Outcome {
 	case wire.OutcomeDone, wire.OutcomeNeedsCode:
 		s.end(st, r, p.Outcome, "", t)
+		r.Tab = p.Tab // already checked against wire.TabSyntax by the API
 		if p.Outcome == wire.OutcomeDone && p.Detail == "left_origin" {
 			r.Detail = p.Detail // the site moved to an origin the record does not name after the login: the screen says so
 		}
