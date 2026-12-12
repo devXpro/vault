@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+- **Pairing v2** (the module; needs the family-hub release with trust confirmations, `scan: qr` and `pins: receiver`):
+  the receiver starts a pairing (`pair_start`) and shows its key's fingerprint as a code and a QR; the person scans or
+  types it in the new form **Pair** on the iPhone; the phone pins the receiver's key with one Face ID (a trust
+  confirmation the app checks against the code it just sent), and `pair_wait` hands the receiver its capability and
+  the approving phone's signing key, the one key it then takes envelopes from. The receiver's name is its own
+  suggestion (the computer's name), made unique. Pending pairings are kept sealed, at most 500, 10 minutes each; a
+  person gets 10 codes an hour that match nothing.
+- **Removed: the v1 pairing.** The receiver API's op `pair`, the pairing code on the vault screen and its section are
+  gone (`pair` answers `404`). **Old `vaultd` builds must update** to pair; receivers paired before keep working, and
+  memory mode keeps its re-pair tickets.
+- The receiver API now serves ops with an underscore in their name (`pair_start`, `pair_wait`).
+
 ## [1.0.0] - 2026-12-12
 
 The first release: an AI agent logs in to a website for a person without the model ever seeing the login or the
