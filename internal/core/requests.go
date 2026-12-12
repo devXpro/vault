@@ -689,6 +689,9 @@ func (s *Service) pickAlert(st *State, r *Request, rc *Receiver, now time.Time) 
 		CreatedAt: now.UTC().Format(time.RFC3339), ExpiresAt: time.Unix(r.Deadline, 0).UTC().Format(time.RFC3339)})
 }
 
+// detailLoginOnly is the detail a v1.1.0 vaultd gave a done after a round that sent the login only.
+const detailLoginOnly = "login_only"
+
 // report takes a receiver's outcome of a fill (PROTOCOL §9.7).
 func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) {
 	r := st.request(p.Req)
@@ -696,11 +699,17 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 		return
 	}
 	t := now.Unix()
-	switch p.Outcome {
+	outcome := p.Outcome
+	if outcome == wire.OutcomeDone && p.Detail == detailLoginOnly {
+		// A v1.1.0 vaultd's login-only round (SR4 L3): only the login went out. It is login_sent: the tab is kept, the
+		// record's Known and Used stay as they were, and the agent is not told that a password was sent.
+		outcome = wire.OutcomeLoginSent
+	}
+	switch outcome {
 	case wire.OutcomeDone, wire.OutcomeNeedsCode:
-		s.end(st, r, p.Outcome, "", t)
+		s.end(st, r, outcome, "", t)
 		r.Tab = p.Tab // already checked against wire.TabSyntax by the API
-		if p.Outcome == wire.OutcomeDone && p.Detail == "left_origin" {
+		if outcome == wire.OutcomeDone && p.Detail == "left_origin" {
 			r.Detail = p.Detail // the site moved to an origin the record does not name after the login: the screen says so
 		}
 		if rec := st.record(r.Record); rec != nil {
@@ -712,13 +721,13 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 	case wire.OutcomeLoginSent:
 		// The login step went out and the site moved on without a password or a code: the tab is handed over like after
 		// needs_code, but no password was sent, so the record's Known and Used stay as they were.
-		s.end(st, r, p.Outcome, "", t)
+		s.end(st, r, outcome, "", t)
 		r.Tab = p.Tab // already checked against wire.TabSyntax by the API
 	case wire.OutcomeRejected, wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite,
 		wire.OutcomeNoLoginForm, wire.OutcomeTargetGone:
-		s.end(st, r, p.Outcome, "", t)
+		s.end(st, r, outcome, "", t)
 	default:
-		s.end(st, r, statusFailed, p.Outcome, t)
+		s.end(st, r, statusFailed, outcome, t)
 	}
 	s.log.Info("login reported", "request", r.ID, "outcome", p.Outcome, "detail", p.Detail)
 }

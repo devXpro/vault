@@ -13,7 +13,7 @@ const (
 	confirmLife    = 2 * time.Minute // the confirmation's expires_at
 	confirmSlack   = time.Minute     // after expires_at, when vault gives up waiting for the hub's result
 	envelopeLife   = 60 * time.Second
-	fillTimeout    = 60 * time.Second
+	fillTimeout    = 75 * time.Second
 	keyLife        = 5 * time.Minute // the not_after vault asks for
 	keyMinLife     = 2*time.Minute + 30*time.Second
 	requestKeep    = 24 * time.Hour // terminal requests

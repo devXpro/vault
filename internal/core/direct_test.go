@@ -261,3 +261,87 @@ func TestNewStatusesOnTheScreen(t *testing.T) {
 		}
 	}
 }
+
+// TestLoginOnlyDone (SR4 L3): a v1.1.0 vaultd reports a round that sent the login only as done with detail
+// login_only. The module ships first, so it takes that as login_sent: the tab is kept, the agent hears the login_sent
+// sentence (no password was sent), and the record does not count as used or known. Any other done stays done.
+func TestLoginOnlyDone(t *testing.T) {
+	e, mac, _ := setup(t)
+	a := e.alice
+	known := len(e.state(a).receiver(mac.rcv).Known)
+	report := func(detail, tab string) string {
+		t.Helper()
+		in := LoginIn{Alias: "example.com", Receiver: "mac", Target: target}
+		e.clock.add(confirmWindow + time.Second)
+		mac.poll()
+		id, _ := e.login(a, in)
+		it := confirmed(e, mac, id)
+		if err := e.svc.Result(e.ctx, a, e.phone.approve(it, e.clock.now())); err != nil {
+			t.Fatal(err)
+		}
+		mac.poll() // the envelope
+		if _, err := mac.call(wire.OpReport, wire.Report{Common: mac.common(), Req: id, Outcome: wire.OutcomeDone,
+			Detail: detail, Tab: tab}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	sentTab := "The login was sent and the site moved on without asking for a password, in your tab bid_60 (your login " +
+		"tab was closed). It may wait for an e-mail link or a confirmation in an app: check the tab and ask the owner. " +
+		"Log out of the site when you are done."
+	id := report(detailLoginOnly, "bid_60")
+	w := e.wait(a, id)
+	if w["status"] != statusLoginSent || w["tab"] != "bid_60" || w["message"] != sentTab {
+		t.Fatalf("done/login_only: %+v", w)
+	}
+	st := e.state(a)
+	if r := st.request(id); r.State != statusLoginSent || r.Tab != "bid_60" || r.open() {
+		t.Fatalf("request %+v", r)
+	}
+	if st.record(st.request(id).Record).Used != 0 || len(st.receiver(mac.rcv).Known) != known {
+		t.Fatal("a login-only round marked the record used or known")
+	}
+
+	id = report(detailLoginOnly, "")
+	if w := e.wait(a, id); w["status"] != statusLoginSent || w["tab"] != "" {
+		t.Fatalf("done/login_only without a tab: %+v", w)
+	}
+
+	for _, detail := range []string{"", "left_origin"} {
+		id = report(detail, "bid_61")
+		if w := e.wait(a, id); w["status"] != statusDone || w["tab"] != "bid_61" {
+			t.Fatalf("done/%q: %+v", detail, w)
+		}
+	}
+	if st := e.state(a); st.record(st.request(id).Record).Used == 0 {
+		t.Fatal("a done did not mark the record used")
+	}
+}
+
+// TestFillTimeout (SR4 L3): the module waits 75 s for a report after the envelope is taken, so vaultd's 45 s fill, its
+// 5 s finish and a 15 s report attempt fit; a report at 70 s still counts.
+func TestFillTimeout(t *testing.T) {
+	if fillTimeout != 75*time.Second {
+		t.Fatalf("fillTimeout %v", fillTimeout)
+	}
+	e, mac, _ := setup(t)
+	a := e.alice
+	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+	it := confirmed(e, mac, id)
+	if err := e.svc.Result(e.ctx, a, e.phone.approve(it, e.clock.now())); err != nil {
+		t.Fatal(err)
+	}
+	mac.poll() // the envelope
+	e.clock.add(70 * time.Second)
+	if err := e.svc.Sweep(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !e.state(a).request(id).open() {
+		t.Fatal("the request ended before 75 s")
+	}
+	mac.report(id, wire.OutcomeDone)
+	if w := e.wait(a, id); w["status"] != statusDone {
+		t.Fatalf("a report at 70 s: %+v", w)
+	}
+}
