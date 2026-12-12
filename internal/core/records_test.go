@@ -152,12 +152,10 @@ func TestEditRecord(t *testing.T) {
 		t.Fatalf("replace %+v", got)
 	}
 	// The confirmation names the edit form, so the phone opens the bundle under it.
+	// The receiver forgot the record, yet the alias names it, so the login goes straight to the confirmation (D8).
 	mac.poll()
 	id, _ := e.login(a, LoginIn{Alias: "mail", Receiver: "mac", Target: target})
 	mac.answer(mac.poll())
-	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + id, Row: rec.ID, Action: actPick}); err != nil {
-		t.Fatal(err)
-	}
 	mac.answer(mac.poll())
 	it := e.item(confirmID(id))
 	if it.Bundle.Form != formEdit {
@@ -347,15 +345,19 @@ func TestPickChoices(t *testing.T) {
 	e.addRecord(a, "https://login.example.com", "sso", "u", "p")
 	e.addRecord(a, "https://unrelated.example", "zzz", "u", "p")
 	r.poll()
-	id, _ := e.login(a, LoginIn{Site: "https://login.example.com/x", Receiver: "mac", Target: target})
+	// Nothing matches the site exactly, so the person picks.
+	id, _ := e.login(a, LoginIn{Site: "https://other.example.com/x", Receiver: "mac", Target: target})
 	r.answer(r.poll())
 	req := e.state(a).request(id)
+	if req.State != stPicking || !req.Pick {
+		t.Fatalf("state %s: no exact match must go to the person", req.State)
+	}
 	var order []string
 	for _, rec := range e.state(a).candidates(req) {
 		order = append(order, rec.Alias)
 	}
 	if !slices.Equal(order[:2], []string{"sso", "web"}) || len(order) != 3 {
-		t.Fatalf("candidates %v: exact, then loose, then the rest", order)
+		t.Fatalf("candidates %v: loose, then the rest", order)
 	}
 	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + id, Row: "rec_other",
 		Action: actPick}); refusalCode(err) != "gone" {
@@ -512,8 +514,8 @@ func TestNeedsName(t *testing.T) {
 		}
 	}
 
-	// To the model: a login by the alias or by the site is refused with the sentence; nothing is counted.
-	for _, in := range []LoginIn{{Alias: "example.com"}, {Site: "https://example.com"}, {Alias: aliasRecent}} {
+	// To the model: a login by the alias or by recent is refused with the sentence; nothing is counted.
+	for _, in := range []LoginIn{{Alias: "example.com"}, {Alias: aliasRecent}} {
 		in.Receiver, in.Target = "mac", target
 		if in.Alias == aliasRecent {
 			if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, _ time.Time) error { st.Recent = work.ID; return nil }); err != nil {
@@ -531,14 +533,21 @@ func TestNeedsName(t *testing.T) {
 		t.Fatalf("a refused login was counted: %d", n)
 	}
 
-	// On the screen: Show is refused with the person's sentence, so is picking the login.
+	// Both logins match the site exactly, so a login by the site is a pick, not a refusal; the pick refuses the login
+	// that needs a name (below).
+	sid, _ := e.login(a, LoginIn{Site: "https://example.com", Receiver: "mac", Target: target})
+	mac.answer(mac.poll())
+	if r := e.state(a).request(sid); r.State != stPicking || !r.Pick {
+		t.Fatalf("a site with two matches: %s", r.State)
+	}
+
+	// On the screen: Show is refused with the person's sentence, so is picking the login in the pick above.
 	var ref *Refusal
 	_, err = e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secLogins, Row: work.ID, Action: actShow})
 	if !asRefusal(err, &ref) || ref.Code != "login_needs_name" || ref.Message != textsEN["ref.login_needs_name"] {
 		t.Fatalf("show: %v", err)
 	}
-	pid, _ := e.login(a, LoginIn{Alias: "home", Receiver: "mac", Target: target}) // home is not known: a pick
-	mac.answer(mac.poll())
+	pid := sid
 	_, err = e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + pid, Row: work.ID, Action: actPick})
 	if refusalCode(err) != "login_needs_name" {
 		t.Fatalf("pick: %v", err)

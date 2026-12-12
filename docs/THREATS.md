@@ -41,7 +41,7 @@ uses, when, from which receiver); availability (being able to log in at all).
 
 | Part | Sees | Never sees |
 |---|---|---|
-| Assistant (the model and its client) | the aliases of logins already used with a receiver, receiver names and online state, request ids, codes, outcome words, the page after login | a login or password value; whether an alias it does not know exists; capabilities, tickets, keys |
+| Assistant (the model and its client) | the aliases of logins already used with a receiver (`known`, only for `vault_aliases`), the tab it was handed after a login (`tab`), receiver names and online state, request ids, codes, outcome words, the page after login | a login or password value; whether an alias or a site exists (but see 4.15 for `needs_name`); capabilities, tickets, keys |
 | Paseo plugin | `vaultd`'s status (names, fingerprints, error codes), the pairing code while passing it on, the targets its `vault_target` tool makes and the agents' titles | values, capabilities, keys, envelopes |
 | Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's bodies as it forwards them, with each receiver's capability in clear (4.6) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd` |
 | Push relay, Apple | sealed push payloads (hub docs/PUSH.md) | anything of vault |
@@ -154,8 +154,14 @@ Every use asks the phone (R4), so people learn to tap "Approve".
   never saw.
 - The phone shows the site from the record itself (`expect`, H4) and the receiver's pinned name, not text the
   assistant chose.
-- First use of a login with a receiver needs an explicit pick on the screen, then the approval (§7.3); a new receiver
-  needs the separate trust step with its fingerprint (H6).
+- A login the assistant asks for by an alias or a site that matches exactly one record goes straight to the approval,
+  also the first time with a receiver (D8); the confirmation shows the site and alias from the record and the
+  receiver's name, and needs Face ID. The person picks only when nothing or several records match (§7.3). Until
+  v1.1 the first use of a login with a receiver needed an explicit pick first; that second look at "which login, on
+  which receiver" is gone, and the approval sheet is the only check. What it costs: an injected or hostile agent
+  can now put a prompt for any one login of the person on the phone from a receiver that never used it. It cannot get
+  more than before (the same approval, the same site, the person's own tab, 4.1), and the limits of this section
+  still bound how many prompts it can raise.
 - Limits: 3 open requests and 20 requests in 10 minutes per person; one per tab; at most 6 confirmations (logins,
   reveals and re-pairs) per person in 10 minutes, the hub's own limit (FX-H), which vault keeps under itself
   (PROTOCOL §6.4). Only the first 3 of an hour break through Focus, and the person can mute vault's confirmations in
@@ -332,9 +338,14 @@ the owner's rights can bind any target (the control socket is the user's, 4.19).
 `vault_login` and `vault_reveal` answer the same, with the same timing, whether an alias or a site exists. An unknown
 alias goes to the person's phone as a pick; nothing comes back to the assistant but `waiting`, then `denied` or
 `expired` or the outcome of the login the person chose. `vault_aliases` lists only logins already used with that
-receiver. The one difference, `needs_name` for a login the receiver already knows that cannot be used until it has a
-short name (PROTOCOL §4.3), says nothing `vault_aliases` has not already told; `vault_reveal` answers the same for it
-and tells the person on the phone.
+receiver. The one difference, `needs_name` for a login that cannot be used until it has a short name (PROTOCOL §4.3),
+is now given for any alias, `recent` or site that goes straight to such a login, whether or not the receiver used it
+before (D8; until v1.1 only for a login `vault_aliases` already listed, because `known` decided what went straight).
+It tells an assistant that the person has a login without a short name of its own for that site: a site name the
+assistant already chose, nothing about the login's contents, and only while the person has two logins for one site.
+`vault_reveal` answers the same for it and tells the person on the phone. Nothing else differs: an alias that exists
+and one that does not both answer `waiting` with the same text, and the pick or the confirmation reaches the
+person's phone, not the assistant; the assistant sees only the outcome.
 
 ### 4.16 Leaks through logs, files and memory
 

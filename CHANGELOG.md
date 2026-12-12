@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- **A login goes straight to the phone when exactly one login matches.** `vault_login` by an alias, by `recent` or by a
+  site that exactly one saved login names no longer needs the person to pick it first with a receiver that never used
+  it: the phone shows "Log in to X?" with the site, alias and receiver, and Face ID approves. The person picks only
+  when nothing matches or several logins share the site. What a receiver "knows" now only feeds `vault_aliases`. The
+  `needs_name` refusal now also applies to a login the receiver never used. See THREATS 4.3 and 4.15.
+- **Hand-over of the browser tab.** A receiver's `report` of `done` or `needs_code` may carry a `tab`; `vault_wait` then
+  gives it as `tab` and tells the agent to continue in that tab ("your login tab was closed"). Reports without a `tab`
+  keep the v1.0 sentences. A malformed `tab` is refused as an invalid report.
 - **`vaultd`, Paseo backend: the logged-in tab goes to the agent.** After `done` or `needs_code`, `vaultd` keeps its own
   tab (emptied as before), closes the agent's login tab and reports the tab's id (`tab` in the report), so a site that
   keeps its session in one tab (a bank) stays logged in: the agent's tab is no longer reloaded. Every other outcome is

@@ -37,6 +37,15 @@ var waitText = map[string]string{
 	statusFailed:          "The login could not be completed (%s). Nothing more was tried. Tell the owner.",
 }
 
+// waitTabText replaces waitText for a done or needs_code request whose receiver handed its own tab to the agent
+// (wire.Report.Tab); %s is that tab.
+var waitTabText = map[string]string{
+	statusDone: "Logged in, in a new tab of yours: %s. Your login tab was closed; continue in the new one " +
+		"(browser_list_tabs shows it). Log out of the site when you are done.",
+	statusNeedsCode: "The site asks for a one-time code, in your tab %s (your login tab was closed). Ask the owner " +
+		"for the code and type it there. Log out of the site when you are done.",
+}
+
 // Tool errors (PROTOCOL §6.6).
 const (
 	errInvalid         = "invalid"

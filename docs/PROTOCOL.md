@@ -154,7 +154,8 @@ Per person, vault also keeps:
 
 - `recent`: one record id or none (R4). It points at the record the person **added or marked "Use next" last**. It never
   expires and moves only when the person adds or marks another record, or the record is deleted (then none).
-- Receivers (§8) with, per receiver, `known`: the set of record ids already approved with that receiver.
+- Receivers (§8) with, per receiver, `known`: the set of record ids already approved with that receiver. It feeds
+  only `vault_aliases` (§6.1); it no longer decides whether a login goes straight to the phone (§6.2, D8).
 
 Storage: Mongo (`storage.database: mongo`), **one document per (`acc`, `person`)** holding the whole person state as
 one AES-256-GCM blob under the account's data key (wrapped by `HUB_KEK`; AAD `vault/key/<acc>` and
@@ -212,7 +213,7 @@ name." (the alias is empty and another login has the site, or the site's domain 
 login), form-level `too_many_records` "You have 500 logins, the most a person
 can keep." An `alias` with control or format characters (around the name too, e.g. a newline) is `alias_invalid`: the
 text travels as an `expect` value. Editing with a new `login`/`password`/`site` removes the record from every
-receiver's `known` (the next use is picked again); a rename keeps it known. In a rename, absent `alias`/`hint` keep the
+receiver's `known` (`vault_aliases` stops listing it for them); a rename keeps it known. In a rename, absent `alias`/`hint` keep the
 old value and an empty `alias` means the default (§4.3).
 
 **Why an alias in the bundle matters (SR1/SR2 M1, FX-M1's follow-up).** The phone's bundle signature proves that a
@@ -320,7 +321,7 @@ Sections, in order, each only when non-empty:
    `use_next`, marks `recent`), **Show** (id `show`, §6.5), **Edit** (id `edit`, form `edit`), **Delete** (id `delete`).
 4. **Receivers** (id `receivers`): one row per receiver that is not revoked, row id = receiver id. Title the name;
    subtitle `Key <fingerprint> · seen 2 min ago`; badge `online` (success) / `offline` (neutral) / `not trusted yet`
-   (warning, before the phone has pinned it); actions **Forget logins** (`forget`, clears `known`, with a question)
+   (warning, before the phone has pinned it); actions **Forget logins** (`forget`, clears `known`, the list `vault_aliases` gives for it, with a question)
    and **Revoke** (`revoke`, destructive, question "Revoke <name>? It stops working until you pair it again.").
    Revoked by the tripwire: badge `revoked` (danger) for 7 days, subtitle `Two copies used it. Pair again if this
    was you.`
@@ -339,8 +340,8 @@ Four tools, all person-scoped (`acc`, `sub` of the identity). Results are MCP to
 (the sentence the assistant reads) and `structuredContent` (the data). Errors are `isError: true` with the text of
 §6.6 and `structuredContent` `{"error": "<code>", "message": "<text>"}`. Every input is optional in the JSON schema;
 the module checks the shape itself and answers the fixed `invalid` sentence, so a client's own schema validation never
-produces a different message. Every tool description carries the rule below. **No answer, error, timing or status ever depends on whether an alias or a site that the receiver does not know
-exists among the person's records.**
+produces a different message. Every tool description carries the rule below. **No answer, error, timing or status ever depends on whether an alias or a site exists among the person's records,
+except `needs_name` for a login that cannot be used until it has a short name (§6.2).**
 
 | Tool | access | Purpose |
 |---|---|---|
@@ -364,8 +365,10 @@ Input: `{"receiver"?: string}` (receiver-name syntax).
 - With `receiver`: `{"receiver":"mac","online":true,"aliases":["bank.example","mail.example"],"recent":true}`.
   `aliases` are the receiver's `known` records' aliases, sorted. `recent` is `true` when the person has a `recent`
   record (whether or not it is known to the receiver; the alias is not given). Text: `mac can use: bank.example,
-  mail.example. "recent" is the login the owner marked last. Other sites: call vault_login with the site's address;
-  the owner picks the login on the phone.`
+  mail.example. "recent" is the login the owner marked last. Other logins: call vault_login with the site's address;
+  the owner picks the login on the phone when it is not clear which one.`
+  `known` feeds only this list. It tells the assistant nothing about how a login will go: a login by an alias or a site
+  that matches exactly one record goes straight to the phone whether or not it is listed (§6.2).
 
 ### 6.2 `vault_login`
 
@@ -385,10 +388,10 @@ agent it names made it with `vault_target` in the last 30 minutes (§9.6, SR2 L6
 Order of checks (each failure is an error of §6.6, and none but the last looks at records): shape → receiver exists
 and is not revoked (`receiver_unknown`) → the receiver is online (`receiver_offline`, §8.5) → the target's backend
 prefix is one the receiver declared at pairing (`target_invalid`) → limits (`busy`, `rate_limited`) → the login the
-request would go straight to, one the receiver already knows (§7.1), needs a name (`needs_name`, §4.3) → create the
-request. The last check tells an assistant only about a login that `vault_aliases` already lists for that receiver.
+request would go straight to (below) needs a name (`needs_name`, §4.3) → create the request. The last check tells an
+assistant that a login which needs a name exists for the alias, `recent` or the site it named (THREATS 4.15).
 
-Answer (identical for a known alias, an unknown alias, `recent`, any site; but for a known login that needs a name):
+Answer (identical for an alias that exists, one that does not, `recent`, any site; but for a login that needs a name):
 
 ```json
 {"request_id": "lr_x9…", "code": "4821", "status": "waiting"}
@@ -397,8 +400,10 @@ Answer (identical for a known alias, an unknown alias, `recent`, any site; but f
 Text: `Tell the owner the code 4821 and ask them to approve on their phone. Then call vault_wait with request_id
 lr_x9….`
 
-The request then follows §7: **direct** when the alias (or `recent`) names a record in the receiver's `known`, or when
-exactly one record in the receiver's `known` matches the site exactly (§4.4); otherwise **pick** (the person chooses on
+The request then follows §7: **direct** when exactly one record matches (D8): the alias, or `recent`, names a record,
+or exactly one record of the person matches the site exactly (§4.4). It does not matter whether this receiver used the
+record before: the confirmation shows the site, the alias and the receiver, and the person approves with Face ID. With
+no match, or several records on the site, it is a **pick** (the person chooses on
 the phone).
 
 ### 6.3 `vault_wait`
@@ -409,16 +414,18 @@ person's state changes or the request's own deadline passes (no reload on a cloc
 held at once, a fifth gets `rate_limited` (L4).
 
 ```json
-{"request_id": "lr_x9…", "status": "done", "alias": "bank.example", "message": "Logged in: …"}
+{"request_id": "lr_x9…", "status": "done", "alias": "bank.example", "tab": "bid_42", "message": "Logged in, in …"}
 ```
 
-`alias` only with `done` (the record is known to the receiver from then on). `message` = the text content:
+`alias` only with `done` (the record is known to the receiver from then on). `tab` only with `done` or `needs_code`,
+when the receiver's report carried one (§9.7, D4): the receiver's own tab, where the site's session now continues,
+which it handed to the agent. `message` = the text content:
 
 | `status` | Text |
 |---|---|
 | `waiting` | `Waiting for the owner to approve on the phone (code 4821). Call vault_wait again.` |
-| `done` | `Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.` |
-| `needs_code` | `The form was sent and the site now asks for a one-time code, in the browser tab the receiver opened for the login (it is in your tab list). Ask the owner for the code. Log out of the site when you are done.` |
+| `done` | with `tab`: `Logged in, in a new tab of yours: <tab>. Your login tab was closed; continue in the new one (browser_list_tabs shows it). Log out of the site when you are done.` Without: `Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.` |
+| `needs_code` | with `tab`: `The site asks for a one-time code, in your tab <tab> (your login tab was closed). Ask the owner for the code and type it there. Log out of the site when you are done.` Without: `The form was sent and the site now asks for a one-time code, in the browser tab the receiver opened for the login (it is in your tab list). Ask the owner for the code. Log out of the site when you are done.` |
 | `rejected` | `The form was sent but the site still asks for the password. Nothing more was tried. Tell the owner.` |
 | `denied` | `The owner declined. Do not ask again unless the owner tells you to.` |
 | `expired` | `Nobody approved in time. Ask the owner whether to try again.` |
@@ -490,15 +497,15 @@ that row (refused `rate_limited` past either limit, and `login_needs_name` for a
 ### 7.1 States
 
 ```
-created ──▶ probing ──(a key arrives: discard it)──┬── direct ─────────────────────────────▶ keying
-                                                    └── pick ──▶ picking ──(person taps Use)──▶ keying
+created ──▶ probing ──(a key arrives: discard it)──┬── direct (exactly one record matches) ─▶ keying
+                                                    └── pick (none or several) ──▶ picking ──(person taps Use)──▶ keying
 keying ──(key arrives)──▶ confirming ──(approved)──▶ approved ──(vaultd takes the envelope)──▶ filling
 filling ──(report)──▶ done | needs_code | rejected | wrong_site | no_login_form | target_gone | failed
 any open state ──▶ denied | expired | receiver_offline | no_device | failed
 ```
 
 `probing` is a liveness round trip that every request makes, so that an offline receiver shows the same way for an
-alias the receiver knows and for one it does not: vault sends `key_needed`, and when the key arrives it sends
+alias that exists and for one that does not: vault sends `key_needed`, and when the key arrives it sends
 `cancel` for it (the receiver destroys it) and goes on. In the direct path vault then asks for a fresh key
 (`keying`). Every `key_needed` carries a `round` (1 for the probe, 2 for the real key, in both paths); the
 receiver answers each round once with a new key and echoes `round` in `key` (§8.6, §8.9).
@@ -551,8 +558,9 @@ A request ends at its own deadline (not at the next sweep) and is kept 24 h afte
      (`internal`), the hub's reason logged without content (`refused` `invalid` with a hint to check the clock).
    Repeats are ignored, and so is any result for a request that is not waiting for one. On `denied`, `expired` and
    every failure vault sends `cancel` to the receiver so it destroys the key.
-5. When the request reaches `done` or `needs_code`, the record joins the receiver's `known` (direct ones are already
-   there) and its last use is set.
+5. When the request reaches `done` or `needs_code`, the record joins the receiver's `known` (which only
+   `vault_aliases` reads, §6.1) and its last use is set. A `tab` in that report is kept on the request and given to the
+   assistant by `vault_wait` (§6.3, §9.7).
 
 The `context` vault puts in the bundle (compact JSON, **printable ASCII**, at most 1 KiB; C2 carries it unchanged into
 the envelope and shows it nowhere):
@@ -573,8 +581,9 @@ tripwire (`vault:trip:<receiver id>`, urgent), a replaced re-pair (`vault:rpx:<r
 
 ### 7.3 Pick
 
-For an alias or site the receiver does not know (including one that does not exist, and `recent` when the recent record
-is not known to the receiver):
+For an alias or site that matches no record (an alias that does not exist, a site no record names, `recent` when the
+person has no recent record), or a site that more than one record names exactly (D8: a request with exactly one
+match goes direct, §7.2):
 
 1. vault sends an `alert` to the person (`id` `vault:pick:<request id>`, no `url`, so a tap opens the vault
    screen): title `Pick a login for <receiver>`, body `Asked for “<requested>”. Code <code>.` `requested` is the
@@ -584,7 +593,7 @@ is not known to the receiver):
    recent record) when it exists, then exact site matches, then loose matches, then the most recently used records,
    without repeats, at most 20 in all. The person may also add a record first (form `add`) and then pick it.
 3. **Use** on a candidate → the request continues as **direct** with that record (key, confirm with Face ID). The
-   record joins `known` only when the request reaches `done` (or `needs_code`). Candidate order is as above; the last
+   record joins `known` when the request reaches `done` (or `needs_code`). Candidate order is as above; the last
    row of the pick section is always "None of these".
 4. **Decline** → `denied`. Nothing chosen within 5 minutes → `expired`.
 
@@ -1074,6 +1083,13 @@ stage-4 work; this package holds the interface and a stub that answers `backend_
 `report` carries `outcome` and an optional `detail` code (`^[a-z_]{1,32}$`): never a value, URL, page text or
 origin.
 
+`report` may also carry `tab` (D4, v1.1): after `done` or `needs_code`, the receiver's own tab where the site's session
+now continues, which it handed to the agent (it closed the agent's login tab); for the Paseo backend, that tab's
+browserId. Syntax `^[A-Za-z0-9._:-]{1,96}$` (`wire.TabSyntax`); an opaque id, never a URL. A `tab` that does not match
+is an `invalid` report (the request stays open until a valid one or its deadline). vault keeps a valid `tab` of a `done`
+or `needs_code` report on the request and `vault_wait` answers it as `"tab"` with the sentences of §6.3; with any other
+outcome the field is ignored. A receiver that sends none (a v1.0 `vaultd`) gets the v1.0 sentences.
+
 | `outcome` | Meaning | vault status |
 |---|---|---|
 | `done` | filled, sent, no password field left; the report carries `tab` (the Paseo backend's hand-over, §9.6 step 9) (detail `left_origin`: the site then moved to an origin the record does not name; `login_only`: a form with a login field only) | `done` (the screen says "logged in, then another site" for `left_origin`) |
@@ -1229,3 +1245,7 @@ module). What only the live system can show, to be checked by the coordinator (s
    is shared (§4.3), and the live check is that it is refused before anything is sent.
 10. The hub's confirmation limits against vault's budget (§6.4): seven logins in ten minutes on the real hub end the
     seventh `too_many_confirmations` with nothing pushed; a re-pair while the budget is spent waits and then asks.
+11. Direct first logins and the hand-over (D8, D4, §6.2, §7.3, §9.7): with one login saved for a site and a Mac that
+    never used it, `vault_login` by the alias and by the site go straight to "Log in to X?" with no pick alert; with
+    two logins for the site, or none, the pick appears. After `done`, `vault_wait` carries `tab` and the sentence of §6.3,
+    and the tab it names is in `browser_list_tabs` of the agent, logged in, while the agent's login tab is gone.
