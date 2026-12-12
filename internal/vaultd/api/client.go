@@ -118,6 +118,8 @@ func ValidIssuer(s string) bool {
 type Client struct {
 	Hub  string // NormalizeHub's form
 	HTTP *http.Client
+	// Limit, when set, spaces the calls (shared by every client of one vaultd).
+	Limit *Limiter
 }
 
 // New is a client for hub with a transport of its own (no proxy from the environment, no cookies).
@@ -136,6 +138,11 @@ func New(hub string) *Client {
 // Call signs payload for op with priv and POSTs it; out (may be nil) receives the JSON answer. The context's deadline
 // bounds the call.
 func (c *Client) Call(ctx context.Context, priv *ecdsa.PrivateKey, op string, payload, out any) error {
+	if c.Limit != nil {
+		if err := c.Limit.Wait(ctx); err != nil {
+			return err
+		}
+	}
 	body, err := wire.Sign(priv, op, payload)
 	if err != nil {
 		return err
@@ -174,6 +181,9 @@ func (c *Client) Call(ctx context.Context, priv *ecdsa.PrivateKey, op string, pa
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 && s <= 3600 {
 			e.RetryAfter = time.Duration(s) * time.Second
+		}
+		if e.Code == wire.ErrRateLimited && c.Limit != nil {
+			c.Limit.Pause(e.RetryAfter)
 		}
 		return e
 	}
