@@ -424,16 +424,19 @@ held at once, a fifth gets `rate_limited` (L4).
 {"request_id": "lr_x9…", "status": "done", "alias": "bank.example", "tab": "bid_42", "message": "Logged in, in …"}
 ```
 
-`alias` only with `done` (the record is known to the receiver from then on). `tab` only with `done` or `needs_code`,
-when the receiver's report carried one (§9.7, D4): the receiver's own tab, where the site's session now continues,
+`alias` only with `done` (the record is known to the receiver from then on). `tab` only with `done`, `needs_code` or
+`login_sent`, when the receiver's report carried one (§9.7, D4): the receiver's own tab, where the site's session now continues,
 which it handed to the agent. `message` = the text content:
 
 | `status` | Text |
 |---|---|
 | `waiting` | `Waiting for the owner to approve on the phone (code 4821). Call vault_wait again.` |
-| `done` | with `tab`: `Logged in, in a new tab of yours: <tab>. Your login tab was closed; continue in the new one (browser_list_tabs shows it). Log out of the site when you are done.` Without: `Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.` |
+| `done` | with `tab`: `The password was sent and the site no longer asks for it, in a new tab of yours: <tab>. Your login tab was closed; continue in the new one. Check the page: some sites (banks) still wait for a confirmation in their app. Log out of the site when you are done.` Without: `Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.` |
 | `needs_code` | with `tab`: `The site asks for a one-time code, in your tab <tab> (your login tab was closed). Ask the owner for the code and type it there. Log out of the site when you are done.` Without (the receiver could not empty the fields, so it closed its tab, §9.6 step 9): `The form was sent and the site now asks for a one-time code, but the receiver could not hand you that page safely and closed it. Open the site in your tab again and see whether you are logged in; if not, ask the owner whether to try vault_login again. Log out of the site when you are done.` |
-| `rejected` | `The form was sent but the site still asks for the password. Nothing more was tried. Tell the owner.` |
+| `login_sent` | with `tab`: `The login was sent and the site moved on without asking for a password, in your tab <tab> (your login tab was closed). It may wait for an e-mail link or a confirmation in an app: check the tab and ask the owner. Log out of the site when you are done.` Without (the receiver could not hand the page over safely): `The login was sent and the site moved on without asking for a password, but the receiver could not hand you that page safely and closed it. Open the site in your tab again: it may wait for an e-mail link or a confirmation in an app. Ask the owner. Log out of the site when you are done.` |
+| `rejected` | `The password was sent, but the site still asks for it. Nothing more was tried, so retries cannot lock the account. Tell the owner.` |
+| `login_rejected` | `The login was sent, but the site did not go on to the password step. The password was not sent. Nothing more was tried. Tell the owner.` |
+| `not_accepted` | `The site's form did not take the login, so nothing was sent. Nothing more was tried. Tell the owner.` |
 | `denied` | `The owner declined. Do not ask again unless the owner tells you to.` |
 | `expired` | `Nobody approved in time. Ask the owner whether to try again.` |
 | `wrong_site` | `The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.` |
@@ -507,7 +510,7 @@ that row (refused `rate_limited` past either limit, and `login_needs_name` for a
 created ──▶ probing ──(a key arrives: discard it)──┬── direct (exactly one record matches) ─▶ keying
                                                     └── pick (none or several) ──▶ picking ──(person taps Use)──▶ keying
 keying ──(key arrives)──▶ confirming ──(approved)──▶ approved ──(vaultd takes the envelope)──▶ filling
-filling ──(report)──▶ done | needs_code | rejected | wrong_site | no_login_form | target_gone | failed
+filling ──(report)──▶ done | needs_code | login_sent | rejected | login_rejected | not_accepted | wrong_site | no_login_form | target_gone | failed
 any open state ──▶ denied | expired | receiver_offline | no_device | failed
 ```
 
@@ -665,7 +668,7 @@ minute while idle (one held poll every ~25 s) and 2–3 more per login.
 | `pair_wait` | `pub`, `wait` (0–25 s), `ts`, `n`, `inst`? — signed by the key in `pub` | `{"status":"waiting"}` / `{"status":"confirming","name"}` / `{"status":"paired","name","rcv","cap","fingerprint","hub","device","ticket"?}` / `{"status":"denied"}` / `{"status":"expired"}` / `403 denied` |
 | `poll` | `wait` (0–25 s) | `{"events":[…]}` |
 | `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6) | `{}` |
-| `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done` or `needs_code`, `wire.TabSyntax`) | `{}` |
+| `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done`, `needs_code` or `login_sent`, `wire.TabSyntax`) | `{}` |
 | `repair` | `old` (the previous receiver id), `ticket`, `name`, `pub` (the new identity key), `wait` (0–25), `ts`, `n` — signed by the new key | `{"status":"pending"}` / `{"status":"approved","rcv","cap","ticket","fingerprint","device"}` / `403 denied` |
 | `unpair` | — | `{}` (the receiver is revoked) |
 
@@ -1211,24 +1214,32 @@ stage-4 work; this package holds the interface and a stub that answers `backend_
 `report` carries `outcome` and an optional `detail` code (`^[a-z_]{1,32}$`): never a value, URL, page text or
 origin.
 
-`report` may also carry `tab` (D4, v1.1): after `done` or `needs_code`, the receiver's own tab where the site's session
+`report` may also carry `tab` (D4, v1.1; `login_sent` v1.1.1): after `done`, `needs_code` or `login_sent`, the receiver's own tab where the site's session
 now continues, which it handed to the agent (it closed the agent's login tab); for the Paseo backend, that tab's
 browserId. Syntax `^[A-Za-z0-9._:-]{1,96}$` (`wire.TabSyntax`); an opaque id, never a URL. A `tab` that does not match
-is an `invalid` report (the request stays open until a valid one or its deadline). vault keeps a valid `tab` of a `done`
-or `needs_code` report on the request and `vault_wait` answers it as `"tab"` with the sentences of §6.3; with any other
-outcome the field is ignored. A receiver that sends none (a v1.0 `vaultd`) gets the v1.0 sentences.
+is an `invalid` report (the request stays open until a valid one or its deadline). vault keeps a valid `tab` of a `done`,
+`needs_code` or `login_sent` report on the request and `vault_wait` answers it as `"tab"` with the sentences of §6.3;
+with any other outcome (`not_accepted` and `login_rejected` included: nothing is handed over) the field is ignored. A receiver that sends none (a v1.0 `vaultd`) gets the v1.0 sentences.
 
-| `outcome` | Meaning | vault status |
-|---|---|---|
-| `done` | filled, sent, no password field left; the report carries `tab` (the Paseo backend's hand-over, §9.6 step 9) (detail `left_origin`: the site then moved to an origin the record does not name; `login_only`: a form with a login field only) | `done` (the screen says "logged in, then another site" for `left_origin`) |
-| `needs_code` | sent; the site asks for a one-time code; the report carries `tab` like `done` | `needs_code` |
-| `rejected` | sent; a password field is still there (every filled field is emptied after every outcome, §9.6 step 9) | `rejected` |
-| `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | `wrong_site` |
-| `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`) | `no_login_form` |
-| `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | `target_gone` |
-| `backend_unavailable` | Paseo (or the browser module) did not answer, could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | `failed` |
-| `timeout` | the 30 s deadline passed | `failed` |
-| `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values | `failed` |
+| `outcome` | Meaning | Password sent? | `vaultd`'s tab | vault status |
+|---|---|---|---|---|
+| `done` | the password was sent and the site no longer asks for it (**only when a password went out**); the report carries `tab` (the Paseo backend's hand-over, §9.6 step 9) (detail `left_origin`: the site then moved to an origin the record does not name) | yes | handed over | `done` (the screen says "logged in, then another site" for `left_origin`) |
+| `needs_code` | sent; the site asks for a one-time code (after a password, or after a login-only step); the report carries `tab` like `done` | maybe | handed over | `needs_code` |
+| `login_sent` | a login-only step was sent and the site moved on without asking for a password or a code (an e-mail link, an app confirmation); the report carries `tab` like `done` (v1.1.1) | no | handed over | `login_sent` |
+| `rejected` | the password was sent and the site still asks for it, or marked it invalid (every filled field is emptied after every outcome, §9.6 step 9); detail `password_error` (an error mark), `asked_again` (a new page asks again), or none (still asked at the end of the watch) | yes | closed | `rejected` |
+| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1) | no | closed | `login_rejected` |
+| `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), or the submit control stayed disabled (`button_disabled`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
+| `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
+| `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`) | no | closed | `no_login_form` |
+| `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
+| `backend_unavailable` | Paseo (or the browser module) did not answer, could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
+| `timeout` | the 45 s deadline passed (`deadline`), or no reading of the page at all during a watch (`watch`) | maybe | closed | `failed` |
+| `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values | no | closed | `failed` |
+
+`vault` marks the record as used and known to the receiver only for `done` and `needs_code` (a password went out). A
+v1.1.0 `vault` answers `invalid` to the three v1.1.1 outcomes; `vaultd` then sends the report once more with the nearest
+v1.1.0 outcome (`not_accepted`, `login_rejected` → `rejected`; `login_sent` → `needs_code`, its `tab` kept) and the
+original outcome as `detail`.
 
 ### 9.8 Logs
 
