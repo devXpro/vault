@@ -47,6 +47,11 @@ func (s *Service) expire(st *State, now time.Time) {
 			s.end(st, r, statusFailed, failNoReport, r.Deadline)
 		}
 	}
+	for i := range st.Requests {
+		if r := &st.Requests[i]; r.Held > 0 && r.Held <= t {
+			r.Held = 0
+		}
+	}
 	st.Requests = slices.DeleteFunc(st.Requests, func(r Request) bool {
 		return !r.open() && r.Ended > 0 && t-r.Ended >= int64(requestKeep/time.Second)
 	})
@@ -77,6 +82,9 @@ func (s *Service) expire(st *State, now time.Time) {
 	st.Confirms = slices.DeleteFunc(st.Confirms, func(x int64) bool { return x <= cut })
 }
 
+// unansweredAt is when a login nobody answered ends for the assistant (Request.Held): the pick's deadline.
+func (r *Request) unansweredAt() int64 { return r.Created + int64(pickTimeout/time.Second) }
+
 // due is the next Unix second at which expire changes st, 0 when nothing is pending.
 func (st *State) due() int64 {
 	var d int64
@@ -89,6 +97,7 @@ func (st *State) due() int64 {
 		if r.open() {
 			at(r.Deadline)
 		} else if r.Ended > 0 {
+			at(r.Held) // a held request stops being held at the same sweep a pick nobody answers expires
 			at(r.Ended + int64(requestKeep/time.Second))
 		}
 	}

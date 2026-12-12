@@ -142,6 +142,12 @@ type Request struct {
 	Created  int64                `json:"created"`
 	Deadline int64                `json:"deadline,omitempty"` // when the current open state times out
 	Ended    int64                `json:"ended,omitempty"`
+	// Held (ended) is when vault_wait stops showing the request as waiting (SR3 L1), 0: it does not. A direct login
+	// nobody answers ends expired with its confirmation, about 3 minutes in; a pick nobody answers at Created +
+	// pickTimeout. The assistant sees both at the pick's time (unansweredAt), so the time to expired never tells
+	// whether an alias or a site names a login; a request held keeps its target busy for vault_login too. The
+	// person's screen shows the real state.
+	Held int64 `json:"held,omitempty"`
 
 	// Tab is the receiver's own tab the site's session continues in, handed to the agent (done and needs_code only).
 	Tab string `json:"tab,omitempty"`
@@ -207,14 +213,18 @@ func (r *Request) status() string {
 	return r.State
 }
 
-// toolStatus is what vault_wait shows an assistant: an open request is waiting until the receiver's report, so that
-// the moment a fill starts never shows (SR2 C1: it would time a hook in the page).
-func (r *Request) toolStatus() string {
-	if r.open() {
+// toolStatus is what vault_wait shows an assistant at t: an open request is waiting until the receiver's report, so
+// that the moment a fill starts never shows (SR2 C1: it would time a hook in the page); a request held back is
+// waiting too.
+func (r *Request) toolStatus(t int64) string {
+	if r.open() || r.heldBack(t) {
 		return statusWaiting
 	}
 	return r.State
 }
+
+// heldBack reports whether an assistant still sees an ended request as waiting at t (Held).
+func (r *Request) heldBack(t int64) bool { return r.Held > t }
 
 func (st *State) record(id string) *Record {
 	for i := range st.Records {
