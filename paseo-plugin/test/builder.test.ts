@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Builder, GO_DIST, goVersionOf, isVaultCheckout, type GoDist } from "../server/builder";
+import { Builder, checkoutVersion, GO_DIST, goVersionOf, isVaultCheckout, type GoDist } from "../server/builder";
 import { sourceDigest } from "../server/digest";
 import type { Exec } from "../server/exec";
 import { pathsFor } from "../server/paths";
@@ -193,6 +193,79 @@ describe("the builder", () => {
     expect(r).toEqual({ prepare: { state: "ready", detail: "" }, built: true });
     expect(s.slept).toEqual([500, 500, 500]);
     expect(fs.readFileSync(path.join(home, "Library", "Logs", "vaultd", "build.log"), "utf8")).not.toContain("error:");
+  });
+
+  it("never builds an old checkout during an update: the config first names the previous version, then the new one", async () => {
+    const old = checkout(home, { dir: "old-vault", version: "1.0.9" });
+    const fresh = checkout(home, { dir: "new-vault", config: false });
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const pathEnv = goOnPath(home, "go version go1.26.2 darwin/arm64", f.box);
+    const s = fakeSleep();
+    let reads = 0;
+    const b = new Builder({
+      home,
+      arch: "arm64",
+      pathEnv,
+      version: PLUGIN_VERSION,
+      // The old checkout is intact for the first reads; the new path is written by the fourth.
+      checkoutRoot: () => Promise.resolve(++reads <= 3 ? old.root : fresh.root),
+      exec: f.exec,
+      fetch: fakeFetch(null).fetch,
+      sleep: s.sleep,
+    });
+    const r = await b.ensure();
+    expect(r).toEqual({ prepare: { state: "ready", detail: "" }, built: true });
+    expect(s.slept).toEqual([500, 500, 500]);
+    const build = f.calls.filter((c) => c.args[0] === "build");
+    expect(build).toHaveLength(1);
+    expect(build[0]?.opts.cwd).toBe(fresh.root);
+    const log = fs.readFileSync(path.join(home, "Library", "Logs", "vaultd", "build.log"), "utf8");
+    expect(log).toContain(`checkout ${fresh.root}`);
+    expect(log).not.toContain(`checkout ${old.root}\n`);
+  });
+
+  it("with only the old checkout for 10 s: no_checkout, nothing built", async () => {
+    const old = checkout(home, { dir: "old-vault", version: "1.0.9" });
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const s = fakeSleep();
+    let reads = 0;
+    const b = new Builder({
+      home,
+      arch: "arm64",
+      pathEnv: goOnPath(home, "go version go1.26.2 darwin/arm64", f.box),
+      version: PLUGIN_VERSION,
+      checkoutRoot: () => {
+        reads++;
+        return Promise.resolve(old.root);
+      },
+      exec: f.exec,
+      fetch: fakeFetch(null).fetch,
+      sleep: s.sleep,
+    });
+    const r = await b.ensure();
+    expect(r.prepare).toMatchObject({ state: "failed", reason: "no_checkout" });
+    expect(r.built).toBe(false);
+    expect(reads).toBe(21);
+    expect(s.slept).toEqual(Array<number>(20).fill(500));
+    expect(f.calls).toEqual([]);
+    expect(fs.existsSync(b.binary)).toBe(false);
+  });
+
+  it("reads a checkout's plugin version strictly: anything unreadable is a mismatch", async () => {
+    const { root } = checkout(home);
+    const file = path.join(root, "paseo-plugin", "shared", "version.ts");
+    expect(await checkoutVersion(root)).toBe(PLUGIN_VERSION);
+    write(file, `export const PLUGIN_VERSION = "1.2.3"; // x\n`);
+    expect(await checkoutVersion(root)).toBeNull();
+    write(file, `export const PLUGIN_VERSION = "latest";\n`);
+    expect(await checkoutVersion(root)).toBeNull();
+    write(file, `const PLUGIN_VERSION = "${PLUGIN_VERSION}";\n`);
+    expect(await checkoutVersion(root)).toBeNull();
+    fs.rmSync(file);
+    expect(await checkoutVersion(root)).toBeNull();
+    const { exec, calls } = fakeExec();
+    expect((await builder(exec).ensure()).prepare.reason).toBe("no_checkout");
+    expect(calls).toEqual([]);
   });
 
   it("looks again when the sources vanish while they are hashed, and never says io for it", async () => {
