@@ -2,15 +2,13 @@
 // waits for logins the person approves on the phone, opens each envelope with a key that lives for one login, and
 // fills the login form in the agent's own browser tab.
 //
-//	vaultd pair --hub https://hub.example.com --name mac [--device "ABCD EFGH IJKL MNOP"] [CODE]
-//	vaultd run [--backend paseo] [--paseo http://127.0.0.1:6767]
+//	vaultd pair --hub https://hub.example.com
+//	vaultd run [--parent-watch] [--backend paseo] [--paseo http://127.0.0.1:6767]
 //	vaultd status
-//	vaultd trust-device [--replace] "ABCD EFGH IJKL MNOP" | vaultd forget-device "ABCD EFGH IJKL MNOP"
 //	vaultd unpair | vaultd forget
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -29,6 +27,7 @@ import (
 	"github.com/devXpro/vault/internal/vaultd/backend/paseo"
 	"github.com/devXpro/vault/internal/vaultd/control"
 	"github.com/devXpro/vault/internal/vaultd/daemon"
+	"github.com/devXpro/vault/internal/vaultd/qrcode"
 	"github.com/devXpro/vault/internal/vaultd/store"
 	"github.com/devXpro/vault/internal/wire"
 )
@@ -39,17 +38,13 @@ var version = "dev"
 const usage = `vaultd: the vault receiver daemon
 
 Usage:
-  vaultd pair --hub URL --name NAME [--mode keychain] [--device FINGERPRINT]... [CODE]
-                       pair with the vault of a hub; without CODE it is read from the terminal; --device names
-                       the phone (its fingerprint in the app) that approves logins, so no other device is pinned
-  vaultd run [--mode keychain|memory] [--state DIR] [--backend paseo|browser] [--paseo URL]
-                       the daemon (memory mode: the first start reads VAULTD_HUB, VAULTD_NAME, VAULTD_PAIR_CODE)
+  vaultd pair --hub URL
+                       pair with the vault of a hub: shows a code and its QR code to scan in the Family Hub app
+                       (Vault, Pair), then waits for your iPhone
+  vaultd run [--parent-watch] [--mode keychain|memory] [--state DIR] [--backend paseo|browser] [--paseo URL]
+                       the daemon; --parent-watch: exit when stdin closes (run by the Paseo plugin); memory mode:
+                       the first start pairs with VAULTD_HUB and logs the code
   vaultd status        the running daemon's state
-  vaultd trust-device [--replace] FINGERPRINT
-                       trust the phone whose envelope was refused (compare the fingerprint with the app first;
-                       --replace forgets every other pinned device), or confirm a device pinned on first use
-  vaultd forget-device FINGERPRINT
-                       forget a pinned device
   vaultd unpair        tell vault and forget the pairing
   vaultd forget        forget the pairing here only
   vaultd version
@@ -68,11 +63,10 @@ func main() {
 // opts are the flags every command shares.
 type opts struct {
 	dir, socket, mode, state, logLevel string
-	hub, name                          string
+	hub                                string
 	backends                           string
 	paseoURL                           string
-	devices                            stringList
-	replace                            bool
+	parentWatch                        bool
 }
 
 func (o *opts) register(fs *flag.FlagSet) {
@@ -82,11 +76,9 @@ func (o *opts) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.state, "state", "", "memory mode: the directory of the state and the re-pair ticket")
 	fs.StringVar(&o.logLevel, "log-level", "info", "info or debug")
 	fs.StringVar(&o.hub, "hub", "", "the hub's address, e.g. https://hub.example.com")
-	fs.StringVar(&o.name, "name", "", "this receiver's name, e.g. mac")
 	fs.StringVar(&o.backends, "backend", "paseo", "fill backends, comma-separated: paseo, browser")
 	fs.StringVar(&o.paseoURL, "paseo", paseo.DefaultBase, "the Paseo daemon's address (loopback only)")
-	fs.Var(&o.devices, "device", "pair: the fingerprint of a phone that will approve logins (repeatable; from the app)")
-	fs.BoolVar(&o.replace, "replace", false, "trust-device: the device replaces every pinned one")
+	fs.BoolVar(&o.parentWatch, "parent-watch", false, "run: exit when stdin reaches its end (the parent is gone)")
 }
 
 func (o *opts) resolve() error {
@@ -147,18 +139,15 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	var err error
 	switch cmd {
 	case "run":
-		err = cmdRun(ctx, &o, log)
+		err = cmdRun(ctx, &o, stdin, log)
 	case "pair":
-		err = cmdPair(ctx, &o, positional, stdin, stdout, log)
+		if len(positional) > 0 {
+			err = errors.New("pair takes no code: it shows one (pairing v2); scan it with the Family Hub app")
+			break
+		}
+		err = cmdPair(ctx, &o, stdout, log)
 	case "status":
 		err = cmdStatus(ctx, &o, stdout)
-	case "trust-device":
-		err = cmdSocket(ctx, &o, control.Request{Op: control.OpTrustDevice, Fingerprint: strings.Join(positional, " "),
-			Replace: o.replace},
-			stdout)
-	case "forget-device":
-		err = cmdSocket(ctx, &o, control.Request{Op: control.OpForgetDevice, Fingerprint: strings.Join(positional, " ")},
-			stdout)
 	case "unpair":
 		err = cmdUnpair(ctx, &o, control.OpUnpair, stdout, log)
 	case "forget":
@@ -229,7 +218,18 @@ func newDaemon(o *opts, log *slog.Logger) (*daemon.Daemon, error) {
 		nil
 }
 
-func cmdRun(ctx context.Context, o *opts, log *slog.Logger) error {
+func cmdRun(ctx context.Context, o *opts, stdin io.Reader, log *slog.Logger) error {
+	if o.parentWatch {
+		// Child mode: the Paseo plugin holds our stdin; its end means the plugin (or Paseo) is gone.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			_, _ = io.Copy(io.Discard, stdin)
+			log.Info("stdin closed: the parent is gone, stopping")
+			cancel()
+		}()
+	}
 	d, err := newDaemon(o, log)
 	if err != nil {
 		return err
@@ -241,10 +241,9 @@ func cmdRun(ctx context.Context, o *opts, log *slog.Logger) error {
 	defer func() { _ = os.Remove(o.socket) }()
 	go control.Serve(ctx, l, d, log)
 	if o.mode == wire.ModeMemory {
-		code := os.Getenv("VAULTD_PAIR_CODE")
-		_ = os.Unsetenv("VAULTD_PAIR_CODE")
-		if _, _, err := store.NewMemory(o.state).Previous(); errors.Is(err, store.ErrNotPaired) && code != "" {
-			if err := d.Pair(ctx, os.Getenv("VAULTD_HUB"), os.Getenv("VAULTD_NAME"), code); err != nil {
+		hub := os.Getenv("VAULTD_HUB")
+		if _, _, err := store.NewMemory(o.state).Previous(); errors.Is(err, store.ErrNotPaired) && hub != "" {
+			if err := d.StartPair(ctx, hub); err != nil {
 				log.Error("first pairing failed", "error", control.ErrorCode(err))
 			}
 		}
@@ -253,66 +252,107 @@ func cmdRun(ctx context.Context, o *opts, log *slog.Logger) error {
 	return d.Run(ctx)
 }
 
-func cmdPair(ctx context.Context, o *opts, args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
-	if o.hub == "" || o.name == "" {
-		return errors.New("pair needs --hub and --name")
+// cmdPair starts a pairing (through the running daemon, or here when none runs), shows the code and its QR code, and
+// waits until the phone approves, denies, or the code lapses. Ctrl-C cancels it.
+func cmdPair(ctx context.Context, o *opts, stdout io.Writer, log *slog.Logger) error {
+	if o.hub == "" {
+		return errors.New("pair needs --hub")
 	}
-	if len(args) > 1 {
-		return errors.New("pair takes at most one code")
-	}
-	code := ""
-	if len(args) == 1 {
-		code = args[0]
-	} else {
-		_, _ = fmt.Fprint(stdout, "Pairing code (from the Vault screen): ")
-		line, err := bufio.NewReader(stdin).ReadString('\n')
-		if err != nil && line == "" {
-			return errors.New("no code")
-		}
-		code = strings.TrimSpace(line)
-	}
-	var st daemon.Status
-	if ans, err := callSocket(ctx, o.socket, control.Request{Op: control.OpPair, Hub: o.hub, Name: o.name,
-		Devices: o.devices,
-		Code:    code}); err == nil {
+	var status func(context.Context) (daemon.Status, error)
+	var cancelPair func()
+	if ans, err := callSocket(ctx, o.socket, control.Request{Op: control.OpPair, Hub: o.hub}); err == nil {
 		if ans.Error != "" {
 			return pairError(ans.Error)
 		}
-		st = *ans.Status
+		status = func(ctx context.Context) (daemon.Status, error) {
+			a, err := callSocket(ctx, o.socket, control.Request{Op: control.OpStatus})
+			if err != nil || a.Status == nil {
+				return daemon.Status{}, errors.New("vaultd stopped")
+			}
+			return *a.Status, nil
+		}
+		cancelPair = func() {
+			cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, _ = control.Call(cctx, o.socket, control.Request{Op: control.OpPairCancel})
+		}
 	} else {
 		if o.mode == wire.ModeMemory {
-			return errors.New("memory mode pairs inside vaultd run (VAULTD_PAIR_CODE)")
+			return errors.New("memory mode pairs inside vaultd run (VAULTD_HUB)")
 		}
 		d, err := newDaemon(o, log)
 		if err != nil {
 			return err
 		}
-		if err := d.PairExpecting(ctx, o.hub, o.name, code, o.devices); err != nil {
+		if err := d.StartPair(ctx, o.hub); err != nil {
 			return pairError(control.ErrorCode(err))
 		}
-		st = d.Status()
+		status = func(context.Context) (daemon.Status, error) { return d.Status(), nil }
+		cancelPair = d.CancelPair
 	}
-	_, _ = fmt.Fprintf(stdout, "Paired as %q. Key fingerprint %s.\n", st.Name, st.Fingerprint)
-	_, _ = fmt.Fprintln(stdout, "Your phone asks to trust this receiver at its first login: approve only if it shows this fingerprint.")
-	return nil
+	return watchPair(ctx, status, cancelPair, stdout)
+}
+
+// watchPair prints the code once, the confirm phase once, and the end of the pairing.
+func watchPair(ctx context.Context, status func(context.Context) (daemon.Status, error), cancelPair func(),
+	stdout io.Writer) error {
+	shown, confirming := false, false
+	for {
+		st, err := status(ctx)
+		if err != nil {
+			return err
+		}
+		switch {
+		case st.State == daemon.StatePaired:
+			_, _ = fmt.Fprintf(stdout, "Paired as %q with %s.\n", st.Name, st.Hub)
+			return nil
+		case st.State == daemon.StatePairing && st.Pairing != nil:
+			if !shown {
+				shown = true
+				qr, err := qrcode.Text(wire.NormCode(st.Pairing.Code))
+				if err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(stdout, "In the Family Hub app open Vault, Pair, and scan this code:\n\n%s\n"+
+					"or type %s. It is valid until %s.\n", qr, st.Pairing.Code,
+					time.Unix(st.Pairing.ExpiresAt, 0).Format(time.TimeOnly))
+			}
+			if st.Pairing.Phase == daemon.PhaseConfirm && !confirming {
+				confirming = true
+				_, _ = fmt.Fprintf(stdout, "Confirm on your iPhone: pair %q.\n", st.Name)
+			}
+		case st.State != daemon.StatePairing:
+			return pairError(st.LastError)
+		}
+		t := time.NewTimer(500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			cancelPair()
+			return errors.New("pairing cancelled")
+		case <-t.C:
+		}
+	}
 }
 
 func pairError(code string) error {
 	switch code {
-	case "name_taken":
-		return errors.New("that name is taken: revoke the old receiver on the Vault screen or choose another name")
-	case "denied":
-		return errors.New("the code was refused: create a new one on the Vault screen")
+	case "pair_denied":
+		return errors.New("the pairing was denied on the phone")
+	case "pair_expired", "":
+		return errors.New("the code lapsed: run vaultd pair again")
+	case "pair_invalid":
+		return errors.New("vault's answer was not valid: not paired")
 	case "rate_limited":
-		return errors.New("pairing is paused after many wrong codes: try again in 15 minutes")
+		return errors.New("the hub asks to slow down: try again in a minute")
 	case "unreachable":
-		return errors.New("the hub did not answer")
+		return errors.New("the hub did not answer (or its vault is older than v1.1)")
 	case "already_paired":
 		return errors.New("already paired: run vaultd unpair first")
 	case "invalid":
-		return errors.New("the hub address, the name or the code is not valid")
-	case "fingerprint_mismatch":
-		return errors.New("vault answered with another key's fingerprint: not paired")
+		return errors.New("the hub address is not valid: use https://hub.example.com")
+	case "store", "keychain_denied":
+		return errors.New("the pairing could not be kept in the Keychain")
 	default:
 		return fmt.Errorf("pairing failed (%s)", code)
 	}
@@ -327,7 +367,7 @@ func callSocket(ctx context.Context, path string, req control.Request) (control.
 func cmdStatus(ctx context.Context, o *opts, stdout io.Writer) error {
 	ans, err := callSocket(ctx, o.socket, control.Request{Op: control.OpStatus})
 	if err != nil {
-		return errors.New("vaultd is not running (start it with launchctl, see deploy/launchd)")
+		return errors.New("vaultd is not running")
 	}
 	return printStatus(stdout, ans)
 }
@@ -341,42 +381,25 @@ func printStatus(w io.Writer, ans control.Answer) error {
 	}
 	s := ans.Status
 	_, _ = fmt.Fprintf(w, "state:       %s (%s)\n", s.State, s.Mode)
+	if s.Hub != "" {
+		_, _ = fmt.Fprintf(w, "hub:         %s\n", s.Hub)
+	}
 	if s.Name != "" {
-		_, _ = fmt.Fprintf(w, "name:        %s\nhub:         %s\nfingerprint: %s\nonline:      %t\n", s.Name, s.Hub,
-			s.Fingerprint, s.Online)
+		_, _ = fmt.Fprintf(w, "name:        %s\nfingerprint: %s\nonline:      %t\n", s.Name, s.Fingerprint, s.Online)
 	}
-	for _, d := range s.DeviceFingerprints {
-		_, _ = fmt.Fprintf(w, "device:      %s\n", d)
-	}
-	if s.RefusedDevice != "" {
-		_, _ = fmt.Fprintf(w, "refused:     %s (compare it with the iPhone app, then vaultd trust-device)\n", s.RefusedDevice)
-		if s.PinsSuspect {
-			_, _ = fmt.Fprintln(w, "             another device is pinned: if your phone did not change, that pin may be forged;"+
-				" trust-device --replace keeps only this one")
-		}
-	}
-	for _, u := range s.UnconfirmedDevices {
-		_, _ = fmt.Fprintf(w, "unconfirmed: %s (pinned on first use: compare it with the app, then vaultd trust-device)\n", u)
-	}
-	for _, x := range s.ExpectedDevices {
-		_, _ = fmt.Fprintf(w, "expected:    %s\n", x)
+	if p := s.Pairing; p != nil {
+		_, _ = fmt.Fprintf(w, "pairing:     %s (%s), until %s\n", p.Code, p.Phase,
+			time.Unix(p.ExpiresAt, 0).Format(time.TimeOnly))
 	}
 	if s.LastError != "" {
 		_, _ = fmt.Fprintf(w, "last error:  %s\n", s.LastError)
 	}
 	for _, f := range s.Recent {
-		_, _ = fmt.Fprintf(w, "fill:        %s %s %s\n", time.Unix(f.At, 0).Format(time.DateTime), f.Req, f.Outcome)
+		_, _ = fmt.Fprintf(w, "fill:        %s %s %s %s\n", time.Unix(f.At, 0).Format(time.DateTime), f.Req, f.Alias,
+			f.Outcome)
 	}
 	_, _ = fmt.Fprintf(w, "version:     %s\n", s.Version)
 	return nil
-}
-
-func cmdSocket(ctx context.Context, o *opts, req control.Request, stdout io.Writer) error {
-	ans, err := callSocket(ctx, o.socket, req)
-	if err != nil {
-		return errors.New("vaultd is not running")
-	}
-	return printStatus(stdout, ans)
 }
 
 func cmdUnpair(ctx context.Context, o *opts, op string, stdout io.Writer, log *slog.Logger) error {
@@ -396,15 +419,5 @@ func cmdUnpair(ctx context.Context, o *opts, op string, stdout io.Writer, log *s
 		return err
 	}
 	_, _ = fmt.Fprintln(stdout, "Pairing forgotten.")
-	return nil
-}
-
-// stringList is a repeatable string flag.
-type stringList []string
-
-func (l *stringList) String() string { return strings.Join(*l, ",") }
-
-func (l *stringList) Set(v string) error {
-	*l = append(*l, v)
 	return nil
 }

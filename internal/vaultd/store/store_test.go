@@ -135,14 +135,14 @@ func TestKeychainStore(t *testing.T) {
 	if got.Rcv != p.Rcv || got.Cap != p.Cap || got.Fingerprint() != p.Fingerprint() {
 		t.Fatal("loaded another pairing")
 	}
-	// Pins survive.
+	// The pinned phone survives.
 	dev, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	got.Pin(confirm.PublicKey(dev))
+	got.Devices = []string{confirm.Encode(confirm.PublicKey(dev))}
 	if err := ks2.Save(got); err != nil {
 		t.Fatal(err)
 	}
 	again, _ := (&store.Keychain{Dir: dir, Items: items}).Load()
-	if !again.Pinned(confirm.PublicKey(dev)) || len(again.DeviceFingerprints()) != 1 {
+	if !again.Pinned(confirm.PublicKey(dev)) || len(again.Devices) != 1 {
 		t.Fatal("pin lost")
 	}
 	if err := ks2.Delete(); err != nil {
@@ -153,6 +153,27 @@ func TestKeychainStore(t *testing.T) {
 	}
 	if _, err := (&store.Keychain{Dir: dir, Items: items}).Load(); !errors.Is(err, store.ErrNotPaired) {
 		t.Fatalf("after delete: %v", err)
+	}
+	// config.json keeps the hub for the next pairing, and nothing else.
+	ks3 := &store.Keychain{Dir: dir, Items: items}
+	if got := ks3.LastHub(); got != p.Hub {
+		t.Fatalf("last hub %q", got)
+	}
+	if err := ks3.Delete(); err != nil {
+		t.Fatalf("a second delete: %v", err)
+	}
+	if err := ks3.KeepHub("https://other.example.com"); err != nil || ks3.LastHub() != "https://other.example.com" {
+		t.Fatalf("keep hub: %v", err)
+	}
+	// KeepHub never touches a pairing's config.
+	if err := ks3.Save(pairing(t, true)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ks3.KeepHub("https://third.example.com"); err != nil || ks3.LastHub() != p.Hub {
+		t.Fatalf("keep hub over a pairing: %v %q", err, ks3.LastHub())
+	}
+	if _, err := (&store.Keychain{Dir: dir, Items: items}).Load(); err != nil {
+		t.Fatalf("the pairing after KeepHub: %v", err)
 	}
 }
 
@@ -204,6 +225,9 @@ func TestMemoryStore(t *testing.T) {
 	}
 	if _, _, err := m.Previous(); !errors.Is(err, store.ErrNotPaired) {
 		t.Fatal("files left after delete")
+	}
+	if m.LastHub() != p.Hub {
+		t.Fatalf("last hub after delete: %q", m.LastHub())
 	}
 }
 

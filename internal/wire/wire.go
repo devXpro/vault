@@ -275,6 +275,9 @@ type RepairAnswer struct {
 	Cap         string `json:"cap,omitempty"`
 	Ticket      string `json:"ticket,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Device (v1.1) is the signing key of the phone that approved the re-pair (base64url of the 65-byte point), as
+	// PairWaitAnswer.Device: the receiver pins it in place of the old one. Absent: the pinned key stays.
+	Device string `json:"device,omitempty"`
 }
 
 // ErrorAnswer is the body of a refusal.

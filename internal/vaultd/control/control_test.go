@@ -1,8 +1,9 @@
 package control_test
 
 import (
+	"bufio"
 	"context"
-	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,31 +15,38 @@ import (
 )
 
 type fakeHandler struct {
-	paired  bool
-	gotCode string
-	target  string
-	label   string
+	paired    bool
+	pairing   bool
+	gotHub    string
+	cancelled bool
+	target    string
+	label     string
 }
 
 func (h *fakeHandler) Status() daemon.Status {
-	s := daemon.Status{State: daemon.StateUnpaired, Mode: "keychain", Version: "test"}
-	if h.paired {
+	s := daemon.Status{State: daemon.StateUnpaired, Mode: "keychain", Version: "test", Recent: []daemon.Fill{}}
+	switch {
+	case h.paired:
 		s.State, s.Name, s.Fingerprint = daemon.StatePaired, "mac", "AAAA BBBB CCCC DDDD"
+	case h.pairing:
+		s.State = daemon.StatePairing
+		s.Pairing = &daemon.PairingStatus{Code: "AAAA BBBB CCCC DDDD", QRPNG: "iVBO", ExpiresAt: 1, Phase: daemon.PhaseScan}
 	}
 	return s
 }
 
-func (h *fakeHandler) PairExpecting(_ context.Context, _, name, code string, _ []string) error {
-	if name == "taken" {
-		return errors.New("x")
+func (h *fakeHandler) StartPair(_ context.Context, hub string) error {
+	switch {
+	case hub == "bad":
+		return daemon.ErrInvalid
+	case h.paired:
+		return daemon.ErrAlreadyPaired
 	}
-	h.gotCode, h.paired = code, true
+	h.gotHub, h.pairing = hub, true
 	return nil
 }
 
-func (h *fakeHandler) TrustDevice(string, bool) error { return daemon.ErrUnknownDevice }
-
-func (h *fakeHandler) ForgetDevice(string) error { return daemon.ErrUnknownDevice }
+func (h *fakeHandler) CancelPair() { h.cancelled, h.pairing = true, false }
 
 func (h *fakeHandler) BindTarget(target, label string) error {
 	h.target, h.label = target, label
@@ -85,15 +93,27 @@ func TestSocket(t *testing.T) {
 	if a := call(control.Request{Op: "status"}); a.Status == nil || a.State != daemon.StateUnpaired {
 		t.Fatalf("status %+v", a)
 	}
-	a := call(control.Request{Op: "pair", Hub: "https://hub.example.com", Name: "mac", Code: "ABCDE-12345"})
-	if a.Error != "" || a.State != daemon.StatePaired || h.gotCode != "ABCDE-12345" {
-		t.Fatalf("pair %+v", a)
+	if got := raw(t, path, `{"op":"pair","hub":"https://hub.example.com"}`); got != "{}" || h.gotHub != "https://hub.example.com" {
+		t.Fatalf("pair answered %s", got)
 	}
-	if a := call(control.Request{Op: "trust_device", Fingerprint: "x"}); a.Error != "unknown_device" {
-		t.Fatalf("trust %+v", a)
+	a := call(control.Request{Op: "status"})
+	if a.State != daemon.StatePairing || a.Pairing == nil || a.Pairing.Code == "" || a.Pairing.Phase != "scan" {
+		t.Fatalf("status while pairing %+v", a)
 	}
-	if a := call(control.Request{Op: "forget_device", Fingerprint: "x"}); a.Error != "unknown_device" {
-		t.Fatalf("forget device %+v", a)
+	if a := call(control.Request{Op: "pair", Hub: "bad"}); a.Error != "invalid" {
+		t.Fatalf("a bad hub %+v", a)
+	}
+	if got := raw(t, path, `{"op":"pair_cancel"}`); got != "{}" || !h.cancelled {
+		t.Fatalf("pair_cancel answered %s", got)
+	}
+	h.paired = true
+	if a := call(control.Request{Op: "pair", Hub: "https://hub.example.com"}); a.Error != "already_paired" {
+		t.Fatalf("pair when paired %+v", a)
+	}
+	for _, op := range []string{"trust_device", "forget_device"} {
+		if a := call(control.Request{Op: op}); a.Error != "unknown_op" {
+			t.Fatalf("%s %+v", op, a)
+		}
 	}
 	a = call(control.Request{Op: "target", Target: "paseo:agent-1/1765480000000-abc", Label: "Fix the build"})
 	if a.Error != "" || h.target != "paseo:agent-1/1765480000000-abc" || h.label != "Fix the build" {
@@ -120,4 +140,23 @@ func TestListenRefusesAFile(t *testing.T) {
 	if _, err := control.Listen(p); err == nil || !strings.Contains(err.Error(), "not a socket") {
 		t.Fatalf("got %v", err)
 	}
+}
+
+// raw sends one line and gives the answer line as sent.
+func raw(t *testing.T, path, line string) string {
+	t.Helper()
+	c, err := net.DialTimeout("unix", path, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write([]byte(line + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(got)
 }

@@ -1,6 +1,6 @@
 // Package control is vaultd's local control socket (docs/PROTOCOL.md §9.2) for `vaultd status` and the Paseo
 // plugin: a Unix socket in a 0700 directory, mode 0600, one JSON object per line each way. Nothing secret ever
-// crosses it in an answer; a pairing code crosses it once, in a request.
+// crosses it.
 package control
 
 import (
@@ -22,34 +22,27 @@ import (
 
 // Ops of the socket.
 const (
-	OpStatus      = "status"
-	OpPair        = "pair"
-	OpTrustDevice = "trust_device"
-	OpUnpair      = "unpair"
-	OpForget      = "forget"
-	// OpForgetDevice removes a pinned device by its fingerprint.
-	OpForgetDevice = "forget_device"
+	OpStatus = "status"
+	// OpPair starts a pairing with the hub named (pairing v2): the status then shows the code and its QR code.
+	OpPair = "pair"
+	// OpPairCancel ends a pairing in progress.
+	OpPairCancel = "pair_cancel"
+	OpUnpair     = "unpair"
+	OpForget     = "forget"
 	// OpTarget records a target the Paseo plugin's vault_target tool made for an agent, with the agent's title.
 	OpTarget = "target"
 )
 
 // Request is one line from a client.
 type Request struct {
-	Op          string `json:"op"`
-	Hub         string `json:"hub,omitempty"`
-	Name        string `json:"name,omitempty"`
-	Code        string `json:"code,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	// Replace (trust_device): the refused device takes the place of every pinned one.
-	Replace bool `json:"replace,omitempty"`
-	// Devices (pair): the fingerprints of the phones that will approve logins (optional, at most 4).
-	Devices []string `json:"devices,omitempty"`
+	Op  string `json:"op"`
+	Hub string `json:"hub,omitempty"`
 	// Target and Label (target): a target and the title of the agent it belongs to.
 	Target string `json:"target,omitempty"`
 	Label  string `json:"label,omitempty"`
 }
 
-// Answer is the status, or an error code.
+// Answer is the status, an empty object ({} for pair and pair_cancel), or an error code.
 type Answer struct {
 	*daemon.Status
 	Error string `json:"error,omitempty"`
@@ -58,9 +51,9 @@ type Answer struct {
 // Handler is what the socket drives (the daemon).
 type Handler interface {
 	Status() daemon.Status
-	PairExpecting(ctx context.Context, hub, name, code string, devices []string) error
-	TrustDevice(fp string, replace bool) error
-	ForgetDevice(fp string) error
+	// StartPair starts a pairing that lives as long as ctx (the socket's server).
+	StartPair(ctx context.Context, hub string) error
+	CancelPair()
 	BindTarget(target, label string) error
 	Unpair(ctx context.Context) error
 	Forget() error
@@ -164,13 +157,13 @@ func handle(ctx context.Context, h Handler, req Request) Answer {
 	switch req.Op {
 	case OpStatus:
 	case OpPair:
-		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		err = h.PairExpecting(cctx, req.Hub, req.Name, req.Code, req.Devices)
-		cancel()
-	case OpTrustDevice:
-		err = h.TrustDevice(req.Fingerprint, req.Replace)
-	case OpForgetDevice:
-		err = h.ForgetDevice(req.Fingerprint)
+		if err := h.StartPair(ctx, req.Hub); err != nil {
+			return Answer{Error: ErrorCode(err)}
+		}
+		return Answer{}
+	case OpPairCancel:
+		h.CancelPair()
+		return Answer{}
 	case OpTarget:
 		err = h.BindTarget(req.Target, req.Label)
 	case OpUnpair:
@@ -191,8 +184,8 @@ func handle(ctx context.Context, h Handler, req Request) Answer {
 
 // ErrorCode is the socket's code for an error of the daemon.
 func ErrorCode(err error) string {
-	for _, e := range []error{daemon.ErrAlreadyPaired, daemon.ErrInvalid, daemon.ErrUnknownDevice, daemon.ErrNotPaired,
-		daemon.ErrFingerprint, daemon.ErrStore} {
+	for _, e := range []error{daemon.ErrAlreadyPaired, daemon.ErrInvalid, daemon.ErrNotPaired, daemon.ErrStore,
+		daemon.ErrUnreachable, daemon.ErrRateLimited} {
 		if errors.Is(err, e) {
 			return e.Error()
 		}

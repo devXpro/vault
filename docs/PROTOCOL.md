@@ -54,7 +54,7 @@ vault/
 ├── go.mod  go.sum  vendor/           # github.com/devXpro/vault; requires github.com/devXpro/family-hub (pkg/contract)
 ├── cmd/
 │   ├── vault/main.go                 # the hub module (the only binary in the Docker image)
-│   └── vaultd/main.go                # the receiver daemon: run | pair | status | trust-device | unpair | forget
+│   └── vaultd/main.go                # the receiver daemon: run | pair | status | unpair | forget
 ├── internal/
 │   ├── wire/                         # shared: receiver API types, request signing, ids (§8)
 │   ├── origin/                       # shared: site text → origins, default alias, matching, page origin (§4.4)
@@ -882,74 +882,101 @@ The request in flight ends as `failed` (`receiver_revoked`) and its envelope, if
 
 | Mode | Where | Keeps | Restart |
 |---|---|---|---|
-| `keychain` | the Mac, under the owner's macOS user (R3), as a LaunchAgent | one generic-password Keychain item: `{hub, issuer, name, rcv, cap, identity key (PKCS#8), pinned device keys}`; a non-secret `config.json` says which item | loads the item, goes on |
-| `memory` | the server (stage 4), or tests | everything in memory; on disk only `{hub, issuer, name, rcv, backends}` (`state.json`) and the ticket (file `0600`) | re-pair at once (§8.7) |
+| `keychain` | the Mac, under the owner's macOS user (R3): a child process of the Paseo plugin (`run --parent-watch`) or a LaunchAgent | one generic-password Keychain item: `{hub, issuer, name, rcv, cap, identity key (PKCS#8), the pinned device key}`; a non-secret `config.json` says which item, and keeps the last hub after an unpair | loads the item, goes on |
+| `memory` | the server (stage 4), or tests | everything in memory; on disk only `{hub, issuer, name, rcv, backends, the pinned device key}` (`state.json`, public data) and the ticket (file `0600`) | re-pair at once (§8.7); the re-pair answer's `device` (the phone that approved it) replaces the pin, none keeps it |
 
-`hub` is the address typed at pairing (it only reaches the hub); `issuer` is what the pair answer named, the string
-statements and envelopes are bound to (§3).
+`hub` is the address typed at pairing (it only reaches the hub); `issuer` is what `pair_start` and the paired answer
+named, the string statements and envelopes are bound to (§3). The pinned device key is the signing key of the phone
+that approved the pairing (pairing v2, D7); a pairing made by `vaultd` v1.0 keeps the keys its first logins pinned.
 
 The Keychain item (service `vaultd`, account `<hub host>/<name>/<receiver id>`; `config.json` names it, and a config
 from before names `<hub host>/<name>`) is created through Security.framework (cgo) with an access list whose only
 trusted application is the `vaultd` binary, so another program of the same user gets the system's prompt, not the
 data. `vaultd` never adopts an item (SR2 M3): a new pairing deletes whatever sits under its account (nobody knows the
 receiver id before vault's answer) and adds its own item, then checks that its access list names `vaultd` alone; it
-refuses to load or update an item whose access list lets any application decrypt without a prompt. `vaultd` MUST be
-signed with a stable identity (Developer ID) and the hardened runtime (`make sign`) so that an update keeps access
-and nothing gets into the one program the item trusts (THREATS 4.19); an ad-hoc build asks again after every update.
-Hardening for later: a Secure Enclave identity key (needs a signed, entitled build).
+refuses to load or update an item whose access list lets any application decrypt without a prompt. A build signed
+with a stable identity (Developer ID, `make sign`) keeps access across updates; the build the plugin makes on the Mac
+is signed ad hoc, so macOS asks once after every rebuild ("Always Allow"; a Deny shows as `last_error:
+keychain_denied`) (THREATS 4.19). Hardening for later: a Secure Enclave identity key (needs a signed, entitled build).
 
 Nothing else of `vaultd` is written to disk: no envelopes, no short-lived keys, no values, no logs with values.
 
 ### 9.2 Command line
 
-- `vaultd pair --hub https://hub.example.com --name mac [--mode keychain|memory] [--backend paseo]
-  [--device <fingerprint>]... [CODE]`: the code is
-  an optional argument (flags may come before or after it); without it the code is read from the terminal. A code in
-  argv shows in `ps` and the shell history, but it is single use and lives 10 minutes. Pairs, stores, prints the key
-  fingerprint to compare with the phone's trust step. When a daemon runs, the pairing goes through its control socket.
-  `--device` (up to 4) names the phones that approve logins by the fingerprint their app shows: the first envelope then
-  pins its device only when it is one of them (§9.5, L3).
-- `vaultd run [--backend paseo] [--paseo http://127.0.0.1:6767]`: the daemon. In memory mode: `--state <dir>` for the
-  ticket file; the first start reads `VAULTD_HUB`, `VAULTD_NAME` and `VAULTD_PAIR_CODE` from the environment (removed
-  at once; stage 4: a sealed setup field of the browser module); later starts re-pair, without any wait.
-- `vaultd status`: asks the running daemon over the control socket; prints state, name, hub, fingerprint, online,
-  the pinned device fingerprints (those pinned on first use and not confirmed marked), the expected ones, a refused
-  device fingerprint (§9.5) with a warning when other devices are pinned, and the last error code.
-- `vaultd trust-device [--replace] <fingerprint>`: pins the device key an envelope was refused for (§9.5 step 3), next
-  to the pinned ones, or, with `--replace`, in place of them all; or confirms a device pinned on first use. Only a
-  fingerprint `vaultd` has seen is accepted; spacing, dashes and case do not matter.
-- `vaultd forget-device <fingerprint>`: removes a pinned device; with none left, the next envelope pins again.
-- `vaultd unpair`: calls `unpair`, deletes the Keychain item or the state files. `vaultd forget` does that without
-  telling vault (vault keeps the receiver until it is revoked on the screen).
+- `vaultd pair --hub https://hub.example.com`: pairing v2 (§8.3). A new identity key, in memory until the pairing
+  ends; `pair_start` with the suggested name (the computer's name: `os.Hostname()` without `.local`, lower case,
+  every other character as `-`, cut to 32; `mac` when that is no name) and the backends; then the terminal shows the
+  code (the key's fingerprint, `ABCD EFGH IJKL MNOP`) and the same 16 characters as a QR code, and `pair_wait` runs
+  until the phone approves (paired), denies (`pair_denied`) or the code lapses (`pair_expired`). Ctrl-C cancels. The
+  code is never typed on the Mac. When a daemon runs, the pairing runs in it through its control socket; otherwise in
+  this process (keychain mode). A restart during a pairing loses it (back to unpaired).
+- `vaultd run [--parent-watch] [--backend paseo] [--paseo http://127.0.0.1:6767]`: the daemon. `--parent-watch`
+  (child mode, the Paseo plugin): it exits cleanly when its stdin reaches its end, so it never outlives the plugin
+  holding the pipe. In memory mode: `--state <dir>` for the state and the ticket; the first start pairs with the hub in
+  `VAULTD_HUB` and writes the code to its log and its status (stage 4: the browser module shows it); later starts
+  re-pair with the ticket, without any wait.
+- `vaultd status`: asks the running daemon over the control socket and prints its status (below).
+- `vaultd unpair`: calls `unpair`, deletes the Keychain item or the state files; the hub stays in `config.json` for the
+  next pairing. `vaultd forget` does that without telling vault (vault keeps the receiver until it is revoked on the
+  screen).
 
-Control socket (for the plugin and `vaultd status`): a Unix socket `~/Library/Application Support/vaultd/control.sock`
-(directory `0700`, socket `0600`), one JSON object per line each way:
+Control socket (for the plugin and `vaultd status`): a Unix socket `<dir>/control.sock` (default
+`~/Library/Application Support/vaultd`; directory `0700`, socket `0600`), one JSON object per line each way:
 
 | Request | Answer |
 |---|---|
-| `{"op":"status"}` | `{"state","mode","name","hub","fingerprint","online","device_fingerprints","unconfirmed_devices","expected_devices"?,"refused_device","pins_suspect"?,"last_error","version","recent"}`; `unconfirmed_devices` are pinned on first use and not confirmed, `expected_devices` the phones named at pairing while none is pinned, `pins_suspect` says a device was refused while others are pinned; `refused_device` is the fingerprint of a device key an envelope was refused for (§9.5); `recent` the last 10 fills (request id, outcome, time) |
-| `{"op":"pair","hub","name","code","devices"?}` | the status after pairing, or `{"error":"<code>"}` (`name_taken`, `denied`, `rate_limited`, `unreachable`, `already_paired`, `invalid`, `fingerprint_mismatch`, `store`) |
-| `{"op":"trust_device","fingerprint","replace"?}` | the status, or `{"error":"unknown_device"}` |
-| `{"op":"forget_device","fingerprint"}` | the status, or `{"error":"unknown_device"}` |
+| `{"op":"status"}` | the status (below) |
+| `{"op":"pair","hub"}` | `{}`: the pairing started (the status shows it); a second `pair` while one runs answers `{}` and keeps it. Or `{"error":"<code>"}`: `invalid` (the hub address, or vault's answer), `unreachable` (also a vault older than v1.1), `already_paired`, `rate_limited`, `store` |
+| `{"op":"pair_cancel"}` | `{}`; the pairing in progress, if any, ends (state `unpaired`, no error) |
 | `{"op":"target","target","label"}` | the status, or `{"error":"invalid"}`: records that the Paseo agent the target names made it with `vault_target`, for 30 minutes, with the agent's title as `label` (§9.6, §10) |
-| `{"op":"unpair"}` | the status |
+| `{"op":"unpair"}` | the status (a pairing in progress is cancelled too) |
 | `{"op":"forget"}` | the status; local only |
 
-Other error codes: `not_paired`, `unknown_op`.
+Other error codes: `not_paired`, `unknown_op` (also for `trust_device` and `forget_device`, gone with pairing v2).
 
-Nothing secret ever crosses the socket in an answer.
+The status, the plugin's only view of `vaultd` (nothing secret):
+
+```json
+{
+  "state": "unpaired | pairing | paired | repairing | revoked",
+  "mode": "keychain | memory",
+  "version": "v1.1.0",
+  "hub": "https://hub.example.com",
+  "name": "macbook-pro",
+  "fingerprint": "ABCD EFGH IJKL MNOP",
+  "online": true,
+  "pairing": {"code": "ABCD EFGH IJKL MNOP", "qr_png": "<base64 PNG>", "expires_at": 1765480120, "phase": "scan | confirm"},
+  "last_error": "",
+  "recent": [{"req": "lr_…", "outcome": "done", "at": 1765480000, "alias": "fakebank"}]
+}
+```
+
+- `hub`: the current pairing's (or the pairing in progress), else the last one used (`config.json`); `""` when never
+  set. `name` and `fingerprint`: the pairing's; while pairing, the suggested name (then the one vault gave, once the
+  code is entered) and the pending key's fingerprint; `""` when unpaired.
+- `pairing`: only in state `pairing`. `code` is the pending identity key's fingerprint; `qr_png` a PNG (base64) of a
+  QR code of exactly its 16 characters without spaces (error correction M, a quiet zone of 4 modules, 8 pixels per
+  module; drawn by `rsc.io/qr`, vendored); `phase` is `scan` until a person entered the code, then `confirm` while the
+  phone asks them.
+- `last_error`: `store`, `keychain_denied` (macOS refused the Keychain), `device_changed` (§9.5), `revoked`,
+  `unreachable`, `rate_limited`, `paseo_unavailable` (the last fill found Paseo down), `pair_expired`, `pair_denied`,
+  `pair_invalid` (vault's paired answer did not check out), `poll_superseded` (§8.5); `""` for none. A working poll
+  clears the passing ones; `device_changed` stays until the next pairing, `paseo_unavailable` until a fill reaches
+  Paseo again.
+- `recent`: the last 10 fills: request id, outcome, time, and `alias`, the record's alias the opened envelope named
+  (or its site's host; `""` when it did not open).
 
 ### 9.3 States
 
 ```
-unpaired ──pair──▶ paired/idle ◀──────────────────────────────┐
-                     │ key_needed                              │
-                     ▼                                         │
-                   keyed(req) ──envelope──▶ filling(req) ──report┘
-                     │ cancel / not_after                      
-                     └──────────────▶ paired/idle
-paired ──network error──▶ backoff (1, 2, 4 … 60 s, honouring Retry-After) ──▶ paired
-any ──revoked / denied re-pair──▶ revoked (stops; `vaultd pair` again)
+unpaired ──pair──▶ pairing ──approved──▶ paired/idle ◀────────────────────────┐
+   ▲                  │ denied / lapsed / cancel                   key_needed │
+   └──────────────────┘                                                ▼      │
+                                         keyed(req) ──envelope──▶ filling(req) ──report┘
+                                           │ cancel / not_after
+                                           └──────────────▶ paired/idle
+paired ──network error──▶ backoff (1, 2, 4 … 60 s); 429 ──▶ pause (Retry-After, at least 2 s, doubling to 30 s) ──▶ paired
+any ──revoked / denied re-pair──▶ revoked (stops; pair again)
 memory mode start ──▶ repairing ──approved──▶ paired
 ```
 
@@ -957,10 +984,22 @@ Several requests may be keyed at once (each with its own key); fills run one at 
 
 ### 9.4 The pull loop
 
-Loop: `poll` with `wait` 25 (the client waits up to 45 s) → handle events in order → poll again at once. `key_needed`:
-make and publish a key (once per request and round; on a network failure retry with the **same** key). `envelope`:
-open and fill (§9.5–9.6), then `report`, retried with backoff for 60 s; a repeated `envelope` event repeats the
-report, never the fill. `cancel`: destroy the key. A key past its `not_after` is destroyed by a timer.
+Loop: `poll` with `wait` 25 (the client waits up to 45 s) → handle events in order → poll again. `key_needed`: make
+and publish a key (once per request and round; on a network failure retry with the **same** key). `envelope`: open and
+fill (§9.5–9.6), then `report`, retried with backoff for 60 s; a repeated `envelope` event repeats the report, never
+the fill. `cancel`: destroy the key. A key past its `not_after` is destroyed by a timer.
+
+Calm polling (the hub allows a module's public sub-path 30 calls a minute per address, burst 10):
+
+- Never two polls in flight. After a poll that brought events, the next one starts at least 1 s later.
+- vault repeats a request's `envelope` on every poll until its report (§8.5). When every event of an answer is an
+  envelope `vaultd` is still filling or reporting, it waits for the fill to end (at most 3 s at a time) instead of
+  polling again at once. Polling at once was the cause of the 429s seen live right after a fill: each poll came back
+  at once with the same envelope, a few seconds of a Paseo fill spent the burst.
+- All of `vaultd`'s calls together (polls, keys, reports, pairing, re-pair, unpair) share one limiter: a burst of 8,
+  then one every 3 s, and never more than 19 in any minute.
+- A 429 holds every call for its `Retry-After`, at least 2 s; the poll loop's own pause starts at 2 s and doubles up
+  to 30 s, with up to a quarter more at random.
 
 ### 9.5 Opening an envelope
 
@@ -968,17 +1007,14 @@ report, never the fill. `cancel`: destroy the key. A key past its `not_after` is
 2. `confirm.OpenEnvelope(priv, value, hub, "vault", rcv, "vault:"+req)`, with `hub` the pairing's issuer. The HPKE
    info binds hub, module, receiver id, key id and the confirm item id, so an envelope made for another request,
    receiver, hub or key does not open. Destroy the private key immediately after, whatever the result.
-3. Check the device signature inside the envelope (H11; `OpenEnvelope` verifies it against `device_pub`). The first
-   envelope after pairing pins the device signing key: only a phone named at pairing (`--device`, the plugin's Phone
-   fingerprint) when there is one, else whatever device signed it (TOFU on the receiver's side, shown as **unconfirmed**
-   in `vaultd status` and the plugin until the person confirms its fingerprint against the app). Later envelopes MUST
-   be signed by a pinned key, else `envelope_invalid` (detail `device_unpinned`) and nothing is filled. `vaultd` then
-   remembers (in memory) the fingerprint of the refused device key and shows it in `vaultd status` and the plugin,
-   marked suspect when other devices are pinned (the first pin may have been a forged envelope, L3): the person
-   compares it with the fingerprint the phone's app shows and runs `vaultd trust-device [--replace] <fingerprint>` (or
-   the plugin's Replace or Add, after typing its first four characters); Replace keeps only that device. A pinned
-   device can be forgotten (`forget-device`). The pinned set is kept with the pairing (Keychain item; memory mode: lost
-   on restart, pinned again by the first envelope after the re-pair).
+3. Check the device signature inside the envelope (H11; `OpenEnvelope` verifies it against `device_pub`). The key
+   MUST be the device key pinned at pairing: the phone that approved it (pairing v2, D7). Any other key, and any
+   envelope while none is pinned, is refused: `envelope_invalid` with detail `device_changed`, nothing is filled, and
+   the status shows `last_error: device_changed` until the next pairing. A new phone or a reset of its keys means
+   pairing again; there is no pinning on first use and no way to add or confirm a device by its fingerprint
+   (`trust-device` and `forget-device` are gone). Residual (D7): a hub compromised during the pairing could slip its
+   own key into the paired answer; the real phone is then refused, visibly, and no password moves without a phone's
+   approval of a login.
 4. Parse the context (§7.2): `v` is 1; `req` is the request this key was made for; `rcv` is our id; `exp` is in the
    future; `target`'s prefix is a backend we run and the backend accepts its syntax. The target is taken **only** from
    this signed context, never from an event or from vault's text.
@@ -1161,10 +1197,11 @@ outcome the field is ignored. A receiver that sends none (a v1.0 `vaultd`) gets 
 
 ### 9.8 Logs
 
-`vaultd` logs to stderr (launchd sends it to a file under `~/Library/Logs/vaultd/`). INFO: state changes, request
-ids, outcome codes, kids, fingerprints. Never: values, the capability, the ticket, pairing codes, private keys,
-envelope bytes, file contents, page URLs or origins, the function text of a fill. DEBUG adds step names and timings,
-under the same rule. vault logs the same way (request ids, receiver ids, outcome codes; no aliases or sites at INFO).
+`vaultd` logs to stderr (the plugin or launchd keeps it in a file under `~/Library/Logs/vaultd/`). INFO: state
+changes, request ids, outcome codes, kids, fingerprints, and the pairing code (pairing v2: the public fingerprint of
+the pending identity key, which memory mode can only show there). Never: values, the capability, the ticket, private
+keys, envelope bytes, file contents, page URLs or origins, the function text of a fill. DEBUG adds step names and
+timings, under the same rule. vault logs the same way (request ids, receiver ids, outcome codes; no aliases or sites at INFO).
 
 ## 10. Paseo plugin
 

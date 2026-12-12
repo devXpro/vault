@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 )
@@ -36,14 +35,10 @@ type Pairing struct {
 	Backends []string `json:"backends"`
 	// Identity is the identity key, PKCS#8 DER in base64 (keychain mode; memory mode keeps the key in Key only).
 	Identity string `json:"identity,omitempty"`
-	// Devices are the pinned device signing keys (base64url of the 65-byte point).
+	// Devices are the pinned device signing keys (base64url of the 65-byte point): the one phone that approved the
+	// pairing (pairing v2, D7). A pairing made by vaultd v1.0 may hold more, each pinned by a first login; they keep
+	// working. Envelopes signed by any other key are refused (device_changed).
 	Devices []string `json:"devices,omitempty"`
-	// Unconfirmed are the pinned device keys the first envelope pinned on its own (TOFU) and the person has not
-	// confirmed against the app yet (vaultd trust-device with their fingerprint).
-	Unconfirmed []string `json:"unconfirmed,omitempty"`
-	// Expect are the normalised fingerprints of the phones the person named at pairing: the first envelope pins its
-	// device only when it is one of them (no TOFU of an unknown device, SR2 L3).
-	Expect []string `json:"expect,omitempty"`
 	// Ticket is the re-pair ticket (memory mode).
 	Ticket string `json:"ticket,omitempty"`
 
@@ -108,24 +103,6 @@ func (p *Pairing) Pinned(dev []byte) bool {
 	return slices.Contains(p.Devices, confirm.Encode(dev))
 }
 
-// Pin adds a device signing key.
-func (p *Pairing) Pin(dev []byte) {
-	if !p.Pinned(dev) {
-		p.Devices = append(p.Devices, confirm.Encode(dev))
-	}
-}
-
-// DeviceFingerprints are the fingerprints of the pinned device keys.
-func (p *Pairing) DeviceFingerprints() []string {
-	out := make([]string, 0, len(p.Devices))
-	for _, d := range p.Devices {
-		if b, err := confirm.DecodeKey(d); err == nil {
-			out = append(out, confirm.Fingerprint(b))
-		}
-	}
-	return out
-}
-
 // Store keeps one pairing.
 type Store interface {
 	// Mode is wire.ModeKeychain or wire.ModeMemory.
@@ -134,8 +111,12 @@ type Store interface {
 	Load() (*Pairing, error)
 	// Save keeps p, replacing what was there.
 	Save(p *Pairing) error
-	// Delete forgets the pairing.
+	// Delete forgets the pairing; the hub it used stays known (LastHub).
 	Delete() error
+	// LastHub is the hub of the current pairing, or of the last one made, started or forgotten; "" when never set.
+	LastHub() string
+	// KeepHub records hub as the last one used (a pairing was started with it), without touching a pairing.
+	KeepHub(hub string) error
 }
 
 // writeFile writes data to path atomically with mode 0600: a new file in the same directory, synced, renamed over.
@@ -191,32 +172,4 @@ func readJSON(path string, v any) error {
 		return err
 	}
 	return json.Unmarshal(data, v)
-}
-
-// Unpin removes a pinned device key by its fingerprint (as NormFP compares); false when none has it.
-func (p *Pairing) Unpin(fp string) bool {
-	n := len(p.Devices)
-	match := func(d string) bool {
-		b, err := confirm.DecodeKey(d)
-		return err == nil && NormFP(confirm.Fingerprint(b)) == NormFP(fp)
-	}
-	p.Devices = slices.DeleteFunc(p.Devices, match)
-	p.Unconfirmed = slices.DeleteFunc(p.Unconfirmed, match)
-	return len(p.Devices) != n
-}
-
-// UnconfirmedFingerprints are the fingerprints of the device keys pinned on first use and not confirmed yet.
-func (p *Pairing) UnconfirmedFingerprints() []string {
-	out := []string{}
-	for _, d := range p.Unconfirmed {
-		if b, err := confirm.DecodeKey(d); err == nil {
-			out = append(out, confirm.Fingerprint(b))
-		}
-	}
-	return out
-}
-
-// NormFP is a fingerprint as compared: upper case, without spaces and dashes.
-func NormFP(s string) string {
-	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(s))
 }
