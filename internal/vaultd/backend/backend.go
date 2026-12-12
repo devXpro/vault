@@ -22,6 +22,13 @@ const (
 	BackendUnavailable Outcome = "backend_unavailable"
 	Timeout            Outcome = "timeout"
 	EnvelopeInvalid    Outcome = "envelope_invalid"
+	// NotAccepted: the form did not take the values (a filled field was empty again right after the fill, or the
+	// submit control stayed disabled), so nothing was sent.
+	NotAccepted Outcome = "not_accepted"
+	// LoginRejected: a login-only step was sent and the site did not go on to a password step.
+	LoginRejected Outcome = "login_rejected"
+	// LoginSent: a login-only step was sent and the site moved on without asking for a password or a code.
+	LoginSent Outcome = "login_sent"
 )
 
 // MaxFill is the longest a fill may take.
@@ -55,8 +62,8 @@ type FillRequest struct {
 type FillResult struct {
 	Outcome Outcome
 	Detail  string // a short code (^[a-z_]{1,32}$) for logs and the report
-	// Tab (done and needs_code only) is the backend's own tab where the site's session now continues, handed to the
-	// agent after its login tab was closed (a Paseo browserId, wire.TabSyntax); "" when there is none.
+	// Tab (done, needs_code and login_sent only) is the backend's own tab where the site's session now continues,
+	// handed to the agent after its login tab was closed (a Paseo browserId, wire.TabSyntax); "" when there is none.
 	Tab string
 }
 

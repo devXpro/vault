@@ -75,6 +75,12 @@ const (
 	OutcomeBackendUnavailable = "backend_unavailable"
 	OutcomeTimeout            = "timeout"
 	OutcomeEnvelopeInvalid    = "envelope_invalid"
+	// v1.1.1: the form did not take the values, so nothing was sent.
+	OutcomeNotAccepted = "not_accepted"
+	// v1.1.1: a login-only step was sent and the site did not go on to a password step; no password was sent.
+	OutcomeLoginRejected = "login_rejected"
+	// v1.1.1: a login-only step was sent and the site moved on without asking for a password or a code.
+	OutcomeLoginSent = "login_sent"
 )
 
 // Limits.
@@ -182,8 +188,9 @@ type Report struct {
 	Req     string `json:"req"`
 	Outcome string `json:"outcome"`
 	Detail  string `json:"detail,omitempty"`
-	// Tab (v1.1, done and needs_code only) is the receiver's own tab where the site's session now continues, handed to
-	// the agent (TabSyntax), e.g. a Paseo browserId; vault passes it to the assistant in vault_wait.
+	// Tab (v1.1, done and needs_code only; v1.1.1 also login_sent) is the receiver's own tab where the site's session
+	// now continues, handed to the agent (TabSyntax), e.g. a Paseo browserId; vault passes it to the assistant in
+	// vault_wait.
 	Tab string `json:"tab,omitempty"`
 }
 
