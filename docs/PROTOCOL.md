@@ -1184,8 +1184,8 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
    `button[type=submit]`, `input[type=submit]`, `input[type=image]` or `button` without a type; else, in a form without
    one, its single visible `button`, `input[type=button]` or `[role=button]`; else `requestSubmit()` on the form; with
    no form, the nearest ancestor's submit control (all 5 levels are searched for one first), else its single visible
-   button. In the last two rules a control inside the field's own wrapper (its parent element) or inside a `label`
-   holding it, one with `aria-pressed`, or one whose `aria-controls` names the field never counts (a show-password
+   button. In the last two rules a control inside the field's own wrapper (its parent element, when that is not the
+   form or the body and holds no other shown input) or inside a `label` holding it, one with `aria-pressed`, or one whose `aria-controls` names the field never counts (a show-password
    toggle; SR4 M1), and a form whose only button is such a control is sent with `requestSubmit()`. Clicking a
    `type=button` (inside a form or not) hands the submission to the page's own script: where it sends the values cannot
    be checked (a page that calls the native `form.submit()` of a GET form puts them in the URL; step 9's URL check
@@ -1266,10 +1266,10 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
    `input[type=password]` (hidden and disabled ones included) and every hidden input whose name, id or autocomplete says
    password. Then:
    - **the URL check** (SR4 L2), before any hand-over: `vaultd` reads its tab's URL from `browser_list_tabs` (what
-     the agent would see) and compares it, in Go, with the login and the password it holds until `Fill` returns: as
-     is, and after percent-decoding the URL once with `+` read as a space and once without (so a raw value,
-     `url.QueryEscape`, `url.PathEscape`, a browser's form encoding and either hex case all match); a login shorter
-     than 4 characters is not compared. A match: `vaultd`'s tab is closed, nothing is handed over and the outcome is
+     the agent would see) and compares it, in Go, with the password it holds until `Fill` returns: as is, and after
+     percent-decoding the URL once with `+` read as a space and once without (so a raw value, `url.QueryEscape`,
+     `url.PathEscape`, a browser's form encoding and either hex case all match). The login is not compared: many sites
+     put it in their next step's URL (a "check your e-mail" page) and show it on the page anyway. A match: `vaultd`'s tab is closed, nothing is handed over and the outcome is
      `no_login_form`, detail `form_method` (the page sent the values by GET with its own script). A URL it cannot read
      (the call failed, the tab is not listed): nothing is handed over, as when `clear.js` could not run, and the
      outcome stands. Nothing of the URL or the values is logged;
@@ -1323,7 +1323,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1) | no | closed | `login_rejected` |
 | `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), the submit control stayed disabled (`button_disabled`), the click hit a show-password toggle (`wrong_control`), or the browser found the form invalid (`form_invalid`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
-| `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the login or the password, §9.6 step 9: the tab is closed) | no, or by the page's own GET | closed | `no_login_form` |
+| `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
 | `backend_unavailable` | Paseo (or the browser module) did not answer, could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved) | maybe | closed | `failed` |

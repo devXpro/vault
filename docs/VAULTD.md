@@ -140,7 +140,7 @@ the same page asking for nothing; at the end of a watch that never saw the page 
 The outcomes it can end with: `done` (only when a password went out), `needs_code`, `login_sent` (the login went
 out and the site asks for nothing more: an e-mail link, an app), `rejected`, `login_rejected`, `not_accepted` (the form
 did not take the values; nothing sent), and the failures of §9.7. After `done`, `needs_code` and `login_sent` the agent
-gets `vaultd`'s tab, unless its URL carries the login or the password (then the tab is closed and the outcome is
+gets `vaultd`'s tab, unless its URL carries the password (then the tab is closed and the outcome is
 `no_login_form`/`form_method`) or cannot be read (closed, the outcome stands). The page functions strip every `data-*`
 attribute of the fields they fill when they empty them, so a page's own scripts that read their `data-*` (a mask helper,
 unobtrusive validation) may fail in the handed-over tab.
