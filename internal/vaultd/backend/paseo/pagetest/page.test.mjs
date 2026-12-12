@@ -21,7 +21,8 @@ import { chromium } from 'playwright-core';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const js = (name) => fs.readFileSync(path.join(here, '..', 'js', name), 'utf8');
-const SRC = { arm: js('arm.js'), probe: js('probe.js'), clear: js('clear.js'), read: js('read.js') };
+const SRC = { arm: js('arm.js'), open: js('open.js'), probe: js('probe.js'), clear: js('clear.js'), read: js('read.js') };
+const WORDS = JSON.parse(js('words.json')); // CFG.w of open.js and arm.js, as vaultd passes it
 
 const LOGIN = 'alice@example.com';
 const PASSWORD = 'FAKE-pass-FXV-0001';
@@ -250,7 +251,63 @@ const pages = {
     TextDecoder.prototype.decode = function (b) { const s = real.call(this, b);
       localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };</script>`),
   '/hook-await': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>${AWAIT_HOOK}</script>`),
+  // v1.1.4, a pop-up login site: a header search form (the first visible text field, which the old fallback filled)
+  // and a login control whose text sits in a child span; a click renders the login form 300 ms later, posting to "/".
+  '/popup': () => page(`<header>${SEARCH}<div class="login guest" id="auth" data-action="authblock">
+    <span class="open icon-auth">Авторизация</span></div></header><main>${FILLER}</main><div id="modal"></div>
+    <script>${WATCH}
+    document.getElementById('auth').addEventListener('click', () => setTimeout(() => {
+      document.getElementById('modal').innerHTML = '<form method="post" action="/"><input name="login_name">' +
+        '<input name="login_password" type="password"><button type="submit">войти</button></form>'; }, 300));
+    </script>`),
+  // Two visible login controls, a header and a footer "Войти".
+  '/two-triggers': () => page(`<header>${SEARCH}<a href="#" class="btn">Войти</a></header><main>${FILLER}</main>
+    <footer><p>Example site, all rights reserved.</p><a href="#">Войти</a></footer><script>${WATCH}</script>`),
+  // A search form and nothing to log in with.
+  '/search-only': () => page(`<header>${SEARCH}</header><main>${FILLER}</main><script>${WATCH}</script>`),
+  // Stop words around one real login control: a log-out link and a sign-up link that carry login words in their
+  // attributes, a social button, a password reminder, and one "Zaloguj się".
+  '/stops': () => page(`<header>${SEARCH}<nav><a class="user-login" href="/wyloguj">Wyloguj</a>
+    <a href="/logowanie/rejestracja">Zarejestruj</a><button type="button" class="auth-google">Kontynuuj z Google</button>
+    <a href="/login/przypomnij">Nie pamiętasz hasła?</a><button type="button" id="go">Zaloguj się</button></nav></header>
+    <main>${FILLER}</main><div id="modal"></div><script>${WATCH}${OPENS('go')}</script>`),
+  // A login control known only by its class: an icon button with an empty aria-label.
+  '/icon': () => page(`<header>${SEARCH}<button class="header-login" id="go" aria-label=""><svg width="16" height="16">
+    <circle cx="8" cy="8" r="6"></circle></svg></button></header><main>${FILLER}</main><div id="modal"></div>
+    <script>${WATCH}${OPENS('go')}</script>`),
+  // A "Log in" link to another origin (never followed: it is no candidate).
+  '/offsite-link': () => page(`<header>${SEARCH}<a href="https://other.example/login">Log in</a></header>
+    <main>${FILLER}</main><script>${WATCH}</script>`),
+  // One login link whose text is the query parameter t.
+  '/lang': (u) => page(`<header>${SEARCH}<a href="#" id="go">${u.searchParams.get('t')}</a></header>
+    <main>${FILLER}</main><div id="modal"></div><script>${WATCH}${OPENS('go')}</script>`),
+  // A bank-like one-field step whose field carries no login word (B step 4), next to a header search form.
+  '/one-field': () => page(`<header>${SEARCH}</header><form action="/submit" method="post">
+    <input name="cn" inputmode="numeric" maxlength="8"><button type="submit">Dalej</button></form><script>${WATCH}</script>`),
+  // A marketplace-like login: autocomplete "username webauthn" and a password, a search form above.
+  '/market': () => page(`<header><form action="/listing" role="search"><input name="string" placeholder="czego szukasz?">
+    <button type="submit">Szukaj</button></form></header><form action="/submit" method="post">
+    <input name="login" autocomplete="username webauthn" placeholder="login lub e-mail">
+    <input name="password" type="password"><button type="submit">zaloguj się</button></form>`),
 };
+
+// v1.1.4 pages: a pop-up login site's header search form, filler text, and a watcher that records every event on the search box
+// and every click on the page in sessionStorage (it survives the login form's navigation), with the search box's value
+// at each submit.
+const SEARCH = '<form id="sf" action="/search" method="get"><input name="story" placeholder="Что ищем?">' +
+  '<button type="submit">Найти</button></form>';
+const FILLER = '<p>Films and series: new releases every day, the catalogue, top lists and reviews.</p>';
+const WATCH = `(() => { const s = document.querySelector('input[name=story]');
+  const log = (k, v) => { const a = JSON.parse(sessionStorage.getItem(k) || '[]'); a.push(v);
+    sessionStorage.setItem(k, JSON.stringify(a)); };
+  ['focus', 'mousedown', 'click', 'keydown', 'paste', 'beforeinput', 'input', 'change'].forEach((t) =>
+    s.addEventListener(t, () => log('search', t)));
+  document.addEventListener('click', (e) => log('clicks', e.target.id || e.target.className || e.target.tagName), true);
+  document.addEventListener('submit', () => log('searchAtSubmit', s.value), true); })();`;
+// A click on #id renders a login form (login + password, POST /submit) 300 ms later.
+const OPENS = (id) => `document.getElementById('${id}').addEventListener('click', () => setTimeout(() => {
+  document.getElementById('modal').innerHTML = '<form method="post" action="/submit"><input name="u">' +
+    '<input name="p" type="password"><button type="submit">Sign in</button></form>'; }, 300));`;
 
 // A show-password toggle (#eye) that flips the password field's type at once.
 const TOGGLE = `document.getElementById('eye').addEventListener('click', () => {
@@ -286,12 +343,12 @@ const body = (req) => new Promise((res) => {
 
 const site = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
-  if (pages[u.pathname]) {
-    res.setHeader('Content-Type', 'text/html');
-    res.end(pages[u.pathname]());
+  if (pages[u.pathname] && req.method === 'GET') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8'); // the v1.1.4 pages carry Cyrillic and Polish
+    res.end(pages[u.pathname](u));
     return;
   }
-  if (u.pathname === '/submit' || u.pathname === '/api/login') {
+  if (u.pathname === '/submit' || u.pathname === '/api/login' || (u.pathname === '/' && req.method === 'POST')) {
     got.site.push(u.search + (await body(req)));
     res.setHeader('Content-Type', 'text/html');
     res.end(page('<p>Welcome</p>'));
@@ -374,7 +431,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the arm answer, the slot and whether the drop file held a password.
 async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', between, dropPassword }) {
   const key = crypto.randomBytes(32);
-  const cfg = { o: [SITE], k: key.toString('base64'), r, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark };
+  const cfg = { o: [SITE], k: key.toString('base64'), r, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
+    w: WORDS };
   const armed = await run(p, SRC.arm, cfg, selector);
   let slot = null;
   let dropHadPassword = false;
@@ -1110,4 +1168,205 @@ test('v1.1.3: the pre-submit gap is randomised (two fills differ, both ~0.5-1.0 
   }
   assert.notEqual(gaps[0], gaps[1], 'the pre-submit gap is not fixed');
   for (const g of gaps) assert.ok(g >= 500 && g <= 1100, `gap ${g} ms out of ~0.5-1.0 s`);
+});
+
+// v1.1.4: vaultd's login opener (js/open.js) and the shared field rule (search fields are never a login field).
+const opener = (p, c, o = [SITE]) => run(p, SRC.open, { o, w: WORDS, c });
+const session = (p, k) => p.evaluate((key) => JSON.parse(sessionStorage.getItem(key) || '[]'), k);
+// Polls the opener (c false) every 100 ms until "ready" or ms pass, as vaultd's ensureForm does; the last answer.
+async function openerUntilReady(p, ms = 3000) {
+  let last = null;
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
+    last = await opener(p, false).catch(() => null);
+    if (last === 'ready') break;
+  }
+  return last;
+}
+// The opener's readiness and arm.js's field rule agree: "ready" iff arm finds a field (it answers no_fields otherwise).
+async function parity(p, where) {
+  const ready = (await opener(p, false)) === 'ready';
+  const armed = await run(p, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r: 1,
+    s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, 'body');
+  assert.equal(ready, armed !== 'no_fields', `${where}: opener ready=${ready}, arm ${armed}`);
+}
+
+test('v1.1.4: open.js and arm.js carry the same field rule, word for word', () => {
+  const block = (src) => {
+    const a = src.indexOf('// ---- BEGIN shared field rule');
+    const b = src.indexOf('// ---- END shared field rule ----');
+    assert.ok(a > 0 && b > a, 'markers present');
+    return src.slice(a, b);
+  };
+  assert.equal(block(SRC.open), block(SRC.arm));
+  assert.ok(SRC.open.includes("vaultd's login opener"), 'the phrase the fake Paseo matches');
+  assert.ok(SRC.arm.includes("vaultd's fill function"));
+  assert.ok(!/\.value\b|getValue|setValue|files/.test(SRC.open), 'the opener reads and writes no field value');
+});
+
+test('v1.1.4: the word lists compile with flags iu and cover the labels they must', () => {
+  const rx = {};
+  for (const k of ['triggerText', 'triggerAttr', 'stop', 'loginField', 'searchField']) rx[k] = new RegExp(WORDS[k], 'iu');
+  assert.ok(WORDS._source.includes('Apache-2.0'));
+  const yes = (k, list) => list.forEach((s) => assert.ok(rx[k].test(s), `${k} should match "${s}"`));
+  const no = (k, list) => list.forEach((s) => assert.ok(!rx[k].test(s), `${k} should not match "${s}"`));
+  yes('triggerText', ['sign in', 'log in', 'login', 'log-in', 'logon', 'accedi', 'entra', 'anmelden', 'anmeldung',
+    'einloggen', 'inloggen', 'se connecter', 'connexion', 'iniciar sesión', 'entrar', 'acceder', 'logga in',
+    'zaloguj się', 'zaloguj', 'logowanie', 'войти', 'вход', 'авторизация', 'авторизоваться', 'увійти', 'вхід',
+    'авторизація', 'авторизуватися']);
+  no('triggerText', ['входящие', 'вхідні', 'my account', 'mein konto', 'blog index', 'design on', 'déconnexion',
+    'sign up', 'signing']);
+  yes('triggerAttr', ['login guest', 'auth', 'icon auth', 'header login', 'login link', 'do login', 'sign in', 'signin',
+    'logowanie', 'authorization']);
+  no('triggerAttr', ['author', 'oauth', 'blog index', 'catalog', 'logout']);
+  yes('stop', ['log out', 'logout', 'sign out', 'sign up', 'register', 'create account', 'join', 'forgot password?',
+    'reset password', 'kontynuuj z google', 'continue with apple', 'passkey', 'wyloguj', 'zarejestruj', 'rejestracja',
+    'załóż konto', 'nie pamiętasz hasła?', 'przypomnij', 'odzyskaj', 'выйти', 'выход', 'регистрация',
+    'зарегистрироваться', 'забыли пароль?', 'восстановить', 'напомнить', 'вийти', 'вихід', 'реєстрація',
+    'зареєструватися', 'забули пароль?', 'відновити', 'registrieren', 'mot de passe oublié', 'logga ut', 'vk']);
+  no('stop', ['войти', 'вход', 'zaloguj się', 'sign in', 'anmelden', 'login guest auth authblock', 'header login',
+    'button reset header', 'pineapple', 'joint']);
+  yes('loginField', ['login name', 'username', 'user', 'e mail', 'email', 'phone', 'tel', 'account', 'customer number',
+    'nazwa użytkownika', 'numer klienta', 'identyfikator', 'telefon', 'логин', 'имя пользователя', 'электронная почта',
+    'логін', 'користувач', 'пошта']);
+  no('loginField', ['story', 'что ищем', 'cn', 'hotel']);
+  yes('searchField', ['q', 's', 'story', 'search', 'search query', 'keywords', 'szukaj', 'czego szukasz', 'wyszukaj',
+    'поиск', 'искать', 'что ищем', 'пошук', 'шукати', 'suche', 'rechercher', 'buscar', 'cerca', 'zoeken', 'sök']);
+  no('searchField', ['login name', 'what s your email', 'let s go', 'username', 'such as', 'e mail']);
+});
+
+test('v1.1.4: a pop-up login: closed, one click opens it, the search box is never filled, the site gets both', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/popup`);
+  await parity(own, 'closed pop-up');
+  await own.reload();
+  assert.equal(await opener(own, false), 'closed');
+  assert.equal(await opener(own, true), 'clicked');
+  assert.deepEqual(await session(own, 'clicks'), ['open icon-auth'], 'the innermost element was clicked, once');
+  assert.equal(await openerUntilReady(own), 'ready');
+  const before = got.site.length;
+  const r = await vaultdFill(own, { selector: 'input[name=login_name]' });
+  assert.equal(r.armed, 'armed_password');
+  assert.equal(r.slot.s, 'submitted');
+  assert.equal(got.site.length, before + 1);
+  const sent = new URLSearchParams(got.site.at(-1));
+  assert.equal(sent.get('login_name'), LOGIN);
+  assert.equal(sent.get('login_password'), PASSWORD);
+  assert.deepEqual(await session(own, 'search'), [], 'no event ever reached the search box');
+  assert.deepEqual(await session(own, 'searchAtSubmit'), [''], 'the search box was empty when the login went out');
+  await own.close();
+});
+
+test('v1.1.4: two visible login controls: many, nothing clicked', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/two-triggers`);
+  await parity(own, 'two triggers');
+  assert.equal(await opener(own, false), 'closed');
+  assert.equal(await opener(own, true), 'many');
+  assert.deepEqual(await session(own, 'clicks'), []);
+  await own.close();
+});
+
+test('v1.1.4: a search box and no login control: none, and arm finds no field (the search box untouched)', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/search-only`);
+  assert.equal(await opener(own, false), 'closed');
+  assert.equal(await opener(own, true), 'none');
+  const r = await vaultdRound(own, { mark: newMark() });
+  assert.equal(r.armed, 'no_fields');
+  assert.deepEqual(await session(own, 'search'), []);
+  assert.deepEqual(await session(own, 'clicks'), []);
+  assert.equal(await own.inputValue('input[name=story]'), '');
+  await own.close();
+});
+
+test('v1.1.4: stop words: log out, sign up, a social button and a reminder are skipped, "Zaloguj się" is clicked', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/stops`);
+  await parity(own, 'stops');
+  assert.equal(await opener(own, true), 'clicked');
+  assert.deepEqual(await session(own, 'clicks'), ['go']);
+  assert.equal(new URL(own.url()).pathname, '/stops', 'no link was followed');
+  assert.equal(await openerUntilReady(own), 'ready');
+  await parity(own, 'stops, opened');
+  await own.close();
+});
+
+test('v1.1.4: an icon button known only by its class is found by triggerAttr and clicked', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/icon`);
+  assert.equal(await opener(own, true), 'clicked');
+  assert.deepEqual(await session(own, 'clicks'), ['go']);
+  assert.equal(await openerUntilReady(own), 'ready');
+  await own.close();
+});
+
+test('v1.1.4: a "Log in" link to another origin is no candidate: none', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/offsite-link`);
+  await parity(own, 'off-site link');
+  assert.equal(await opener(own, true), 'none');
+  assert.equal(new URL(own.url()).origin, SITE);
+  await own.close();
+});
+
+test('v1.1.4: login controls in five languages are each found', async () => {
+  for (const t of ['Sign in', 'Anmelden', 'Zaloguj się', 'Увійти', 'Войти']) {
+    const own = await ctx.newPage();
+    await own.goto(`${SITE}/lang?t=${encodeURIComponent(t)}`);
+    assert.equal(await opener(own, false), 'closed', t);
+    assert.equal(await opener(own, true), 'clicked', t);
+    assert.deepEqual(await session(own, 'clicks'), ['go'], t);
+    assert.equal(await openerUntilReady(own), 'ready', t);
+    await own.close();
+  }
+});
+
+test('v1.1.4: the opener refuses a page off the allowed origins, and says ready on a login form', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/login`);
+  assert.equal(await opener(own, true, [ATTACKER]), 'wrong_site');
+  assert.equal(await opener(own, true), 'ready', 'a visible form: nothing to click');
+  await parity(own, 'login');
+  await own.close();
+});
+
+test('v1.1.4 regression: a one-field step whose field has no login word still arms and fills (rule step 4)', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/one-field`);
+  await parity(own, 'one field');
+  assert.equal(await opener(own, false), 'ready');
+  const before = got.site.length;
+  const r = await vaultdFill(own, { creds: BANK, selector: 'input[name=cn]' });
+  assert.equal(r.armed, 'armed', 'a login-only round');
+  assert.equal(r.slot.s, 'submitted');
+  assert.equal(got.site.length, before + 1);
+  assert.equal(new URLSearchParams(got.site.at(-1)).get('cn'), BANK_LOGIN);
+  assert.deepEqual(await session(own, 'search'), []);
+  assert.deepEqual(await session(own, 'searchAtSubmit'), ['']);
+  await own.close();
+});
+
+test('v1.1.4 regression: a marketplace-like login (autocomplete "username webauthn" + password) is unchanged', async () => {
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/market`);
+  await parity(own, 'market');
+  assert.equal(await opener(own, false), 'ready');
+  const r = await vaultdFill(own, { selector: 'input[name=login]' });
+  assert.equal(r.armed, 'armed_password');
+  assert.equal(r.slot.s, 'submitted');
+  const sent = new URLSearchParams(got.site.at(-1));
+  assert.equal(sent.get('login'), LOGIN);
+  assert.equal(sent.get('password'), PASSWORD);
+  assert.equal(sent.get('string'), null, 'the search form was not sent');
+  await own.close();
+});
+
+test('v1.1.4 parity: the opener and arm.js agree on every older fake page', async () => {
+  for (const path of ['/login', '/bank', '/button', '/late-password', '/passwordless', '/mui', '/eye', '/numeric',
+    '/required', '/appear', '/paste-only']) {
+    const own = await ctx.newPage();
+    await own.goto(`${SITE}${path}`);
+    await parity(own, path);
+    await own.close();
+  }
 });

@@ -1,8 +1,9 @@
 (el) => {
   // vaultd's fill function (docs/PROTOCOL.md §9.6 steps 4 and 6). vaultd writes CFG for one round: the allowed
   // origins (o), a one-time AES-256-GCM key (k, base64), the round (r), the name of the result slot (s), the label of
-  // the drop input (l) and the attribute that marks every field it fills (m). No login value is in this text: the
-  // page reads them from the file vaultd uploads into the drop input, encrypted under k.
+  // the drop input (l), the attribute that marks every field it fills (m) and the word lists of js/words.json (w),
+  // which the field rule below shares with vaultd's login opener (open.js). No login value is in this text: the page
+  // reads them from the file vaultd uploads into the drop input, encrypted under k.
   //
   // It runs in the page's main world, in a tab vaultd opened itself (no agent script ever ran in it). The builtins it
   // needs are taken here, before the values exist, and refused when a script of the page replaced them with
@@ -168,6 +169,27 @@
   const getV = (f) => A(B.getValue, f, []);
   const setV = (f, v) => A(B.setValue, f, [v]);
   const attr = (f, name) => A(B.hasAttr, f, [name]);
+  // ---- BEGIN shared field rule (identical in arm.js and open.js; docs/PROTOCOL.md §9.6) ----
+  // The word lists (CFG.w, js/words.json) are regex sources compiled with flags "iu"; a missing one never matches.
+  // Field texts are compared as words: camelCase split, lower case, every run of non-letters/digits one space.
+  // A search field (type=search, role=search, inside role=search or a form whose own attributes read as search, or
+  // whose name/id/placeholder/aria-label reads as search) is never a login field and never filled.
+  // findLogin(pw), among visible, enabled, writable, text-like fields that are not search fields:
+  //   1. autocomplete "username", then type=email;
+  //   2. with a visible password field pw: the last such field before it in pw's form;
+  //   3. without one: a field whose name/id/placeholder/aria-label/label text reads as a login (loginField), or whose
+  //      autocomplete names email/tel, or type=tel;
+  //   4. without one and none of the above: the only such field of a form with a visible submit control; else none.
+  const RX = {};
+  ['triggerText', 'triggerAttr', 'stop', 'loginField', 'searchField'].forEach((k) => {
+    const src = CFG.w && typeof CFG.w[k] === 'string' ? CFG.w[k] : '(?!)';
+    RX[k] = new RegExp(src, 'iu');
+  });
+  const getA = (e, n) => win.Element.prototype.getAttribute.call(e, n);
+  const qsa = (e, s) => Array.from(win.Element.prototype.querySelectorAll.call(e, s));
+  const words = (s) => String(s || '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const reads = (rx, list) => list.some((s) => s !== '' && rx.test(s));
   // Shown on the page (a control that is disabled for now counts: the fill waits for it).
   const shown = (f) => {
     if (!f) return false;
@@ -176,27 +198,58 @@
     return f.getClientRects().length > 0;
   };
   const visible = (f) => !!f && !f.disabled && !f.readOnly && shown(f);
-  const enabled = (b) => !b.disabled && (b.getAttribute('aria-disabled') || '').toLowerCase() !== 'true';
   const textLike = (f) => {
-    const t = (f.getAttribute('type') || 'text').toLowerCase();
+    const t = (getA(f, 'type') || 'text').toLowerCase();
     return t === 'text' || t === 'email' || t === 'tel' || t === '';
   };
-  const isPassword = (f) => (f.getAttribute('type') || '').toLowerCase() === 'password';
+  const ownWords = (f) => ['name', 'id', 'placeholder', 'aria-label'].map((n) => words(getA(f, n)));
+  const formWords = (form) => {
+    const out = ['id', 'class', 'name', 'role', 'action'].map((n) => words(getA(form, n)));
+    (win.Element.prototype.getAttributeNames.call(form) || []).forEach((n) => {
+      if (n.startsWith('data-')) out.push(words(getA(form, n)));
+    });
+    return out;
+  };
+  const isSearch = (f) => {
+    if ((getA(f, 'type') || '').toLowerCase() === 'search') return true;
+    if ((getA(f, 'role') || '').toLowerCase() === 'search' || f.closest('[role="search"]')) return true;
+    if (f.form && reads(RX.searchField, formWords(f.form))) return true;
+    return reads(RX.searchField, ownWords(f));
+  };
+  const labelWords = (f) => {
+    const out = ownWords(f);
+    Array.from(f.labels || []).forEach((l) => out.push(words(l.textContent)));
+    (getA(f, 'aria-labelledby') || '').split(/\s+/).forEach((id) => {
+      const l = id ? doc.getElementById(id) : null;
+      if (l) out.push(words(l.textContent));
+    });
+    return out;
+  };
+  const tokens = (f) => (getA(f, 'autocomplete') || '').toLowerCase().split(/\s+/);
+  const hasSubmit = (form) => qsa(form,
+    'button[type="submit"], input[type="submit"], input[type="image"], button:not([type])').some(shown);
   const findPassword = () =>
     Array.from(doc.querySelectorAll('input[type="password"]')).find(visible) || null;
   const findLogin = (pw) => {
-    const all = Array.from(doc.querySelectorAll('input')).filter((f) => visible(f) && textLike(f));
-    const byAuto = all.find((f) => (f.getAttribute('autocomplete') || '').split(/\s+/).includes('username'));
+    const all = Array.from(doc.querySelectorAll('input')).filter((f) => visible(f) && textLike(f) && !isSearch(f));
+    const byAuto = all.find((f) => tokens(f).includes('username'));
     if (byAuto) return byAuto;
-    const byType = all.find((f) => (f.getAttribute('type') || '').toLowerCase() === 'email');
+    const byType = all.find((f) => (getA(f, 'type') || '').toLowerCase() === 'email');
     if (byType) return byType;
     if (pw) {
       const before = all.filter((f) => f.form === pw.form &&
         (f.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
       return before.length ? before[before.length - 1] : null;
     }
-    return all.length ? all[0] : null;
+    const byWords = all.find((f) => (getA(f, 'type') || '').toLowerCase() === 'tel' ||
+      tokens(f).some((t) => t === 'email' || t.startsWith('tel')) || reads(RX.loginField, labelWords(f)));
+    if (byWords) return byWords;
+    const sole = all.filter((f) => f.form && all.filter((g) => g.form === f.form).length === 1 && hasSubmit(f.form));
+    return sole.length === 1 ? sole[0] : null;
   };
+  // ---- END shared field rule ----
+  const enabled = (b) => !b.disabled && (b.getAttribute('aria-disabled') || '').toLowerCase() !== 'true';
+  const isPassword = (f) => (f.getAttribute('type') || '').toLowerCase() === 'password';
   // A control that belongs to a filled field rather than to the form, so that clicking it sends nothing (a
   // show-password or clear button): inside the field's own wrapper (its parent element, when that is not the form or
   // the body and holds no other shown input) or inside a label holding the field, a toggle (aria-pressed), or one whose
