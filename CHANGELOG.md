@@ -58,8 +58,18 @@
   child).
 - **Calmer polling.** No poll at once while vault repeats the envelope of a fill still running (the cause of the
   `rate_limited` polls seen right after a fill), at least 1 s after a poll with events, one limiter for all calls (a
-  burst of 8, then one every 3 s, at most 19 a minute), and a 429's `Retry-After` honoured (at least 2 s, backing off
-  to 30 s with jitter).
+  burst of 9, then one every 2.2 s), and a 429's `Retry-After` honoured (at least 2 s, backing off to 30 s with
+  jitter). The limiter keeps two tokens for the calls a person waits on after approving (the poll that brings the
+  envelope, the report), so logins one right after the other each end about a second after the approval: the second
+  login after a pairing took ~17 s, and a third ran into a per-minute cap, which is gone.
+- **Paseo: nothing left in the page history.** The fill function empties the fields it filled when their page is
+  hidden, so a login page the browser keeps in its back-forward cache holds no value when the agent goes back in the
+  tab it was handed. When the fields cannot be emptied (tried twice), `vaultd`'s tab is closed after every outcome,
+  `needs_code` included, and no tab is reported.
+- **The pinned phone in the status.** `device_fingerprint` is the fingerprint of the pinned phone's signing key, as the
+  app lists the person's devices (the plugin's Details can show it); `vaultd status` prints it as `phone`.
+- **A stopping `vaultd` keeps its successor's socket.** It removes the control socket only while the file is still the
+  one it made: a `vaultd` the plugin started in its place stays reachable.
 - Memory mode: the first start pairs with `VAULTD_HUB` (the code goes to the log and the status); `VAULTD_NAME` and
   `VAULTD_PAIR_CODE` are gone. The pinned phone is kept in `state.json`; a re-pair pins the phone that approved it
   when vault's answer names it (`wire.RepairAnswer.Device`, new), else keeps the pin.

@@ -58,7 +58,7 @@ make integration   # adds the Mongo store suite in a throwaway mongo:8.0 contain
 make lint          # golangci-lint
 make vendor        # after a dependency change (the image builds from vendor/)
 make check FAMILY_HUB=<family-hub checkout>   # hubctl module check: static rules, docker build, conformance
-make pagetest      # vaultd's page functions against fake sites in a headless Chromium (Node, Playwright's headless shell)
+make pagetest      # vaultd's page functions against fake sites in a headless Chromium (Node, Playwright's headless shell and chromium)
 make sign SIGN_IDENTITY="Developer ID Application: …"   # vaultd with the hardened runtime (runs codesign)
 ```
 

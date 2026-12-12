@@ -118,7 +118,10 @@ read files in its workspace.
   that held the values.** The fields are emptied, but a single-page app may have kept them in memory (a store, a
   closure, a form model) where no field-clearing reaches: the same class as 4.19's watcher, with the same residual (the
   agent already is the one the person approved the login for, and it holds the site's session from then on anyway).
-  When the clearing itself fails, the tab is not handed over. Closing the agent's login tab is best effort: if Paseo
+  The page history is covered for fields: when the document it filled is hidden (a classic login moving on to the
+  site's next page), the fill function empties those fields, so a login page the browser keeps in its back-forward
+  cache comes back empty when the agent goes back in the tab (SR3 M1). When the clearing itself fails (twice), the tab
+  is closed whatever the outcome and not handed over (SR3 L2). Closing the agent's login tab is best effort: if Paseo
   refuses, the agent keeps both tabs and `vaultd` logs `agent_tab_open`.
 - **Timing.** `vault_wait` shows `waiting` until the receiver reports: the moment a fill starts is never visible to an
   assistant, so it cannot time a hook to it.
