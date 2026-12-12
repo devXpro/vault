@@ -28,7 +28,7 @@ Contents: [1 parties](#1-parties-and-one-login-end-to-end) · [2 layout](#2-repo
 | `vault` | records (metadata + a bundle sealed to the phone), receivers (public keys, capability hashes), requests | anything that opens a bundle or an envelope |
 | Phone (Family Hub app) | the Secure Enclave keys, pinned receiver identity keys | — (it is the root of trust) |
 | `vaultd` | its identity key, its capability, a short-lived key per login, the opened values for the seconds of one fill | records at rest |
-| Browser tab (`vaultd`'s own, for the fill) | the values while the form is filled and sent, then the site's session (the agent's tab shares it after a reload) | — |
+| Browser tab (`vaultd`'s own, for the fill) | the values while the form is filled and sent, then the site's session (handed to the agent after a login: the agent's login tab is closed and this tab stays) | — |
 
 ```
 agent ──1 vault_login(alias|site, receiver, target)──▶ hub /mcp/vault ──▶ vault           ◀─ {request_id, code}
@@ -36,7 +36,7 @@ vault ──2 key_needed (long poll answer)────────────�
 vaultd ─3 short-lived key, signed by its identity key ──▶ hub /api/vault/public/v1/key ──▶ vault
 vault ──4 confirm item with a bundle (outbox)──▶ hub ──push──▶ phone: Face ID, verify, re-seal
 phone ──5 decision + envelope──▶ hub ──POST /hub/v1/notify/result──▶ vault (stores the envelope, cannot open it)
-vault ──6 envelope (long poll answer)──▶ vaultd: open, check, fill in its own tab, send, empty, wipe, reload the agent's tab
+vault ──6 envelope (long poll answer)──▶ vaultd: open, check, fill in its own tab, send, empty, wipe, hand that tab to the agent
 vaultd ─7 report {outcome}──▶ vault
 agent ──8 vault_wait(request_id)──▶ "Logged in … Log out of the site when you are done."
 ```
@@ -647,7 +647,7 @@ minute while idle (one held poll every ~25 s) and 2–3 more per login.
 | `pair` | `code` (normalised, 10 characters), `name`, `pub` (identity key, X9.63), `backends` (e.g. `["paseo"]`), `mode` (`keychain` or `memory`), `ts`, `n` — no `rcv`/`cap`; signed by the key in `pub` | `{"rcv","cap","name","fingerprint","ticket"?,"hub"}` |
 | `poll` | `wait` (0–25 s) | `{"events":[…]}` |
 | `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6) | `{}` |
-| `report` | `req`, `outcome`, `detail`? (§9.7) | `{}` |
+| `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done` or `needs_code`, `wire.TabSyntax`) | `{}` |
 | `repair` | `old` (the previous receiver id), `ticket`, `name`, `pub` (the new identity key), `wait` (0–25), `ts`, `n` — signed by the new key | `{"status":"pending"}` / `{"status":"approved","rcv","cap","ticket","fingerprint"}` / `403 denied` |
 | `unpair` | — | `{}` (the receiver is revoked) |
 
@@ -948,6 +948,7 @@ type FillRequest struct {
 type FillResult struct {
 	Outcome Outcome
 	Detail  string // a short code for logs and the report, never a value, a URL or page text
+	Tab     string // done and needs_code only: the backend's own tab the session continues in, "" when none
 }
 
 type Backend interface {
@@ -966,7 +967,9 @@ It works through the Paseo daemon's agent MCP endpoint (`http://127.0.0.1:6767/m
 Streamable HTTP, `browser_*` tools) as the agent the target names, with the method proven in the spike: a hidden file
 input, a `0600` file, `browser_upload`, a page script that fills and sends. No value ever travels in a tool argument;
 the page gets them from the file. **It never fills in the agent's own tab** (SR2 C1): it opens a tab of its own for the
-fill, which no window of the agent's pages holds a reference to, and reloads the agent's tab afterwards.
+fill, which no window of the agent's pages holds a reference to. After a login (`done`, `needs_code`) that tab is handed
+to the agent and the agent's login tab is closed, because a site that keeps its session in one tab (a bank) loses it
+when the login happens in one tab and another is then reloaded.
 
 Target: `paseo:<agentId>/<browserId>` (`^paseo:([A-Za-z0-9._:-]{1,96})/([A-Za-z0-9._:-]{1,96})$`). Before the backend
 runs, `vaultd` checks that the agent made this target with the plugin's `vault_target` in the last 30 minutes (control
@@ -1040,9 +1043,16 @@ from `internal/vaultd/backend/paseo/js/` (`arm`, `read`, `probe`, `clear`). Step
 9. **After every outcome** (SR2 H1), once a value may have reached the page: `clear.js` empties, in `vaultd`'s tab and
    its same-origin frames, every field carrying the fill's mark (copies made with `cloneNode` carry it too), every
    `input[type=password]` (hidden and disabled ones included) and every hidden input whose name, id or autocomplete says
-   password. Then `browser_close_tab` closes `vaultd`'s tab, except after `needs_code`, when the code step stays open
-   there (emptied) for the agent; after `done`, `browser_reload` reloads the agent's tab, which shares the profile's
-   cookies and shows the logged-in site.
+   password. Then:
+   - after `done` or `needs_code` (the hand-over, D4): `vaultd`'s tab stays open, emptied, and `browser_close_tab` closes
+     **the agent's login tab** (as the agent; the tab the target names). The result carries `Tab` = `vaultd`'s tab's
+     `browserId` and the report's `tab` is that id, so the agent continues in it (`browser_list_tabs` shows it). The tab
+     shares the profile's cookies and the page the login ended on, so the site's session is not reloaded away. A failure
+     to close the agent's tab (Paseo refused or did not answer) never turns the outcome into a failure: `vaultd` logs
+     the detail code `agent_tab_open` and still reports the tab. When `clear.js` itself could not run (the tab may still
+     hold a value) nothing is handed over: `done` closes `vaultd`'s tab and reloads the agent's tab, `needs_code` leaves
+     the tab as it is, and the report has no `tab`;
+   - after every other outcome: `browser_close_tab` closes `vaultd`'s tab and the agent's tab is left as it was.
 
 `vaultd` reaches only a loopback address. When Paseo is not running, or its tools answer errors, the outcome is
 `backend_unavailable`, with no fallback. When the Paseo daemon gets a password (THREATS 4.19, R2), `vaultd`
@@ -1066,8 +1076,8 @@ origin.
 
 | `outcome` | Meaning | vault status |
 |---|---|---|
-| `done` | filled, sent, no password field left (detail `left_origin`: the site then moved to an origin the record does not name; `login_only`: a form with a login field only) | `done` (the screen says "logged in, then another site" for `left_origin`) |
-| `needs_code` | sent; the site asks for a one-time code | `needs_code` |
+| `done` | filled, sent, no password field left; the report carries `tab` (the Paseo backend's hand-over, §9.6 step 9) (detail `left_origin`: the site then moved to an origin the record does not name; `login_only`: a form with a login field only) | `done` (the screen says "logged in, then another site" for `left_origin`) |
+| `needs_code` | sent; the site asks for a one-time code; the report carries `tab` like `done` | `needs_code` |
 | `rejected` | sent; a password field is still there (every filled field is emptied after every outcome, §9.6 step 9) | `rejected` |
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | `wrong_site` |
 | `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`) | `no_login_form` |
@@ -1184,13 +1194,15 @@ module). What only the live system can show, to be checked by the coordinator (s
 
 1. A real fill in a Paseo tab: the target tab is the caller's (`browser_list_tabs` answers its workspace and URL);
    `browser_new_tab` as the agent opens `vaultd`'s tab in the same workspace and **shares the cookie partition** with
-   the agent's tab (after the fill and the reload, the agent's tab is logged in); with several browser hosts connected
+   the agent's tab (after the fill, vaultd's tab is logged in, which is the one the agent gets); with several browser hosts connected
    `browser_new_tab` answers `browser_host_ambiguous` (then the fill fails closed); the drop file appears under
    `.vaultd-drop/` for well under a second, `browser_upload` accepts the absolute path, and the snapshot shows the drop
    input with a ref. A one-step login, a two-step login, a wrong password, an OTP step (the tab stays open, emptied), a
-   page on another origin, a closed tab, Paseo stopped.
+   page on another origin, a closed tab, Paseo stopped. After `done` and `needs_code`: the agent's login tab is gone from `browser_list_tabs`,
+   `vaultd`'s tab is listed, still logged in on a site that keeps its session in one tab (a bank), and the agent can
+   `browser_snapshot` it by the id `vault_wait` names.
 2. Leak checks live: an agent snapshot right after a fill, `browser_evaluate` reading every input of `vaultd`'s tab
-   after `needs_code` and of the agent's tab after `done` (all empty), the log file, the agent's workspace (THREATS 4.2).
+   after `done` and `needs_code` (all empty; the agent drives it now), the log file, the agent's workspace (THREATS 4.2).
 3. SR2 C1 live: `window.open(location.href, …, 'width=300')` from `browser_evaluate` with a watcher in the popup, then a
    fill: nothing captured. Whether `vaultd`'s calls through `/mcp/agents` show in the agent's timeline, or in Paseo's
    daemon log with the page function's text (it holds the drop file's key) or the file path. Whether Paseo refuses a

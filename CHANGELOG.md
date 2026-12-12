@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- **`vaultd`, Paseo backend: the logged-in tab goes to the agent.** After `done` or `needs_code`, `vaultd` keeps its own
+  tab (emptied as before), closes the agent's login tab and reports the tab's id (`tab` in the report), so a site that
+  keeps its session in one tab (a bank) stays logged in: the agent's tab is no longer reloaded. Every other outcome is
+  as before. A failure to close the agent's tab does not fail the login (`agent_tab_open` in the log). The fake
+  Paseo endpoint models closing tabs and the tab list.
+
 ## [1.0.0] - 2026-12-12
 
 The first release: an AI agent logs in to a website for a person without the model ever seeing the login or the

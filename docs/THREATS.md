@@ -88,8 +88,9 @@ read files in its workspace.
 
 - **The fill never happens in the agent's tab.** `vaultd` opens a tab of its own for each fill (`browser_new_tab` as
   the agent, at the record's login page when the record names one, else the agent tab's page), fills and settles
-  there, empties what it filled, closes it and reloads the agent's tab, which shares the browser profile's cookies and
-  so shows the logged-in site (§9.6). A tab created by automation has no `opener`, and no window of the agent's pages
+  there and empties what it filled. After `done` or `needs_code` it hands that tab to the agent and closes the agent's
+  login tab, so that a site that keeps its session in one tab (a bank) is not reloaded away from it; after every other
+  outcome it closes its own tab and leaves the agent's (§9.6). A tab created by automation has no `opener`, and no window of the agent's pages
   holds a reference to it, so a script the agent planted earlier (a listener, a wrapped value setter, a popup watching
   `window.opener`, SR2 C1) cannot reach the fill. Earlier versions reloaded the agent's own tab instead; that does
   **not** drop such traps (a same-origin popup keeps `opener` across the reload).
@@ -113,7 +114,12 @@ read files in its workspace.
   after the hand-over) `vaultd` empties, in its tab and its same-origin frames, every field it filled (a random
   attribute marks them, and copies a page makes with `cloneNode` carry it), every password input (hidden and disabled
   ones included) and every hidden input whose name says it holds a password (SR2 H1). Then it closes the tab, except
-  for `needs_code`: the code step stays open there, emptied, for the agent.
+  after `done` and `needs_code`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives a tab
+  that held the values.** The fields are emptied, but a single-page app may have kept them in memory (a store, a
+  closure, a form model) where no field-clearing reaches: the same class as 4.19's watcher, with the same residual (the
+  agent already is the one the person approved the login for, and it holds the site's session from then on anyway).
+  When the clearing itself fails, the tab is not handed over. Closing the agent's login tab is best effort: if Paseo
+  refuses, the agent keeps both tabs and `vaultd` logs `agent_tab_open`.
 - **Timing.** `vault_wait` shows `waiting` until the receiver reports: the moment a fill starts is never visible to an
   assistant, so it cannot time a hook to it.
 - **The drop file**: it lives in the agent's workspace (Paseo's rule for uploads), `0600`, under a `.gitignore` of `*`,
