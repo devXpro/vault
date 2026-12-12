@@ -90,7 +90,8 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	if !wire.DetailCode.MatchString(detail) {
 		detail = ""
 	}
-	if (res.Outcome == backend.Done || res.Outcome == backend.NeedsCode) && wire.TabSyntax.MatchString(res.Tab) {
+	if (res.Outcome == backend.Done || res.Outcome == backend.NeedsCode || res.Outcome == backend.LoginSent) &&
+		wire.TabSyntax.MatchString(res.Tab) {
 		*tab = res.Tab // the tab the agent continues in (D4)
 	}
 	return res.Outcome, detail
@@ -108,7 +109,20 @@ func (d *Daemon) targetLock(target string) *sync.Mutex {
 	return l
 }
 
+// olderOutcome is the nearest outcome a vault from before v1.1.1 knows, for the outcomes it does not; "" for the rest.
+func olderOutcome(o backend.Outcome) backend.Outcome {
+	switch o {
+	case backend.NotAccepted, backend.LoginRejected:
+		return backend.Rejected
+	case backend.LoginSent:
+		return backend.NeedsCode // the session goes on in the handed-over tab, as after a code request
+	}
+	return ""
+}
+
 // report sends a request's outcome, retrying for up to a minute; the poll's repeated envelope event also repeats it.
+// A vault from before v1.1.1 refuses the outcomes it does not know as invalid: the report then goes once more, at
+// once, with the nearest outcome it knows and the real one as the detail (the status keeps the real one).
 func (d *Daemon) report(ctx context.Context, p *store.Pairing, client *api.Client, req string, dr *doneReq) {
 	d.mu.Lock()
 	if dr.reported || dr.reporting {
@@ -129,9 +143,15 @@ func (d *Daemon) report(ctx context.Context, p *store.Pairing, client *api.Clien
 	until := d.now().Add(reportFor)
 	backoff := time.Duration(0)
 	for {
+		d.mu.Lock()
+		outcome, detail := dr.outcome, dr.detail
+		if dr.older {
+			outcome, detail = olderOutcome(dr.outcome), string(dr.outcome)
+		}
+		d.mu.Unlock()
 		cctx, cancel := context.WithTimeout(api.Urgent(ctx), 15*time.Second) // the person waits for it
 		err := client.Call(cctx, key, wire.OpReport, wire.Report{Common: d.common(p), Req: req,
-			Outcome: string(dr.outcome), Detail: dr.detail, Tab: dr.tab}, nil)
+			Outcome: string(outcome), Detail: detail, Tab: dr.tab}, nil)
 		cancel()
 		if err == nil {
 			d.mu.Lock()
@@ -142,6 +162,14 @@ func (d *Daemon) report(ctx context.Context, p *store.Pairing, client *api.Clien
 		if api.IsCode(err, wire.ErrRevoked) {
 			d.revoked("revoked")
 			return
+		}
+		if api.IsCode(err, wire.ErrInvalid) && outcome == dr.outcome && olderOutcome(dr.outcome) != "" {
+			d.mu.Lock()
+			dr.older = true
+			d.mu.Unlock()
+			d.log.Info("report refused: vault does not know the outcome; sent again as the nearest it knows",
+				"req", req, "outcome", string(dr.outcome), "sent_as", string(olderOutcome(dr.outcome)))
+			continue
 		}
 		if api.IsCode(err, wire.ErrInvalid) || api.IsCode(err, wire.ErrDenied) {
 			d.log.Warn("report refused", "req", req, "error", api.Code(err))

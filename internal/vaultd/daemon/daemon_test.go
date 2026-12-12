@@ -229,7 +229,8 @@ func login(t *testing.T, e *env, rcv, req string) vaulttest.Key {
 
 func exp() int64 { return time.Now().Add(time.Minute).Unix() }
 
-// The report carries the backend's tab after done and needs_code only, and only when it has the syntax of a tab.
+// The report carries the backend's tab after done, needs_code and login_sent only, and only when it has the syntax of
+// a tab.
 func TestReportCarriesTab(t *testing.T) {
 	b := &recBackend{}
 	e := newEnv(t, store.NewMemory(""), b)
@@ -246,6 +247,9 @@ func TestReportCarriesTab(t *testing.T) {
 		{backend.Rejected, "1765480000001-3", ""},
 		{backend.Done, "not a tab!", ""},
 		{backend.Done, "", ""},
+		{backend.LoginSent, "1765480000001-4", "1765480000001-4"},
+		{backend.LoginRejected, "1765480000001-5", ""},
+		{backend.NotAccepted, "1765480000001-6", ""},
 	} {
 		b.mu.Lock()
 		b.outcome, b.tab = c.outcome, c.tab
@@ -257,6 +261,65 @@ func TestReportCarriesTab(t *testing.T) {
 		if rep := report(t, e.v); rep.Outcome != string(c.outcome) || rep.Tab != c.want {
 			t.Fatalf("case %d: report %+v, want tab %q", i, rep, c.want)
 		}
+	}
+}
+
+// A vault from before v1.1.1 refuses the new outcomes as invalid: the report goes once more at once with the nearest
+// outcome it knows and the real one as the detail (login_sent keeps its tab); the status keeps the real outcome.
+func TestReportFallback(t *testing.T) {
+	b := &recBackend{}
+	e := newEnv(t, store.NewMemory(""), b)
+	e.v.V110 = true
+	r := e.pair(t)
+	e.start(t)
+	cases := []struct {
+		outcome backend.Outcome
+		tab     string
+		want    vaulttest.Report
+	}{
+		{backend.NotAccepted, "", vaulttest.Report{Outcome: "rejected", Detail: "not_accepted"}},
+		{backend.LoginRejected, "", vaulttest.Report{Outcome: "rejected", Detail: "login_rejected"}},
+		{backend.LoginSent, "1765480000001-7",
+			vaulttest.Report{Outcome: "needs_code", Detail: "login_sent", Tab: "1765480000001-7"}},
+		{backend.Done, "1765480000001-8", vaulttest.Report{Outcome: "done", Tab: "1765480000001-8"}},
+	}
+	for i, c := range cases {
+		b.mu.Lock()
+		b.outcome, b.tab = c.outcome, c.tab
+		b.mu.Unlock()
+		req := "lr_FFFFFFFFFFFFFFFFFFFFF" + string(rune('A'+i))
+		k := login(t, e, r.ID, req)
+		start := time.Now()
+		e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
+			Envelope: e.v.Seal(e.dev, k, site, "bella@example.com", "pw", target, exp())})
+		rep := report(t, e.v)
+		if rep.Req != req || rep.Outcome != c.want.Outcome || rep.Detail != c.want.Detail || rep.Tab != c.want.Tab {
+			t.Fatalf("%s: report %+v, want %+v", c.outcome, rep, c.want)
+		}
+		if el := time.Since(start); el > 3*time.Second {
+			t.Fatalf("%s: the report took %v", c.outcome, el)
+		}
+	}
+	refused := e.v.Refused()
+	if len(refused) != 3 {
+		t.Fatalf("refused %+v", refused)
+	}
+	for i, rf := range refused {
+		if rf.Outcome != string(cases[i].outcome) || rf.Tab != cases[i].tab {
+			t.Fatalf("refused report %d: %+v", i, rf)
+		}
+	}
+	st := e.d.Status()
+	if len(st.Recent) != len(cases) {
+		t.Fatalf("recent %+v", st.Recent)
+	}
+	for i, f := range st.Recent {
+		if f.Outcome != string(cases[i].outcome) {
+			t.Fatalf("recent %d: %s, want %s", i, f.Outcome, cases[i].outcome)
+		}
+	}
+	if n := strings.Count(e.logs.String(), "sent again as the nearest"); n != 3 {
+		t.Fatalf("%d fallback log lines", n)
 	}
 }
 
@@ -525,8 +588,8 @@ func TestNoLeak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pb.PageWait, pb.Settle, pb.Step, pb.UploadWait = 300*time.Millisecond, 200*time.Millisecond, 5*time.Millisecond,
-		200*time.Millisecond
+	pb.PageWait, pb.Watch, pb.ResultWait, pb.Step, pb.UploadWait = 300*time.Millisecond, 300*time.Millisecond,
+		200*time.Millisecond, 5*time.Millisecond, 200*time.Millisecond
 	e := newEnv(t, store.NewMemory(state), pb)
 	r := e.pair(t)
 	e.start(t)

@@ -149,7 +149,8 @@ type shortKey struct {
 type doneReq struct {
 	outcome   backend.Outcome
 	detail    string
-	tab       string // the tab handed to the agent after done or needs_code, "" when none
+	tab       string // the tab handed to the agent after done, needs_code or login_sent, "" when none
+	older     bool   // vault refused the outcome as unknown: it is reported as the nearest older one (olderOutcome)
 	reported  bool
 	reporting bool
 	at        time.Time
