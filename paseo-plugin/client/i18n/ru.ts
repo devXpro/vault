@@ -50,6 +50,7 @@ export const ru = {
     unpair: "Отвязать",
     unpairHint: "Хранилище забудет этот Mac. Чтобы пользоваться им снова, подключите его заново.",
     fingerprint: "Отпечаток",
+    phoneFingerprint: "Отпечаток ключа телефона",
     version: "Версия",
     versionValue: "vaultd {{vaultd}} · плагин {{plugin}}",
     logFile: "Лог",

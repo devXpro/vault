@@ -233,6 +233,9 @@ function PairedCard({
             onPress={onUnpair}
           />
           {view.fingerprint ? <SettingsRow label={t("paired.fingerprint")} hint={view.fingerprint} /> : null}
+          {view.deviceFingerprint ? (
+            <SettingsRow label={t("paired.phoneFingerprint")} hint={view.deviceFingerprint} />
+          ) : null}
           <SettingsRow
             label={t("paired.version")}
             hint={t("paired.versionValue", { vaultd: view.version || "?", plugin: view.pluginVersion })}

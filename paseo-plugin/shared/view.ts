@@ -76,6 +76,7 @@ export type View =
       /** The problem's fix is to pair again (the card's one button). */
       pairAgain: boolean;
       fingerprint: string;
+      deviceFingerprint: string;
       version: string;
       pluginVersion: string;
       log: string;
@@ -114,6 +115,7 @@ export function viewOf(r: PluginStatus): View {
           problem: s.last_error,
           pairAgain: FIX_BY_PAIRING.has(s.last_error),
           fingerprint: s.fingerprint,
+          deviceFingerprint: s.device_fingerprint,
           version: s.version,
           pluginVersion: r.plugin_version,
           log: r.log,

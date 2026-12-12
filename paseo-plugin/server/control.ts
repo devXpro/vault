@@ -48,6 +48,8 @@ const wireStatus = z.object({
   hub: z.string().optional(),
   name: z.string().optional(),
   fingerprint: z.string().optional(),
+  // The pinned phone's key fingerprint; absent from a vaultd that does not send it, or before a phone is pinned.
+  device_fingerprint: z.string().max(128).optional(),
   online: z.boolean().optional(),
   pairing: wirePairing.nullish(),
   last_error: z.string().optional(),
@@ -85,6 +87,7 @@ export function parseAnswer(line: string, wantStatus = false): ControlResult {
     hub: w.hub ?? "",
     name: w.name ?? "",
     fingerprint: w.fingerprint ?? "",
+    device_fingerprint: w.device_fingerprint ?? "",
     online: w.online ?? false,
     pairing: w.state === "pairing" && w.pairing ? w.pairing : null,
     last_error: w.last_error ?? "",
