@@ -139,6 +139,19 @@ export async function isVaultCheckout(root: string): Promise<boolean> {
   }
 }
 
+/**
+ * The plugin version a checkout carries: `paseo-plugin/shared/version.ts` read with a strict regex. Anything
+ * unreadable or oddly shaped is null, which never equals the running version.
+ */
+export async function checkoutVersion(root: string): Promise<string | null> {
+  try {
+    const src = await fs.readFile(path.join(root, "paseo-plugin", "shared", "version.ts"), "utf8");
+    return /^export const PLUGIN_VERSION = "(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)";$/m.exec(src)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function isExecutable(p: string): Promise<boolean> {
   try {
     await fs.access(p, fs.constants.X_OK);
@@ -233,9 +246,11 @@ export class Builder {
   }
 
   /**
-   * The checkout root and its source digest. A path that is not a vault checkout, or sources that vanish while they
-   * are hashed, mean Paseo is replacing the checkout (a plugin update): re-read Paseo's config and look again every
-   * 500 ms for up to 10 s, then `no_checkout`. A missing checkout is never an `io` failure.
+   * The checkout root and its source digest. A path that is not a vault checkout, a checkout of another plugin
+   * version than the running one (the old checkout Paseo has not yet replaced: building it would make a vaultd that
+   * rejects the new plugin's flags), or sources that vanish while they are hashed, mean Paseo is replacing the
+   * checkout (a plugin update): re-read Paseo's config and look again every 500 ms for up to 10 s, then
+   * `no_checkout`. A missing checkout is never an `io` failure.
    */
   private async locate(): Promise<{ root: string; digest: string }> {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -244,10 +259,15 @@ export class Builder {
       if (i > 0) await sleep(CHECKOUT_RETRY_MS);
       const root = await this.deps.checkoutRoot();
       if (!(await isVaultCheckout(root))) continue;
+      const found = await checkoutVersion(root);
+      if (found !== this.deps.version) {
+        if (i === 0) this.note(`checkout ${root} is plugin version ${found ?? "unknown"}, not ${this.deps.version}: waiting`);
+        continue;
+      }
       try {
         const digest = await sourceDigest(root, this.deps.version);
         // The digest counts a vanished root as empty: it must still be there once the sources were read.
-        if (!(await isVaultCheckout(root))) continue;
+        if (!(await isVaultCheckout(root)) || (await checkoutVersion(root)) !== this.deps.version) continue;
         this.note(`checkout ${root}`);
         return { root, digest };
       } catch (e) {

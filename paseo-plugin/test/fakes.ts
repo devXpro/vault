@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { PLUGIN_VERSION } from "../shared/version";
 import type { Exec, ExecOptions, ExecResult } from "../server/exec";
 import type { ChildLike } from "../server/supervisor";
 
@@ -20,15 +21,22 @@ export function write(file: string, text: string, mode = 0o644): void {
 }
 
 /** A checkout of the vault repository with a plugin directory, and Paseo's config naming it. */
-export function checkout(home: string): { root: string; pluginDir: string } {
-  const root = path.join(home, "src", "vault");
+export function checkout(
+  home: string,
+  opts: { dir?: string; version?: string; config?: boolean } = {},
+): { root: string; pluginDir: string } {
+  const root = path.join(home, "src", opts.dir ?? "vault");
   write(path.join(root, "go.mod"), "module github.com/devXpro/vault\n\ngo 1.26.0\n\ntoolchain go1.27.5\n");
   write(path.join(root, "go.sum"), "");
   write(path.join(root, "vendor", "modules.txt"), "# example.com/x v1.0.0\n");
   write(path.join(root, "cmd", "vaultd", "main.go"), "package main\n\nfunc main() {}\n");
   write(path.join(root, "internal", "wire", "wire.go"), "package wire\n");
   const pluginDir = path.join(root, "paseo-plugin");
-  fs.mkdirSync(pluginDir, { recursive: true });
+  write(
+    path.join(pluginDir, "shared", "version.ts"),
+    `/** The plugin's version. */\nexport const PLUGIN_VERSION = "${opts.version ?? PLUGIN_VERSION}";\n`,
+  );
+  if (opts.config === false) return { root, pluginDir };
   paseoConfig(home, { plugins: { vault: { source: "directory", path: pluginDir, enabled: true } } });
   return { root, pluginDir };
 }
