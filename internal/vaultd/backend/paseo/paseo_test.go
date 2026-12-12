@@ -1178,6 +1178,20 @@ func TestCredentialOnlyToItsPaseo(t *testing.T) {
 		ok("other keys and no uid", func(t *testing.T, f *paseotest.Fake, home string) {
 			writeRaw(`{"listen":"`+fakeListen(f)+`","pid":1,"extra":{"a":[1]}}`)(t, f, home)
 		}),
+		ok("the pid file met half-written (Paseo's heartbeat), whole 20 ms later", func(t *testing.T, f *paseotest.Fake,
+			home string) {
+			writeRaw("")(t, f, home)
+			done := make(chan error, 1)
+			go func() {
+				time.Sleep(20 * time.Millisecond)
+				done <- paseotest.WritePid(home, fakeListen(f))
+			}()
+			t.Cleanup(func() {
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			})
+		}),
 		no("another port", writePid("127.0.0.1:1")),
 		no("another host", writePid("192.0.2.7:6767")),
 		no("a wildcard listen", func(t *testing.T, f *paseotest.Fake, home string) {

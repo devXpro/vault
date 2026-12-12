@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 // maxAnswer bounds a tool answer (a snapshot of a large page).
@@ -262,6 +263,13 @@ const PidFile = "paseo.pid"
 // maxPidFile is the largest pid file vaultd reads.
 const maxPidFile = 4096
 
+// pidTries and pidRetry: the running Paseo daemon rewrites its pid file in place every 30 s (its heartbeat), so a read
+// can find it empty or cut; an unreadable pid file is read again, twice, before a fill goes without the credential.
+const (
+	pidTries = 3
+	pidRetry = 50 * time.Millisecond
+)
+
 // localCredential reads Paseo's local credential from home for the Paseo daemon at target (vaultd's --paseo address,
 // normalized by normalizeTarget); "" when there is none. As Paseo's own CLI does (readLocalCredentialForTarget), the
 // credential goes only to the daemon that wrote it (SR5 M1): home's pid file must say that the daemon running from
@@ -272,7 +280,12 @@ func localCredential(home, target string) string {
 	if home == "" || target == "" || !privateDir(home) {
 		return ""
 	}
-	if listen, ok := pidListen(home); !ok || normalizeTarget(listen) != target {
+	listen, ok := pidListen(home)
+	for i := 1; !ok && i < pidTries; i++ {
+		time.Sleep(pidRetry) // Paseo rewrites the pid file in place (its heartbeat): a read may meet it half-written
+		listen, ok = pidListen(home)
+	}
+	if !ok || normalizeTarget(listen) != target {
 		return ""
 	}
 	buf, ok := readOwnFile(filepath.Join(home, CredentialFile), maxCredentialFile, true)
