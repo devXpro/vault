@@ -242,6 +242,9 @@ func validateSetup(ps *problems, m Manifest) {
 				"app fills the setup, and it cannot")
 		}
 		validateAutocomplete(ps, "setup.autocomplete", field+".autocomplete", f)
+		if f.Scan != "" || f.Pins != "" {
+			ps.add("setup.field", field, "scan and pins belong to the fields of a module form only")
+		}
 		switch {
 		case len(m.SetupSteps) == 0 && f.Step != "":
 			ps.add("setup.step", field+".step", "names a step, but the manifest declares no setup_steps")

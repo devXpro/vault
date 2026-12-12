@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 )
@@ -29,6 +30,9 @@ const (
 	OpReport = "report"
 	OpRepair = "repair"
 	OpUnpair = "unpair"
+	// Pairing v2 (PROTOCOL §8.3, v1.1): the receiver starts, the person enters its code on the phone.
+	OpPairStart = "pair_start"
+	OpPairWait  = "pair_wait"
 )
 
 // Modes of a receiver (§9.1).
@@ -178,7 +182,69 @@ type Report struct {
 	Req     string `json:"req"`
 	Outcome string `json:"outcome"`
 	Detail  string `json:"detail,omitempty"`
+	// Tab (v1.1, done and needs_code only) is the receiver's own tab where the site's session now continues, handed to
+	// the agent (TabSyntax), e.g. a Paseo browserId; vault passes it to the assistant in vault_wait.
+	Tab string `json:"tab,omitempty"`
 }
+
+// PairStart is the payload of pair_start, signed by the identity key in Pub: a receiver asks to be paired. vault keeps
+// it pending under its code (PairCode of Pub) until a person enters that code on the phone, or 10 minutes pass.
+type PairStart struct {
+	Pub      string   `json:"pub"`
+	Name     string   `json:"name"` // a suggestion (ReceiverName syntax); vault makes it unique for the person
+	Backends []string `json:"backends"`
+	Mode     string   `json:"mode"`
+	TS       int64    `json:"ts"`
+	N        string   `json:"n"`
+	Inst     string   `json:"inst,omitempty"`
+}
+
+// PairStartAnswer is pair_start's answer: the code to show (PairCode of the key), when it lapses, and the hub's
+// public URL (HUB_ISSUER).
+type PairStartAnswer struct {
+	Code      string `json:"code"`
+	ExpiresAt int64  `json:"expires_at"`
+	Hub       string `json:"hub"`
+}
+
+// PairWait is the payload of pair_wait, signed by the pending identity key in Pub; vault holds it up to Wait seconds.
+type PairWait struct {
+	Pub  string `json:"pub"`
+	Wait int    `json:"wait"`
+	TS   int64  `json:"ts"`
+	N    string `json:"n"`
+	Inst string `json:"inst,omitempty"`
+}
+
+// Statuses of pair_wait.
+const (
+	PairWaiting    = "waiting"    // nobody entered the code yet
+	PairConfirming = "confirming" // a person entered it; the phone asks them to pair
+	PairPaired     = "paired"     // approved: the fields below are set
+	PairDenied     = "denied"     // denied on the phone, or the confirmation failed
+	PairExpired    = "expired"    // the code or the confirmation lapsed
+)
+
+// PairWaitAnswer is pair_wait's answer. With PairPaired it carries the pairing, the same for 2 minutes or until the
+// receiver's first poll: Device is the signing key of the phone that approved (base64url of the 65-byte point), the
+// one key the receiver accepts envelopes from.
+type PairWaitAnswer struct {
+	Status      string `json:"status"`
+	Name        string `json:"name,omitempty"`
+	Rcv         string `json:"rcv,omitempty"`
+	Cap         string `json:"cap,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Hub         string `json:"hub,omitempty"`
+	Device      string `json:"device,omitempty"`
+	Ticket      string `json:"ticket,omitempty"`
+}
+
+// PairCodeSyntax is a pairing code as sent: the 16 base32 characters of the identity key's fingerprint
+// (confirm.Fingerprint) without spaces. People may type it with spaces, dashes or in lower case: NormCode first.
+var PairCodeSyntax = regexp.MustCompile(`^[A-Z2-7]{16}$`)
+
+// TabSyntax is Report.Tab's syntax.
+var TabSyntax = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,96}$`)
 
 // Repair is the payload of repair, signed by the new identity key in Pub.
 type Repair struct {
@@ -277,4 +343,14 @@ func VerifyBody(pub []byte, op string, b Body) error {
 		return err
 	}
 	return Verify(pub, op, b.P, sig)
+}
+
+// PairCode is the pairing code of an identity key (65-byte point): its confirm.Fingerprint without spaces.
+func PairCode(fingerprint string) string { return strings.ReplaceAll(fingerprint, " ", "") }
+
+// NormCode normalises a code a person typed or scanned: spaces and dashes dropped, upper case. The result may still
+// fail PairCodeSyntax.
+func NormCode(s string) string {
+	s = strings.NewReplacer(" ", "", "-", "", "\t", "", "\n", "", "\r", "").Replace(s)
+	return strings.ToUpper(s)
 }

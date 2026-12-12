@@ -143,6 +143,22 @@ type ConfirmReceiver struct {
 	KeySig string `json:"key_sig"`
 }
 
+// ConfirmTrust asks the phone to pin a receiver's identity key, with no values: the module pairs one of its
+// receivers. On approval the phone pins Identity per (hub, module, ID), exactly as for a ConfirmReceiver it trusts, so
+// a later bundle for that receiver needs no trust step; the answer carries no envelope. A phone that kept the value of
+// a form field marked PinsReceiver checks Identity's fingerprint against it (docs/CONTRACT.md, "Pairing a receiver").
+// Only phones that registered ConfirmFeatureTrust get such a confirmation.
+type ConfirmTrust struct {
+	// ID, Name and Identity follow ConfirmReceiver's rules.
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Identity string `json:"identity"`
+}
+
+// ConfirmFeatureTrust is the feature a phone lists in its device registration ("confirm_features") when it can
+// approve a confirmation with Trust.
+const ConfirmFeatureTrust = "trust"
+
 // ConfirmAnswer is the decision of a confirmation in its result (NotifyResult.Confirm): with ResultApproved,
 // ResultDenied, and a ResultFailed the phone reported. confirm.VerifyAnswer checks a device's signature.
 type ConfirmAnswer struct {

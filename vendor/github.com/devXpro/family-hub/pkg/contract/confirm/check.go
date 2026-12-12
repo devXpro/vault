@@ -44,6 +44,11 @@ func CheckItem(it contract.OutboxItem) error {
 	case it.Requires != contract.RequiresDevice && it.Requires != contract.RequiresAny:
 		return fmt.Errorf("requires must be %q or %q", contract.RequiresDevice, contract.RequiresAny)
 	}
+	if it.Trust != nil {
+		if err := checkTrust(it); err != nil {
+			return err
+		}
+	}
 	created, err := time.Parse(time.RFC3339, it.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("created_at is not RFC 3339")
@@ -165,6 +170,27 @@ func cleanText(field, s string, minRunes, maxRunes int) error {
 			unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d'
 	}) >= 0 {
 		return fmt.Errorf("%s holds a control, format or line separator character", field)
+	}
+	return nil
+}
+
+// checkTrust checks an item's trust: it needs RequiresDevice and no bundle, and its id, name and identity follow a
+// receiver's rules.
+func checkTrust(it contract.OutboxItem) error {
+	t := *it.Trust
+	switch {
+	case it.Requires != contract.RequiresDevice:
+		return fmt.Errorf("trust requires %q", contract.RequiresDevice)
+	case it.Bundle != nil:
+		return fmt.Errorf("a confirmation has at most one of bundle and trust")
+	case !reReceiver.MatchString(t.ID):
+		return fmt.Errorf("trust.id must match %s", reReceiver)
+	}
+	if err := cleanText("trust.name", t.Name, 1, contract.ConfirmMaxReceiverName); err != nil {
+		return err
+	}
+	if _, err := DecodeKey(t.Identity); err != nil {
+		return fmt.Errorf("trust.identity is not a P-256 public key")
 	}
 	return nil
 }

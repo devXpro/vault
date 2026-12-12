@@ -202,7 +202,21 @@ type SetupField struct {
 	// Autocomplete is an optional autofill hint, one of the tokens of AutocompleteTokens (form.go), e.g. "username" or
 	// "current-password": the web app sets it as the input's autocomplete, the iPhone app as its UITextContentType.
 	Autocomplete string `yaml:"autocomplete,omitempty" json:"autocomplete,omitempty"`
+	// Scan (a FieldText field of a module form only) is ScanQR: the iPhone app offers its camera next to the field and
+	// puts a scanned QR code's text into it unchanged; other clients show the plain field.
+	Scan string `yaml:"scan,omitempty" json:"scan,omitempty"`
+	// Pins (a FieldText field of a module form only, at most one per form) is PinsReceiver: the value is the
+	// fingerprint (confirm.Fingerprint) of a receiver the person is pairing. The phone that submits the form keeps it
+	// for PinsKeepSeconds and checks the module's next confirmation with Trust against it.
+	Pins string `yaml:"pins,omitempty" json:"pins,omitempty"`
 }
+
+// The values of SetupField.Scan and SetupField.Pins.
+const (
+	ScanQR          = "qr"
+	PinsReceiver    = "receiver"
+	PinsKeepSeconds = 600
+)
 
 // SetupStep is one step of a stepped setup form.
 type SetupStep struct {

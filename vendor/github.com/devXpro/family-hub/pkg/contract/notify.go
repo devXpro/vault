@@ -91,6 +91,9 @@ type OutboxItem struct {
 	Requires string `json:"requires,omitempty"`
 	// Bundle is optional: a bundle sealed to the person's device to open after the approval; it needs RequiresDevice.
 	Bundle *ConfirmBundle `json:"bundle,omitempty"`
+	// Trust is optional: a receiver's identity key for the phone to pin, with no values (a pairing, ConfirmTrust). It
+	// needs RequiresDevice and no Bundle.
+	Trust *ConfirmTrust `json:"trust,omitempty"`
 }
 
 // Outbox is the answer of GET /hub/v1/outbox: the items the hub has not acknowledged yet, oldest first, at most
@@ -123,6 +126,7 @@ const (
 	RefusedKind        = "kind"         // the manifest does not declare the item's kind
 	RefusedNotEnabled  = "not_enabled"  // the module is off for the account, or hidden from it
 	RefusedPerson      = "person"       // no such active person in the account
+	RefusedNoAccess    = "no_access"    // the person may not use the module: the account's owner left them out
 	RefusedRateLimited = "rate_limited" // too many items for the person, or for the module
 	RefusedDisabled    = "disabled"     // the hub sends no notifications at all (no relay configured)
 )

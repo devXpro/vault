@@ -14,15 +14,21 @@ import (
 // module id, the item's acc, person, id, title, the number of lines and each line, code, requires, created_at and
 // expires_at; then "0" without a bundle, or "1", the bundle's form and value, the number of expect entries and each
 // key and value in byte order of the keys, context and show; then "0" without a receiver, or "1" and the receiver's
-// id, name, identity, key, key_exp, key_nonce and key_sig. Every string is taken exactly as the item carries it (keys
-// and signatures in their base64url text), every number in decimal.
+// id, name, identity, key, key_exp, key_nonce and key_sig. An item with trust (which never has a bundle) adds, after
+// the bundle's "0", "trust" and the trust's id, name and identity; an item without trust adds nothing, so its hash is
+// what it was before trust existed. Every string is taken exactly as the item carries it (keys and signatures in
+// their base64url text), every number in decimal.
 func RequestTuple(hub, module string, it contract.OutboxItem) []byte {
 	f := []string{LabelRequest, hub, module, it.Account, it.Person, it.ID, it.Title, itoa(int64(len(it.Lines)))}
 	f = append(f, it.Lines...)
 	f = append(f, it.Code, it.Requires, it.CreatedAt, it.ExpiresAt)
 	b := it.Bundle
 	if b == nil {
-		return strs(append(f, "0")...)
+		f = append(f, "0")
+		if t := it.Trust; t != nil {
+			f = append(f, "trust", t.ID, t.Name, t.Identity)
+		}
+		return strs(f...)
 	}
 	f = append(f, "1", b.Form, b.Value, itoa(int64(len(b.Expect))))
 	for _, k := range slices.Sorted(maps.Keys(b.Expect)) {

@@ -55,6 +55,7 @@ func validateForms(ps *problems, m Manifest) {
 			ps.add("form.fields", field+".fields", "must have 1-%d fields, got %d", FormMaxFields, len(f.Fields))
 		}
 		seen := make(map[string]bool, len(f.Fields))
+		pins := 0
 		for i, ff := range f.Fields {
 			fpath := fmt.Sprintf("%s.fields[%d]", field, i)
 			switch {
@@ -74,6 +75,17 @@ func validateForms(ps *problems, m Manifest) {
 			}
 			validateSeal(ps, "form.field.seal", fpath, ff)
 			validateAutocomplete(ps, "form.field.autocomplete", fpath+".autocomplete", ff)
+			if ff.Scan != "" && (ff.Scan != ScanQR || ff.Type != FieldText) {
+				ps.add("form.field.scan", fpath+".scan", "must be %q, on a field of type %q", ScanQR, FieldText)
+			}
+			if ff.Pins != "" {
+				if ff.Pins != PinsReceiver || ff.Type != FieldText {
+					ps.add("form.field.pins", fpath+".pins", "must be %q, on a field of type %q", PinsReceiver, FieldText)
+				}
+				if pins++; pins > 1 {
+					ps.add("form.field.pins", fpath+".pins", "a form has at most one field with pins")
+				}
+			}
 		}
 	}
 }

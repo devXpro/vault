@@ -202,6 +202,14 @@
             "new-password", "one-time-code", "organization", "street-address", "address-level2", "postal-code",
             "country-name", "bday"],
           "description": "An autofill hint (contract.AutocompleteTokens); current-password and new-password only on a secret or sealed field."
+        },
+        "scan": {
+          "enum": ["qr"],
+          "description": "A text field of a module form only: the iPhone app offers its camera and puts a scanned QR code's text into the field."
+        },
+        "pins": {
+          "enum": ["receiver"],
+          "description": "A text field of a module form only, one per form: the fingerprint of a receiver being paired; the phone checks the module's next trust confirmation against it."
         }
       }
     },
