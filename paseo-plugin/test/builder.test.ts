@@ -1,0 +1,273 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Builder, GO_DIST, goVersionOf, isVaultCheckout, type GoDist } from "../server/builder";
+import { sourceDigest } from "../server/digest";
+import type { Exec } from "../server/exec";
+import { pathsFor } from "../server/paths";
+import { PLUGIN_VERSION } from "../shared/version";
+import { checkout, commandLineTools, fakeExec, fakeFetch, goOnPath, scratch, write, type Toolbox } from "./fakes";
+
+let home: string;
+
+beforeEach(() => {
+  home = scratch("vb-");
+});
+
+afterEach(() => {
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+const ARCHIVE = Buffer.from("not really a tarball");
+const ARCHIVE_SHA = createHash("sha256").update(ARCHIVE).digest("hex");
+const DIST: GoDist = { version: "go1.27.5", base: "https://go.example.com/dl/", sha256: { arm64: ARCHIVE_SHA } };
+
+function builder(exec: Exec, opts: { pathEnv?: string; fetch?: ReturnType<typeof fakeFetch>["fetch"]; root?: string } = {}) {
+  return new Builder({
+    home,
+    arch: "arm64",
+    pathEnv: opts.pathEnv ?? "",
+    version: PLUGIN_VERSION,
+    checkoutRoot: () => Promise.resolve(opts.root ?? path.join(home, "src", "vault")),
+    exec,
+    fetch: opts.fetch ?? fakeFetch(null).fetch,
+    goDist: DIST,
+  });
+}
+
+/** A Mac with the tools and a Go on the PATH. */
+function readyMac(box: Partial<Toolbox> = {}) {
+  checkout(home);
+  const f = fakeExec({ developerDir: commandLineTools(home), ...box });
+  const pathEnv = goOnPath(home, "go version go1.26.2 darwin/arm64", f.box);
+  return { ...f, pathEnv };
+}
+
+const paths = () => pathsFor(home);
+
+describe("the builder", () => {
+  it("builds, signs ad hoc with the hardened runtime, moves the binary into place and writes the digest", async () => {
+    const { exec, calls, pathEnv } = readyMac();
+    const b = builder(exec, { pathEnv });
+    const r = await b.ensure();
+    expect(r).toEqual({ prepare: { state: "ready", detail: "" }, built: true });
+    const p = paths();
+    expect(fs.statSync(p.bin).mode & 0o777).toBe(0o755);
+    const digest = await sourceDigest(path.join(home, "src", "vault"), PLUGIN_VERSION);
+    expect(fs.readFileSync(p.digest, "utf8").trim()).toBe(digest);
+    expect(fs.statSync(p.support).mode & 0o777).toBe(0o700);
+
+    const build = calls.find((c) => c.args[0] === "build");
+    expect(build?.cmd).toBe(path.join(pathEnv, "go"));
+    expect(build?.opts.cwd).toBe(path.join(home, "src", "vault"));
+    const args = build?.args ?? [];
+    expect(args.slice(0, 5)).toEqual(["build", "-mod=vendor", "-trimpath", "-ldflags", `-s -w -X main.version=v${PLUGIN_VERSION}`]);
+    expect(args.at(-1)).toBe("./cmd/vaultd");
+    const out = args[args.indexOf("-o") + 1] ?? "";
+    expect(path.dirname(out)).toBe(path.dirname(p.bin));
+    expect(fs.existsSync(out)).toBe(false); // the temp file was renamed
+    expect(build?.opts.env).toMatchObject({
+      CGO_ENABLED: "1",
+      GOTOOLCHAIN: "auto",
+      CC: path.join(home, "CommandLineTools", "usr", "bin", "clang"),
+      SDKROOT: path.join(home, "CommandLineTools", "SDKs", "MacOSX.sdk"),
+      HOME: home,
+    });
+    expect(build?.opts.env?.PATH?.split(":")[0]).toBe(pathEnv);
+
+    const signs = calls.filter((c) => c.cmd === "/usr/bin/codesign").map((c) => c.args.slice(0, -1));
+    expect(signs).toEqual([
+      ["--force", "--sign", "-", "--options", "runtime", "--identifier", "vaultd"],
+      ["--verify", "--strict", "--verbose=2"],
+      ["--display", "--verbose=2"],
+    ]);
+    const log = fs.readFileSync(p.buildLog, "utf8");
+    expect(log).toContain("[go]");
+    expect(log).toContain(`built ${p.bin}`);
+  });
+
+  it("never runs /usr/bin/clang, and runs nothing with Paseo's environment", async () => {
+    const { exec, calls, pathEnv } = readyMac();
+    await builder(exec, { pathEnv }).ensure();
+    expect(calls.some((c) => c.cmd.endsWith("/usr/bin/clang") || c.args.includes("/usr/bin/clang"))).toBe(false);
+    for (const c of calls) expect(Object.keys(c.opts.env ?? {})).not.toContain("PASEO_PASSWORD");
+  });
+
+  it("skips the build when the binary and its digest match the sources", async () => {
+    const { exec, calls, pathEnv } = readyMac();
+    await builder(exec, { pathEnv }).ensure();
+    calls.length = 0;
+    const r = await builder(exec, { pathEnv }).ensure();
+    expect(r).toEqual({ prepare: { state: "ready", detail: "" }, built: false });
+    expect(calls).toEqual([]);
+  });
+
+  it("builds again when a source or the plugin version changes, but not for a test file", async () => {
+    const { exec, pathEnv } = readyMac();
+    await builder(exec, { pathEnv }).ensure();
+    write(path.join(home, "src", "vault", "internal", "wire", "wire_test.go"), "package wire\n");
+    expect((await builder(exec, { pathEnv }).ensure()).built).toBe(false);
+    write(path.join(home, "src", "vault", "internal", "wire", "wire.go"), "package wire\n// changed\n");
+    expect((await builder(exec, { pathEnv }).ensure()).built).toBe(true);
+  });
+
+  it("refuses a directory that is not the vault checkout", async () => {
+    const { exec, calls } = fakeExec();
+    write(path.join(home, "other", "go.mod"), "module example.com/other\n");
+    const r = await builder(exec, { root: path.join(home, "other") }).ensure();
+    expect(r.prepare).toMatchObject({ state: "failed", reason: "no_checkout" });
+    expect(calls).toEqual([]);
+    expect((await builder(exec, { root: "" }).ensure()).prepare.reason).toBe("no_checkout");
+  });
+
+  it("needs the Command Line Tools when xcode-select has none, or the directory has no clang", async () => {
+    checkout(home);
+    const none = fakeExec({ developerDir: null });
+    expect((await builder(none.exec).ensure()).prepare.state).toBe("needs_clt");
+    const empty = fakeExec({ developerDir: path.join(home, "empty") });
+    expect((await builder(empty.exec).ensure()).prepare.state).toBe("needs_clt");
+    expect(fs.existsSync(paths().bin)).toBe(false);
+  });
+
+  it("finds clang and the SDK in an Xcode developer directory", async () => {
+    checkout(home);
+    const dev = path.join(home, "Xcode.app", "Contents", "Developer");
+    const clang = path.join(dev, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin", "clang");
+    write(clang, "#!/bin/sh\n", 0o755);
+    fs.mkdirSync(path.join(dev, "Platforms", "MacOSX.platform", "Developer", "SDKs", "MacOSX.sdk"), { recursive: true });
+    const f = fakeExec({ developerDir: dev });
+    const pathEnv = goOnPath(home, "go version go1.27.5 darwin/arm64", f.box);
+    await builder(f.exec, { pathEnv }).ensure();
+    expect(f.calls.find((c) => c.args[0] === "build")?.opts.env?.CC).toBe(clang);
+  });
+
+  it("downloads the pinned Go when the Mac has none, checks it, and builds with it", async () => {
+    checkout(home);
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const dl = fakeFetch(ARCHIVE);
+    const r = await builder(f.exec, { fetch: dl.fetch }).ensure();
+    expect(r.prepare.state).toBe("ready");
+    expect(dl.urls).toEqual(["https://go.example.com/dl/go1.27.5.darwin-arm64.tar.gz"]);
+    const go = path.join(paths().goRoot, "bin", "go");
+    expect(f.calls.find((c) => c.args[0] === "build")?.cmd).toBe(go);
+    // Nothing of the download is left beside it.
+    expect(fs.readdirSync(paths().support).sort()).toEqual(["bin", "go"]);
+  });
+
+  it("refuses a Go download with another checksum, and leaves nothing behind", async () => {
+    checkout(home);
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const r = await builder(f.exec, { fetch: fakeFetch(Buffer.from("tampered")).fetch }).ensure();
+    expect(r.prepare).toMatchObject({ state: "failed", reason: "go_checksum" });
+    expect(f.calls.some((c) => c.cmd === "/usr/bin/tar")).toBe(false);
+    expect(fs.readdirSync(paths().support)).toEqual([]);
+  });
+
+  it("fails go_download when the download fails or answers an error", async () => {
+    checkout(home);
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    expect((await builder(f.exec, { fetch: fakeFetch(null).fetch }).ensure()).prepare.reason).toBe("go_download");
+    expect((await builder(f.exec, { fetch: fakeFetch(ARCHIVE, 404).fetch }).ensure()).prepare.reason).toBe("go_download");
+  });
+
+  it("takes a Go older than 1.21 as none", async () => {
+    checkout(home);
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const pathEnv = goOnPath(home, "go version go1.20.14 darwin/arm64", f.box);
+    const dl = fakeFetch(ARCHIVE);
+    await builder(f.exec, { pathEnv, fetch: dl.fetch }).ensure();
+    expect(dl.urls).toHaveLength(1);
+  });
+
+  it("asks a Go its version without letting it fetch a toolchain", async () => {
+    const { exec, calls, pathEnv } = readyMac();
+    await builder(exec, { pathEnv }).ensure();
+    expect(calls.find((c) => c.args[0] === "version")?.opts.env?.GOTOOLCHAIN).toBe("local");
+  });
+
+  it("fails `build` and leaves no binary when go build fails", async () => {
+    const { exec, pathEnv } = readyMac({ buildCode: 1 });
+    const r = await builder(exec, { pathEnv }).ensure();
+    expect(r.prepare).toMatchObject({ state: "failed", reason: "build" });
+    expect(fs.readdirSync(path.dirname(paths().bin))).toEqual([]);
+    expect(fs.readFileSync(paths().buildLog, "utf8")).toContain("compile error");
+  });
+
+  it("fails `sign` when codesign fails or the signature lacks the hardened runtime", async () => {
+    const a = readyMac({ codesignCode: 1 });
+    expect((await builder(a.exec, { pathEnv: a.pathEnv }).ensure()).prepare.reason).toBe("sign");
+    expect(fs.existsSync(paths().bin)).toBe(false);
+    const b = fakeExec({ developerDir: commandLineTools(home), codesignDisplay: "flags=0x2(adhoc)" });
+    const pathEnv = goOnPath(home, "go version go1.27.5 darwin/arm64", b.box);
+    expect((await builder(b.exec, { pathEnv }).ensure()).prepare.reason).toBe("sign");
+    expect(fs.readdirSync(path.dirname(paths().bin))).toEqual([]);
+  });
+
+  it("runs one build at a time", async () => {
+    const { exec, calls, pathEnv } = readyMac();
+    const b = builder(exec, { pathEnv });
+    const [x, y] = await Promise.all([b.ensure(), b.ensure()]);
+    expect(x).toBe(y);
+    expect(calls.filter((c) => c.args[0] === "build")).toHaveLength(1);
+  });
+
+  it("reports the states it goes through", async () => {
+    checkout(home);
+    const seen: string[] = [];
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const b = new Builder({
+      home,
+      arch: "arm64",
+      pathEnv: "",
+      version: PLUGIN_VERSION,
+      checkoutRoot: () => Promise.resolve(path.join(home, "src", "vault")),
+      exec: f.exec,
+      fetch: fakeFetch(ARCHIVE).fetch,
+      goDist: DIST,
+      log: (l) => seen.push(l.split(":")[1]?.trim() ?? ""),
+    });
+    expect(b.prepare.state).toBe("checking");
+    await b.ensure();
+    expect(seen).toEqual(["checking", "downloading_go", "building", "ready"]);
+  });
+
+  it("has no download for an unknown processor", async () => {
+    checkout(home);
+    const f = fakeExec({ developerDir: commandLineTools(home) });
+    const b = new Builder({
+      home,
+      arch: "ppc",
+      pathEnv: "",
+      version: PLUGIN_VERSION,
+      checkoutRoot: () => Promise.resolve(path.join(home, "src", "vault")),
+      exec: f.exec,
+      fetch: fakeFetch(ARCHIVE).fetch,
+    });
+    expect((await b.ensure()).prepare.reason).toBe("unsupported_arch");
+  });
+});
+
+describe("builder helpers", () => {
+  it("reads go version lines", () => {
+    expect(goVersionOf("go version go1.27.5 darwin/arm64")).toEqual([1, 27]);
+    expect(goVersionOf("go version go1.21 darwin/amd64")).toEqual([1, 21]);
+    expect(goVersionOf("go version devel")).toBeNull();
+  });
+
+  it("checks the checkout", async () => {
+    const { root } = checkout(home);
+    expect(await isVaultCheckout(root)).toBe(true);
+    expect(await isVaultCheckout("relative/path")).toBe(false);
+    fs.rmSync(path.join(root, "cmd"), { recursive: true });
+    expect(await isVaultCheckout(root)).toBe(false);
+  });
+
+  it("pins go.dev's checksums for both Mac processors and the toolchain go.mod names", () => {
+    expect(Object.keys(GO_DIST.sha256).sort()).toEqual(["amd64", "arm64"]);
+    for (const v of Object.values(GO_DIST.sha256)) expect(v).toMatch(/^[0-9a-f]{64}$/);
+    expect(GO_DIST.base).toBe("https://go.dev/dl/");
+    const mod = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "go.mod"), "utf8");
+    expect(/^toolchain (\S+)$/m.exec(mod)?.[1]).toBe(GO_DIST.version);
+  });
+});

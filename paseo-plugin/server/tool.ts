@@ -30,7 +30,9 @@ export function makeVaultTarget(bind: Bind = bindOverSocket): AgentToolDefinitio
       "Returns the target string that identifies one of YOUR browser tabs for the vault_login tool of the vault " +
       "service, and lets vaultd fill a login there for the next 30 minutes. Open the login page in a browser tab " +
       "first (browser_new_tab), then call this with that tab's browserId and pass the returned string as the target " +
-      "of vault_login. It contains no secret. vaultd fills the login in a tab of its own and then reloads yours. " +
+      "of vault_login. It contains no secret. vaultd fills the login in a tab of its own; when the login is done (or " +
+      "the site asks for a one-time code) it closes your login tab and hands you its own tab instead: vault_wait " +
+      "names it, and browser_list_tabs shows it. Continue there. " +
       "Never ask the person to type a password into the chat, and never read, print or copy the value of a password " +
       "field.",
     input: z.object({
