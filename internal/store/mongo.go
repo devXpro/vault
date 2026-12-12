@@ -40,6 +40,7 @@ type mpairing struct {
 	Ver      int64  `bson:"ver"`
 	Sealed   []byte `bson:"sealed"`
 	Expires  int64  `bson:"exp"`
+	Created  int64  `bson:"created"`
 	Acc      string `bson:"acc,omitempty"`
 	Person   string `bson:"person,omitempty"`
 	Rcv      string `bson:"rcv,omitempty"`
@@ -305,6 +306,23 @@ func (m *Mongo) CountPairings(ctx context.Context, now int64) (int, error) {
 		return 0, fmt.Errorf("store: count pairings: %w", err)
 	}
 	return int(n), nil
+}
+
+// ExpireOldestPairing implements Store.
+func (m *Mongo) ExpireOldestPairing(ctx context.Context, now int64) (string, error) {
+	var p mpairing
+	err := m.pairings().FindOneAndUpdate(ctx,
+		bson.M{"acc": bson.M{"$exists": false}, "exp": bson.M{"$gt": now}},
+		bson.M{"$set": bson.M{"exp": now}, "$inc": bson.M{"ver": 1}},
+		options.FindOneAndUpdate().SetSort(bson.D{{Key: "created", Value: 1}, {Key: "_id", Value: 1}}).
+			SetProjection(bson.M{"_id": 1})).Decode(&p)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: expire a pairing: %w", err)
+	}
+	return p.Code, nil
 }
 
 // DropPairings implements Store.

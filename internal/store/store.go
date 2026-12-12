@@ -68,6 +68,9 @@ type Store interface {
 	DeletePairing(ctx context.Context, code string) error
 	// CountPairings is how many pending pairings have not expired at now.
 	CountPairings(ctx context.Context, now int64) (int, error)
+	// ExpireOldestPairing makes the unbound pending pairing with the earliest Created that has not expired at now
+	// expire at now, and returns its code; ErrNotFound when there is none.
+	ExpireOldestPairing(ctx context.Context, now int64) (string, error)
 	// DropPairings removes the pending pairings expired at now.
 	DropPairings(ctx context.Context, now int64) error
 	// Ping reports whether the store answers.
@@ -84,9 +87,12 @@ type Pairing struct {
 	Ver int64
 	// Sealed is the receiver's public key, suggested name, backends and mode, sealed by the module (package core).
 	Sealed []byte
-	// Expires is the Unix second it is dropped at: 10 minutes after the receiver's last pair_start while unbound,
-	// later once bound (the confirmation, then the hand-over).
+	// Expires is the Unix second it is dropped at: 10 minutes after the receiver's last pair_start while unbound
+	// (sooner when the cap makes room, ExpireOldestPairing), later once bound (the confirmation, then the hand-over).
 	Expires int64
+	// Created is the Unix second of the pair_start that made it (a refresh keeps it): at the cap of pending pairings
+	// the oldest unbound one makes room.
+	Created int64
 	// Acc, Person and Rcv are the person who entered the code and the receiver made for it; empty while unbound.
 	Acc    string
 	Person string

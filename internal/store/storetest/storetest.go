@@ -137,6 +137,42 @@ func Run(t *testing.T, s store.Store) {
 		if _, err := s.GetPairing(ctx, p.Code); !errors.Is(err, store.ErrNotFound) {
 			t.Fatal("the account's delete left a pairing bound to it")
 		}
+		// The oldest unbound pending pairing that has not expired makes room: bound and expired ones never do.
+		for _, x := range []store.Pairing{
+			{Code: "OLD0AAAABBBBCCCC", Created: 1, Expires: 500, Acc: "acc_e", Person: "per_e", Rcv: "rcv_e"},
+			{Code: "OLD1AAAABBBBCCCC", Created: 2, Expires: 50},
+			{Code: "OLD3AAAABBBBCCCC", Created: 4, Expires: 500},
+			{Code: "OLD2AAAABBBBCCCC", Created: 3, Expires: 500},
+		} {
+			x.Sealed = []byte("e")
+			if _, err := s.PutPairing(ctx, x); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, want := range []string{"OLD2AAAABBBBCCCC", "OLD3AAAABBBBCCCC"} {
+			if code, err := s.ExpireOldestPairing(ctx, 100); err != nil || code != want {
+				t.Fatalf("ExpireOldestPairing: %q %v, want %q", code, err, want)
+			}
+			got, err := s.GetPairing(ctx, want)
+			if err != nil || got.Expires != 100 || got.Ver != 2 || got.Created == 0 || string(got.Sealed) != "e" {
+				t.Fatalf("an expired oldest pairing: %+v %v", got, err)
+			}
+		}
+		if code, err := s.ExpireOldestPairing(ctx, 100); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("ExpireOldestPairing with only bound and expired ones: %q %v", code, err)
+		}
+		if n, _ := s.CountPairings(ctx, 100); n != 1 {
+			t.Fatalf("CountPairings after making room: %d, want the bound one", n)
+		}
+		if err := s.DeleteAccount(ctx, "acc_e"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DropPairings(ctx, 100); err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := s.CountPairings(ctx, 0); n != 0 {
+			t.Fatalf("%d pairings left", n)
+		}
 	})
 
 	t.Run("queries", func(t *testing.T) {
