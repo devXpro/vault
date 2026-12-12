@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-12
+
+The module does not change (updating it is optional); update the Paseo plugin to 1.1.3 (it rebuilds `vaultd`: macOS
+asks once more for the Keychain item, click Always Allow).
+
+- **Fix: `vaultd` fills the way a password manager pastes, so a real bank takes the value.** The earlier fill used key
+  events with an empty key and a single `insertReplacementText` input; a real bank silently bounced that back to
+  the login step. `vaultd` now imitates a Cmd+V paste: pointer mouse events into the field, the `Meta`/`v` key chord
+  (no character of a value in any key event), the whole value through the native setter, a `paste` event and an
+  `insertFromPaste` input, then the submit button pressed with pointer events. The pauses between the steps are random
+  (from the page's `crypto.getRandomValues`), never fixed. The value reaches the page through the native setter and the
+  paste/input events, as any real paste does; THREATS 4.2 notes this. Verified against the real login page with a
+  made-up login (no password sent).
+- **Paseo plugin 1.1.3:** rebuilds this `vaultd`; no behaviour change of its own.
+
 ## [1.1.2] - 2026-12-12
 
 For Paseo 0.21. The module does not change (updating it is optional); update the Paseo plugin to 1.1.2 (it rebuilds

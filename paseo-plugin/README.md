@@ -33,10 +33,10 @@ Plugins are trusted code that runs with your user's access, and this one sees ev
 
 1. Paseo, **Settings, Plugins**: turn on **Enable plugins** (the global switch for every plugin).
 2. Add the plugin: paste `github:devXpro/vault:paseo-plugin` as the plugin source and choose the release tag (for
-   example `v1.1.2`) as its revision, or in a terminal:
+   example `v1.1.3`) as its revision, or in a terminal:
 
    ```sh
-   paseo plugin install github:devXpro/vault:paseo-plugin --ref v1.1.2
+   paseo plugin install github:devXpro/vault:paseo-plugin --ref v1.1.3
    ```
 
    Never install without a tag (`--ref`): that follows the default branch. Paseo checks out the whole repository; the
