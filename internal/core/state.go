@@ -67,7 +67,8 @@ type Receiver struct {
 	Issue  bool    `json:"issue,omitempty"`
 	Repair *Repair `json:"repair,omitempty"`
 	// Device is the signing key of the phone that approved the pairing (base64url of the 65-byte point), the one key
-	// the receiver takes envelopes from (PROTOCOL §8.3). Empty for a generation a re-pair made.
+	// the receiver takes envelopes from (PROTOCOL §8.3). For a generation a re-pair made: the phone that approved the
+	// re-pair (§8.7; empty for one made before v1.1).
 	Device string `json:"device,omitempty"`
 	// Pair is the receiver's pairing while it is open (PROTOCOL §8.3): until the person decides, then until the
 	// receiver fetched its capability.

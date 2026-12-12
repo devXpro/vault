@@ -472,7 +472,7 @@ func (s *Service) repair(ctx context.Context, b wire.Body) (any, error) {
 				capability, newTicket := newSecret(), newSecret()
 				nx.Cap, nx.Ticket = hashHex(capability), hashHex(newTicket)
 				ans = wire.RepairAnswer{Status: wire.RepairApproved, Rcv: nx.ID, Cap: capability, Ticket: newTicket,
-					Fingerprint: confirm.Fingerprint(pub)}
+					Fingerprint: confirm.Fingerprint(pub), Device: nx.Device}
 				return nil
 			case rc.Mode != wire.ModeMemory:
 				refusal = apiDenied
@@ -584,7 +584,8 @@ func (s *Service) repairResult(st *State, rc *Receiver, res contract.NotifyResul
 		return
 	}
 	nx := Receiver{ID: newID("rcv_"), Name: rc.Name, Identity: rc.Repair.Pub, Backends: slices.Clone(rc.Backends),
-		Mode: rc.Mode, Created: t, Seen: t, Known: slices.Clone(rc.Known), Issue: true}
+		Mode: rc.Mode, Created: t, Seen: t, Known: slices.Clone(rc.Known), Issue: true,
+		Device: res.Confirm.DevicePub} // the phone that approved it: the re-pair answer hands it to the receiver to pin
 	rc.Repair.State, rc.Repair.New, rc.Next = repairApproved, nx.ID, nx.ID
 	s.revoke(st, rc, whySuperseded, t)
 	s.log.Info("receiver re-paired", "old", rc.ID, "receiver", nx.ID)

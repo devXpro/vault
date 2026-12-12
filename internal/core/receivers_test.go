@@ -250,12 +250,17 @@ func TestRepair(t *testing.T) {
 	if !strings.Contains(strings.Join(item.Lines, " "), confirm.Fingerprint(confirm.PublicKey(restarted.identity))) {
 		t.Fatal("the confirmation does not show the new key's fingerprint")
 	}
-	if err := e.svc.Result(e.ctx, a, e.phone.decide(item, contract.ResultApproved, "", "", e.clock.now())); err != nil {
+	// Another phone of the person approves (a new iPhone): the answer names it, so vaultd pins it (v1.1).
+	other := newPhone(t)
+	if err := e.svc.Result(e.ctx, a, other.decide(item, contract.ResultApproved, "", "", e.clock.now())); err != nil {
 		t.Fatal(err)
 	}
 	ans, err = repair(restarted, r.ticket)
 	if err != nil || ans.Status != wire.RepairApproved || ans.Rcv == r.rcv || ans.Cap == "" || ans.Ticket == "" {
 		t.Fatalf("after approval: %+v %v", ans, err)
+	}
+	if ans.Device != confirm.Encode(confirm.PublicKey(other.sign)) {
+		t.Fatalf("the re-pair answer names device %q, not the phone that approved it", ans.Device)
 	}
 	old := *r
 	restarted.rcv, restarted.cap, restarted.ticket = ans.Rcv, ans.Cap, ans.Ticket
