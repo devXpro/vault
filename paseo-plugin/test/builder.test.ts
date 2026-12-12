@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Builder, GO_DIST, goVersionOf, isVaultCheckout, type GoDist } from "../server/builder";
 import { sourceDigest } from "../server/digest";
 import type { Exec } from "../server/exec";
@@ -184,6 +184,35 @@ describe("the builder", () => {
     const { exec, calls, pathEnv } = readyMac();
     await builder(exec, { pathEnv }).ensure();
     expect(calls.find((c) => c.args[0] === "version")?.opts.env?.GOTOOLCHAIN).toBe("local");
+  });
+
+  it("builds with pinned Go settings whatever the user or Paseo has set (SR3 L6)", async () => {
+    vi.stubEnv("GOENV", "/tmp/evil-env");
+    vi.stubEnv("GOWORK", "/tmp/evil.work");
+    vi.stubEnv("GOFLAGS", "-toolexec=/tmp/evil");
+    vi.stubEnv("GOPROXY", "off");
+    vi.stubEnv("GOSUMDB", "off");
+    vi.stubEnv("GOINSECURE", "*");
+    vi.stubEnv("CGO_LDFLAGS", "-evil");
+    try {
+      const { exec, calls, pathEnv } = readyMac();
+      await builder(exec, { pathEnv }).ensure();
+      const pinned = {
+        GOENV: "off",
+        GOWORK: "off",
+        GOFLAGS: "-mod=vendor",
+        GOPROXY: "https://proxy.golang.org,direct",
+        GOSUMDB: "sum.golang.org",
+      };
+      const build = calls.find((c) => c.args[0] === "build");
+      expect(build?.opts.env).toMatchObject({ ...pinned, GOTOOLCHAIN: "auto" });
+      expect(Object.keys(build?.opts.env ?? {})).not.toContain("GOINSECURE");
+      expect(Object.keys(build?.opts.env ?? {})).not.toContain("CGO_LDFLAGS");
+      // The version probe ignores the env file too, and still never fetches a toolchain.
+      expect(calls.find((c) => c.args[0] === "version")?.opts.env).toMatchObject({ ...pinned, GOTOOLCHAIN: "local" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("fails `build` and leaves no binary when go build fails", async () => {
