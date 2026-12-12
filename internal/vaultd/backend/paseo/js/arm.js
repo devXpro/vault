@@ -177,6 +177,17 @@
       }
       c = null;
       if (!l && !p) { put('no_fields'); return; }
+      // A classic login leaves this document for the site's next page, and the browser may keep it in its
+      // back-forward cache with the values in the fields: an agent going back in the tab vaultd hands over would find
+      // them. When the document is hidden (the form's data went out with the submission before that), empty what was
+      // filled. References to the fields are kept for that, never the values.
+      const filled = set.slice();
+      B.listen.call(win, 'pagehide', () => {
+        new Set([...filled, ...doc.querySelectorAll('[' + CFG.m + ']')]).forEach((f) => {
+          try { if (B.getValue.call(f) !== '') setValue(f, ''); } catch (e2) { /* ignore */ }
+        });
+        filled.length = 0;
+      }, { once: true });
       const sub = submitter(pw || login);
       if (sub.form && B.requestSubmit) {
         const btn = sub.button && sub.button.form === sub.form ? sub.button : null;
