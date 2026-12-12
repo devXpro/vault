@@ -9,6 +9,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 	golang.org/x/net v0.65.0
+	rsc.io/qr v0.2.0
 )
 
 require (
