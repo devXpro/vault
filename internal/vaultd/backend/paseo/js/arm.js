@@ -14,9 +14,12 @@
   // password, and the login too in round 1 or when the login field is empty), "armed" for a login-only round, which
   // never fills a password field (one that appears meanwhile is left alone); its drop file carries no password.
   //
-  // Each field is filled the way a password manager fills a marked autofill (click, focus, key events, the whole value
-  // through the native setter, key events, an "insertReplacementText" input event, change, blur), so that a page whose
-  // controlled inputs compute their state from such events takes the value. No event carries a character of a value.
+  // Each field is filled by imitating a Cmd+V paste the way a password manager pastes a value: pointer MouseEvents into
+  // the field, focus, the Meta/v key chord, the whole value through the native setter, a paste ClipboardEvent and an
+  // "insertFromPaste" input event, change, blur, with short random pauses between (a real bank bounced the old inline
+  // shape back to the login step). A page whose controlled inputs compute their state from such events takes the value.
+  // No key event carries a character of a value (only the Meta and v keys of the paste chord); the value reaches the
+  // page through the native setter and the paste/input events, as any real paste does (docs/THREATS.md 4.2).
   'use strict';
   const CFG = __VAULTD_CFG__;
   const doc = el && el.ownerDocument ? el.ownerDocument : document;
@@ -72,6 +75,9 @@
     KeyboardEvent: win.KeyboardEvent,
     InputEvent: win.InputEvent,
     FocusEvent: win.FocusEvent,
+    MouseEvent: win.MouseEvent,
+    ClipboardEvent: win.ClipboardEvent, // optional: a paste imitation, guarded at use (an old browser lacks it)
+    DataTransfer: win.DataTransfer, // optional, as ClipboardEvent
     target: desc(win.Event.prototype, 'target').get,
     prevented: desc(win.Event.prototype, 'defaultPrevented').get,
     preventDefault: win.Event.prototype.preventDefault,
@@ -102,6 +108,8 @@
     click: win.HTMLElement.prototype.click,
     focus: win.HTMLElement.prototype.focus,
     blur: win.HTMLElement.prototype.blur,
+    getRect: win.HTMLElement.prototype.getBoundingClientRect,
+    getRandomValues: win.crypto && win.crypto.getRandomValues, // optional: random pauses, fixed fallback when absent
   };
   // An await reads the awaited promise's "constructor" (and, for a promise of another realm, calls its "then"): both
   // must be the natives, as data properties, in the realm of this function and in the page's (a frame may differ).
@@ -118,6 +126,9 @@
     promisesIntact();
   for (const k in B) {
     if ((k === 'requestSubmit' || k === 'submitter') && !B[k]) continue; // older browsers: optional
+    // Optional/guarded at use: a missing or non-native one is not "tampered" (the paste event is skipped, or a fixed
+    // pause is used), so a value never flows through a replacement of them.
+    if (k === 'ClipboardEvent' || k === 'DataTransfer' || k === 'getRandomValues') continue;
     if (!native(B[k])) intact = false;
   }
   const listed = (o) => {
@@ -142,6 +153,18 @@
     try { win.top[CFG.m] = win.top.location.href; } catch (e) { /* ignore */ }
   };
   const wait = (ms) => new B.Promise((res) => { A(B.setTimeout, win, [res, ms]); });
+  // A random integer in [lo, hi] from the page's crypto.getRandomValues (never Math.random). When it is not native or
+  // not available, a fixed mid value, so a fill never blocks on a missing or replaced builtin.
+  const rnd = (lo, hi) => {
+    try {
+      if (native(B.getRandomValues)) {
+        const a = new B.Uint8Array(1);
+        A(B.getRandomValues, win.crypto, [a]);
+        return lo + (a[0] % (hi - lo + 1));
+      }
+    } catch (e) { /* ignore */ }
+    return (lo + hi) >> 1;
+  };
   const getV = (f) => A(B.getValue, f, []);
   const setV = (f, v) => A(B.setValue, f, [v]);
   const attr = (f, name) => A(B.hasAttr, f, [name]);
@@ -248,22 +271,42 @@
     A(B.setAttr, f, [CFG.m, '']);
   };
   const fire = (f, e) => A(B.dispatch, f, [e]);
-  // Key events without key, code, keyCode or charCode: they tell the page "a key was used", never which.
-  const keys = (f) => ['keydown', 'keypress', 'keyup'].forEach((t) =>
-    fire(f, new B.KeyboardEvent(t, { bubbles: true, cancelable: true })));
-  const fill = (f, v) => {
-    A(B.click, f, []);
+  // Pointer events on a control, at the centre of its box: a real mouse press. clientX/clientY from the rect, rounded.
+  const mouse = (f, types) => {
+    const r = A(B.getRect, f, []);
+    const x = Math.round(r.left + r.width / 2);
+    const y = Math.round(r.top + r.height / 2);
+    for (let i = 0; i < types.length; i++) {
+      fire(f, new B.MouseEvent(types[i], { bubbles: true, cancelable: true, button: 0, view: win, clientX: x, clientY: y }));
+    }
+  };
+  // Imitates a Cmd+V paste into f: a pointer into the field, the Meta/v key chord (no character of the value), the
+  // whole value through the native setter, a paste ClipboardEvent + insertFromPaste input, change, blur. The value
+  // reaches the page through the setter and the paste/input events, as any real paste does (never through a key event).
+  const fill = async (f, v) => {
+    mouse(f, ['mousedown', 'mouseup', 'click']);
     A(B.focus, f, []);
     const synthetic = doc.activeElement !== f; // a background document: focus() did not move the focus
     if (synthetic) {
       fire(f, new B.FocusEvent('focus'));
       fire(f, new B.FocusEvent('focusin', { bubbles: true }));
     }
-    keys(f);
+    await wait(rnd(40, 120));
+    fire(f, new B.KeyboardEvent('keydown', { key: 'Meta', code: 'MetaLeft', keyCode: 91, metaKey: true, bubbles: true, cancelable: true }));
+    await wait(rnd(20, 60));
+    fire(f, new B.KeyboardEvent('keydown', { key: 'v', code: 'KeyV', keyCode: 86, metaKey: true, bubbles: true, cancelable: true }));
     setV(f, v);
-    keys(f);
+    if (native(B.ClipboardEvent) && native(B.DataTransfer)) {
+      const dt = new B.DataTransfer();
+      dt.setData('text/plain', v);
+      fire(f, new B.ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+    }
+    fire(f, new B.InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: v }));
+    fire(f, new B.InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: v }));
     if (getV(f) !== v) setV(f, v);
-    fire(f, new B.InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+    await wait(rnd(20, 60));
+    fire(f, new B.KeyboardEvent('keyup', { key: 'v', code: 'KeyV', keyCode: 86, bubbles: true }));
+    fire(f, new B.KeyboardEvent('keyup', { key: 'Meta', code: 'MetaLeft', keyCode: 91, bubbles: true }));
     fire(f, new B.Event('change', { bubbles: true }));
     A(B.blur, f, []);
     if (synthetic) {
@@ -348,13 +391,13 @@
       let p = false;
       if (login && u !== null && (CFG.r === 1 || !getV(login))) {
         named(login, 'Login');
-        fill(login, A(B.decode, dec, [b64(u)]));
+        await fill(login, A(B.decode, dec, [b64(u)]));
         set.push(login);
         l = true;
       }
       if (pw) {
         named(pw, 'Password');
-        fill(pw, A(B.decode, dec, [b64(pv)]));
+        await fill(pw, A(B.decode, dec, [b64(pv)]));
         set.push(pw);
         p = true;
       }
@@ -372,7 +415,7 @@
       }, { once: true }]);
       // The page re-renders: a field it did not take is empty again (a value it reformatted counts), or gone.
       const took = () => set.every((f) => f.isConnected && getV(f) !== '');
-      await wait(150);
+      await wait(rnd(600, 900)); // the gap the real login had before "Dalej", randomised (never fixed)
       if (!took()) { wipe(); put('not_accepted', { d: 'value_reset', l, p }); return; }
       const target = pw || login;
       let sub = submitter(target, set);
@@ -417,12 +460,13 @@
         A(B.listen, win, ['submit', last]);
         stamp();
         put('submitted', { l, p });
-        if (sub.button) A(B.click, sub.button, []);
+        if (sub.button) { mouse(sub.button, ['mousedown', 'mouseup']); A(B.click, sub.button, []); }
         else A(B.requestSubmit, sub.form, []);
       } else if (sub.button) {
         // No form to check: the page's own script decides where the values go.
         stamp();
         put('submitted', { l, p });
+        mouse(sub.button, ['mousedown', 'mouseup']);
         A(B.click, sub.button, []);
       } else {
         wipe();
