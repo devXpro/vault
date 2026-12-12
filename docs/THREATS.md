@@ -127,10 +127,14 @@ read files in its workspace.
   `vaultd`'s own tab the scripts that ran before are the site's own (and whatever the site loads from its storage);
   the site receives the password anyway. An isolated world (a browser extension, or Playwright's utility world) is the
   structural answer; Paseo's tools offer only the main world, so it waits for the stage-4 server browser.
-- **What stays in the page afterwards.** The fill dispatches the events a password manager's autofill does (click,
-  focus, key events, the value through the native setter, an `insertReplacementText` input event, change, blur), so
-  that a site's controlled inputs take the value; none of them carries a character of a value (no `key`, `code`,
-  `keyCode`, `charCode` or `data`). After **every** outcome (`done`, `needs_code`, `rejected` and every failure
+- **What stays in the page afterwards.** The fill imitates a Cmd+V paste the way a password manager pastes a value:
+  pointer `MouseEvent`s into the field, focus, the `Meta`/`v` key chord, the value through the native setter, a `paste`
+  `ClipboardEvent` and an `insertFromPaste` input event, change, blur, with short random pauses between (a real bank
+  silently bounced the old inline shape back to the login step). A site's controlled inputs take the value, and no
+  **key** event carries a character of a value: the only keys are `Meta` and `v`, the paste chord. The `paste` and
+  `input` events **do** carry the value, as any real paste does — so in `vaultd`'s own tab the value is now present in
+  those events too, not only in the field. This does not widen the trust boundary (the site is the legitimate recipient
+  and already receives the value); it is called out for honesty. After **every** outcome (`done`, `needs_code`, `rejected` and every failure
   after the hand-over) `vaultd` empties, in its tab and its same-origin frames, every field it filled (a random
   attribute marks them, and copies a page makes with `cloneNode` carry it), every password input (hidden and disabled
   ones included) and every hidden input whose name says it holds a password (SR2 H1); a field the page fills again
@@ -164,7 +168,7 @@ read files in its workspace.
   appears in `browser_list_tabs` the moment the approval comes (`browser_new_tab` as the agent), so an agent that
   polls its tabs sees the start. The windows it then has in that tab: the page load and the readiness wait before
   round 1 (at least 0.5 s, up to about 10.5 s on a page that never finishes loading), the round's setup before the
-  upload, the fill-to-click wait with the values in the fields (150 ms, plus up to 2 s for a disabled submit control),
+  upload, the fill-to-click wait with the values in the fields (a random ~0.6–0.9 s, plus up to 2 s for a disabled submit control),
   and each watch after a round (1 s plus up to 15 s) while a filled form stays in the page (an SPA in flight, a wrong
   password that leaves the values). A misled agent can evaluate in that tab during any of them: hooks it sets after
   the arm are never called (above), but it can read the filled fields directly between the fill and the moment

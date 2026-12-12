@@ -143,9 +143,11 @@ const pages = {
   // A classic login whose submit button never gets enabled.
   '/disabled': () => page(`<form action="/submit" method="post"><input name="u" autocomplete="username">
     <input name="p" type="password"><button type="submit" disabled>Sign in</button></form>`),
-  // A login field the page always empties.
+  // A login field the page always empties: on input, and again in a microtask (a framework re-render), so the fill's
+  // re-set after the paste does not stick either.
   '/reset': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
-    document.querySelector('input[name=u]').addEventListener('input', (e) => { e.target.value = ''; });</script>`),
+    document.querySelector('input[name=u]').addEventListener('input', (e) => { e.target.value = '';
+      queueMicrotask(() => { e.target.value = ''; }); });</script>`),
   // A login-only step; its password step appears 2 s after the login was sent.
   '/late-password': () => page(`<div id="app"><form id="f"><input name="u" autocomplete="username">
     <button type="submit">Next</button></form></div><script>
@@ -223,6 +225,25 @@ const pages = {
   '/slow': () => page(`<form id="f" action="/slow-submit" method="post">${LOGIN_FORM}</form><script>
     document.getElementById('f').addEventListener('submit', () => setTimeout(() => localStorage.setItem('waiting',
       JSON.stringify({ values: Array.from(document.querySelectorAll('input[name]')).map((i) => i.value) })), 300));</script>`),
+  // A login whose field is controlled and commits its model ONLY when the value arrived by a paste (a paste event or an
+  // insertFromPaste input): the v1.1.2 inline shape (an insertReplacementText input with no paste) leaves the model
+  // empty, the v1.1.3 paste imitation fills it. The submit sends the model (an SPA fetch), as a React control would.
+  '/paste-only': () => page(`<div id="app"><form id="f"><input id="login" name="u" autocomplete="username">
+    <input name="p" type="password"><button type="submit">Sign in</button></form></div><script>
+    const f = document.getElementById('login');
+    let model = ''; let fromPaste = false;
+    const render = () => { f.value = model; f.setAttribute('value', model); };
+    f.addEventListener('paste', () => { fromPaste = true; });
+    f.addEventListener('beforeinput', (e) => { if (e.inputType === 'insertFromPaste') fromPaste = true; });
+    f.addEventListener('input', (e) => {
+      if (e.inputType === 'insertFromPaste' || fromPaste) model = f.value; // a paste: committed
+      fromPaste = false; render(); }); // anything else (the inline shape): the model stays, the field is rendered from it
+    render();
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams({ u: model,
+        p: document.querySelector('input[name=p]').value }) });
+      f.form.style.display = 'none';
+      document.getElementById('app').insertAdjacentHTML('beforeend', '<p>Welcome</p>'); });</script>`),
   // SR4 M4: page scripts that hook a builtin on the value path before vaultd arms (naive hooks).
   '/hook-decode': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
     const real = TextDecoder.prototype.decode;
@@ -673,23 +694,38 @@ test('a login step that errors: the probe shows the login still there, marked in
   await own.close();
 });
 
-test('a type=button login is sent by a click, and no event of the fill carries a character', async () => {
+test('a type=button login is sent by a click, no key event carries a value, the value comes only through paste/input', async () => {
   const own = await tab('/button');
   await own.evaluate(() => {
     window.__ev = [];
-    ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'change', 'focus', 'blur', 'click'].forEach((t) =>
+    ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'change', 'focus', 'blur',
+      'mousedown', 'mouseup', 'click', 'paste'].forEach((t) =>
       document.addEventListener(t, (e) => window.__ev.push({ t: e.type, key: e.key || '', code: e.code || '',
         n: e instanceof KeyboardEvent ? (e.keyCode || 0) + (e.charCode || 0) + (e.which || 0) : 0,
-        data: e.data || '', it: e.inputType || '' }), true));
+        data: e.data || '', it: e.inputType || '',
+        name: (e.target && e.target.getAttribute && e.target.getAttribute('name')) || '',
+        id: (e.target && e.target.id) || '' }), true));
   });
   const r = await vaultdFill(own);
   assert.equal(r.slot.s, 'submitted');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   const ev = await own.evaluate(() => window.__ev);
+  // The paste chord only: keydown/keyup for Meta and v, twice (login and password). No keypress, no character.
   const keyEvents = ev.filter((e) => e.t.startsWith('key'));
-  assert.equal(keyEvents.length, 12, 'keydown, keypress, keyup twice for each field');
-  assert.ok(ev.every((e) => e.key === '' && e.code === '' && e.n === 0 && e.data === ''), JSON.stringify(ev));
-  assert.equal(ev.filter((e) => e.it === 'insertReplacementText').length, 2);
+  assert.equal(keyEvents.length, 8, 'keydown and keyup for Meta and v, for each field');
+  assert.ok(keyEvents.every((e) => e.key === 'Meta' || e.key === 'v'), JSON.stringify(keyEvents));
+  const chars = new Set([...LOGIN, ...PASSWORD]);
+  assert.ok(keyEvents.every((e) => !chars.has(e.key)), 'no key event carries a character of a value');
+  // The value arrives through paste/input only: beforeinput and input, both insertFromPaste, carry it in data.
+  const pasteInputs = ev.filter((e) => e.it === 'insertFromPaste');
+  assert.equal(pasteInputs.length, 4, 'beforeinput and input, for each field');
+  assert.ok(pasteInputs.some((e) => e.data === LOGIN) && pasteInputs.some((e) => e.data === PASSWORD),
+    'the value is in the paste/input data (as any real paste is)');
+  assert.ok(ev.some((e) => e.t === 'paste' && e.name === 'u'), 'a paste event reached the login field');
+  // Pointer events: the login field and the button each saw mousedown, mouseup and click.
+  const pointerOn = (pred) => ev.filter((e) => ['mousedown', 'mouseup', 'click'].includes(e.t) && pred(e)).map((e) => e.t);
+  assert.deepEqual(pointerOn((e) => e.name === 'u'), ['mousedown', 'mouseup', 'click'], 'the login field was clicked like a pointer');
+  assert.deepEqual(pointerOn((e) => e.id === 'go'), ['mousedown', 'mouseup', 'click'], 'the button was clicked like a pointer');
   assert.deepEqual(await values(own), []);
   await own.close();
 });
@@ -1027,4 +1063,51 @@ test('M4: after a native POST the filled fields are empty at once, while the sit
   assert.equal(got.site.length, before + 1);
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   await own.close();
+});
+
+// vault v1.1.3: the fill imitates a Cmd+V paste (the old inline shape a real bank bounced back), with random pauses.
+
+test('v1.1.3: a field that commits only on a paste rejects the old inline shape and takes the new fill', async () => {
+  // Control: the v1.1.2 inline shape (native setter + insertReplacementText input + change) leaves the model empty.
+  const ctl = await tab('/paste-only');
+  await ctl.evaluate((v) => {
+    const f = document.getElementById('login');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(f, v);
+    f.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+    f.dispatchEvent(new Event('change', { bubbles: true }));
+  }, LOGIN);
+  assert.equal(await ctl.inputValue('#login'), '', 'the inline shape leaves the field empty: the test must see it');
+  await ctl.close();
+
+  // The new fill (a paste imitation) fills it and the site gets the login.
+  const own = await tab('/paste-only');
+  const before = got.site.length;
+  const r = await vaultdFill(own);
+  assert.equal(r.slot.s, 'submitted');
+  assert.equal(got.site.length, before + 1, 'the site got the login');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(LOGIN)), 'the login committed from the paste');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)));
+  assert.deepEqual(await values(own), []);
+  await own.close();
+});
+
+test('v1.1.3: the pre-submit gap is randomised (two fills differ, both ~0.5-1.0 s)', async () => {
+  const gaps = [];
+  for (let i = 0; i < 2; i++) {
+    const own = await tab('/spa');
+    await own.evaluate(() => {
+      window.__t = { input: 0, click: 0 };
+      document.addEventListener('input', (e) => {
+        if (e.inputType === 'insertFromPaste') window.__t.input = performance.now(); }, true);
+      document.addEventListener('click', (e) => {
+        if (e.target && e.target.tagName === 'BUTTON') window.__t.click = performance.now(); }, true);
+    });
+    const r = await vaultdFill(own);
+    assert.equal(r.slot.s, 'submitted');
+    const t = await own.evaluate(() => window.__t);
+    gaps.push(t.click - t.input);
+    await own.close();
+  }
+  assert.notEqual(gaps[0], gaps[1], 'the pre-submit gap is not fixed');
+  for (const g of gaps) assert.ok(g >= 500 && g <= 1100, `gap ${g} ms out of ~0.5-1.0 s`);
 });
