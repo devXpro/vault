@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-12
+
+For Paseo 0.21. The module does not change (updating it is optional); update the Paseo plugin to 1.1.2 (it rebuilds
+`vaultd`: macOS asks once more for the Keychain item, click Always Allow).
+
+- **Fix: `vaultd` works with Paseo 0.21.** Paseo 0.21 closed its agent MCP endpoint (`/mcp/agents`) to callers without
+  a token, so every fill failed at its first call (`backend_unavailable`, detail `list_tabs`). Before each fill `vaultd`
+  now reads the local credential Paseo writes for local programs (`$PASEO_HOME/local-credential`, new at every Paseo
+  start: a regular file of the user, 43 base64url characters) and sends it as a bearer token with every call of that
+  fill, still naming the agent whose tab it fills. Paseo 0.20, which writes no such file, is called as before. The
+  credential is never logged, reported or shown, and goes only to the Paseo daemon that wrote it: as Paseo's own CLI
+  does, `vaultd` sends it only when Paseo's pid file (`paseo.pid`) says that daemon listens on `vaultd`'s `--paseo`
+  address. It reads it only from a home directory of the user that others cannot write, from a file with one link,
+  and after a refusal (HTTP 401, 403 or 429) it sends nothing more in that fill. New flag `--paseo-home` (default
+  `$PASEO_HOME`, else `~/.paseo`); THREATS says that `vaultd` holds owner access to Paseo during a fill.
+- **A refusal says so.** When Paseo refuses `vaultd` (HTTP 401, 403 or 429) before any value reached the page, the fill
+  ends `backend_unavailable` with detail `paseo_auth`, and the status (`last_error: paseo_auth`) and the plugin say
+  "Paseo did not let vaultd into its browser".
+- **Paseo plugin 1.1.2:** starts `vaultd` with `--paseo-home`; after `paseo plugin update` it waits up to 10 s for the
+  new checkout (Paseo restarts the plugin before it writes the new path) instead of failing with "vaultd's files could
+  not be written", and it builds only a checkout of its own version (never the old one Paseo is about to replace); a
+  missing checkout is reported as such, with Retry.
+
 ## [1.1.1] - 2026-12-12
 
 Update the module first, then the Paseo plugin to 1.1.1 (it rebuilds `vaultd`: macOS asks once for the Keychain item,
