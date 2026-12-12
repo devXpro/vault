@@ -177,11 +177,12 @@ func TestPairStart(t *testing.T) {
 		t.Fatalf("the v1 op pair is gone: %v", err)
 	}
 
-	// The cap: 500 pending pairings that have not expired.
+	// The cap: 500 pending pairings that have not expired. A refresh takes no room; a new one makes the oldest
+	// unbound one expire (SR3 L3), whose receiver then learns expired; bound ones never make room.
 	now := e.clock.now().Unix()
 	for i := range pendingMax - 1 {
-		exp := now + 60
-		if _, err := e.store.PutPairing(e.ctx, store.Pairing{Code: fmt.Sprintf("FILL%012d", i), Expires: exp}); err != nil {
+		if _, err := e.store.PutPairing(e.ctx, store.Pairing{Code: fmt.Sprintf("FILL%012d", i), Expires: now + 60,
+			Created: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -191,19 +192,48 @@ func TestPairStart(t *testing.T) {
 	if _, err := call(r.identity, ps()); err != nil {
 		t.Fatalf("a refresh with the cap reached: %v", err)
 	}
+	e.clock.add(time.Second) // r2 is newer than every other pairing
 	r2 := e.newReceiver()
-	if _, err := r2.call(wire.OpPairStart, wire.PairStart{Pub: r2.pub(), Name: "x", Backends: []string{"paseo"},
-		Mode: wire.ModeKeychain, TS: now, N: wire.Nonce()}); apiCode(err) != wire.ErrRateLimited {
-		t.Fatalf("pair_start past the cap: %v", err)
+	r2.start("x", wire.ModeKeychain) // r is the oldest: made 3 minutes before the others, refreshed since
+	if n, _ := e.store.CountPairings(e.ctx, now+1); n != pendingMax {
+		t.Fatalf("%d pending pairings past the cap, want %d", n, pendingMax)
+	}
+	if ans, err := r.waitPair(0); err != nil || ans.Status != wire.PairExpired {
+		t.Fatalf("pair_wait of the pairing that made room: %+v %v", ans, err)
+	}
+	if _, err := e.submitPair(e.alice, ans.Code); refusalCode(err) != "not_found" {
+		t.Fatalf("the code of the pairing that made room: %v", err)
+	}
+	// Its receiver starts again: a new pending pairing, which makes the next oldest one expire.
+	r.start("mac", wire.ModeKeychain)
+	if p, _ := e.store.GetPairing(e.ctx, "FILL000000000000"); p.Expires != now+1 {
+		t.Fatalf("the next oldest pairing %+v did not make room", p)
+	}
+	if p, _ := e.store.GetPairing(e.ctx, ans.Code); p.Created != now+1 || p.Expires != now+1+int64(pendingLife/time.Second) {
+		t.Fatalf("the pairing started again %+v", p)
 	}
 	e.clock.add(61 * time.Second)
-	r2.start("x", wire.ModeKeychain)
 	// Expired ones are dropped by the sweep.
 	if err := e.svc.Sweep(e.ctx); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := e.store.CountPairings(e.ctx, 0); n != 2 {
 		t.Fatalf("%d pending pairings after the sweep, want 2", n)
+	}
+
+	// Only when every pending pairing is bound is a new one refused.
+	e = newEnv(t)
+	now = e.clock.now().Unix()
+	for i := range pendingMax {
+		if _, err := e.store.PutPairing(e.ctx, store.Pairing{Code: fmt.Sprintf("BOUND%011d", i), Expires: now + 600,
+			Created: now, Acc: "acc_x", Person: "per_x", Rcv: "rcv_x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r3 := e.newReceiver()
+	if _, err := r3.call(wire.OpPairStart, wire.PairStart{Pub: r3.pub(), Name: "x", Backends: []string{"paseo"},
+		Mode: wire.ModeKeychain, TS: now, N: wire.Nonce()}); apiCode(err) != wire.ErrRateLimited {
+		t.Fatalf("pair_start with every pending pairing bound: %v", err)
 	}
 }
 
@@ -545,5 +575,138 @@ func TestPairPersonDeleted(t *testing.T) {
 	}
 	if _, err := r.waitPair(0); apiCode(err) != wire.ErrDenied {
 		t.Fatalf("pair_wait after the person's delete: %v", err)
+	}
+}
+
+// TestPairWaitPhase: pair_wait holds only while the status is the one it last answered for the code (the phase lag
+// INT3v found). A code entered before the receiver's first pair_wait, or between two calls, is answered at once, not
+// after the full wait.
+func TestPairWaitPhase(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	quick := func(r *receiver, want string) {
+		t.Helper()
+		start := time.Now()
+		ans, err := r.waitPair(wire.MaxWait)
+		if err != nil || ans.Status != want || time.Since(start) > 5*time.Second {
+			t.Fatalf("pair_wait: %+v %v after %v, want %s at once", ans, err, time.Since(start), want)
+		}
+	}
+	// Entered right after pair_start, before any pair_wait.
+	r := e.newReceiver()
+	code := r.start("mac", wire.ModeKeychain)
+	if _, err := e.submitPair(a, code); err != nil {
+		t.Fatal(err)
+	}
+	quick(r, wire.PairConfirming)
+
+	// Entered between two calls.
+	r2 := e.newReceiver()
+	code2 := r2.start("mini", wire.ModeKeychain)
+	if ans, err := r2.waitPair(0); err != nil || ans.Status != wire.PairWaiting {
+		t.Fatalf("pair_wait: %+v %v", ans, err)
+	}
+	if _, err := e.submitPair(a, code2); err != nil {
+		t.Fatal(err)
+	}
+	quick(r2, wire.PairConfirming)
+	// Told confirming now: the next call holds until the decision.
+	done := make(chan wire.PairWaitAnswer, 1)
+	go func() {
+		ans, _ := r2.waitPair(wire.MaxWait)
+		done <- ans
+	}()
+	select {
+	case ans := <-done:
+		t.Fatalf("pair_wait did not hold: %+v", ans)
+	case <-time.After(300 * time.Millisecond):
+	}
+	it := e.trustItem(a, code2)
+	if err := e.svc.Result(e.ctx, a, e.phone.decide(it, contract.ResultApproved, "", "", e.clock.now())); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ans := <-done:
+		if ans.Status != wire.PairPaired {
+			t.Fatalf("after the approval: %+v", ans)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pair_wait did not wake at the approval")
+	}
+}
+
+// TestPairWaitMemory: pair_wait keeps nothing in memory for a key that never started a pairing, drops the code's
+// waiter channel when it returns, and the sweep drops its limiter entry and its last answer once they are past their
+// time (SR3 L3).
+func TestPairWaitMemory(t *testing.T) {
+	e := newEnv(t)
+	waiter := func(code string) bool {
+		e.svc.waitMu.Lock()
+		defer e.svc.waitMu.Unlock()
+		_, ok := e.svc.waiters[pairKey(code)]
+		return ok
+	}
+	limited := func(pub string) bool {
+		e.svc.limits.mu.Lock()
+		defer e.svc.limits.mu.Unlock()
+		_, ok := e.svc.limits.m["pairwait|"+pub]
+		return ok
+	}
+	said := func(code string) bool {
+		e.svc.pairSaid.mu.Lock()
+		defer e.svc.pairSaid.mu.Unlock()
+		_, ok := e.svc.pairSaid.m[code]
+		return ok
+	}
+	for range 50 {
+		r := e.newReceiver()
+		if _, err := r.waitPair(0); apiCode(err) != wire.ErrDenied {
+			t.Fatalf("a key that never started: %v", err)
+		}
+	}
+	if len(e.svc.waiters) != 0 || len(e.svc.limits.m) != 0 || len(e.svc.pairSaid.m) != 0 {
+		t.Fatalf("unknown keys left %d waiters, %d limiter keys, %d answers", len(e.svc.waiters), len(e.svc.limits.m),
+			len(e.svc.pairSaid.m))
+	}
+
+	r := e.newReceiver()
+	code := r.start("mac", wire.ModeKeychain)
+	if ans, err := r.waitPair(0); err != nil || ans.Status != wire.PairWaiting {
+		t.Fatalf("pair_wait: %+v %v", ans, err)
+	}
+	if waiter(code) || !limited(r.pub()) || !said(code) {
+		t.Fatalf("after a call: waiter %v, limiter %v, answer %v", waiter(code), limited(r.pub()), said(code))
+	}
+	// A pairing that ends while a call is held leaves no waiter either.
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.waitPair(wire.MaxWait)
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if err := e.store.DeletePairing(e.ctx, code); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.wakeKey(pairKey(code))
+	if err := <-done; apiCode(err) != wire.ErrDenied {
+		t.Fatalf("a held call whose pairing went: %v", err)
+	}
+	if waiter(code) {
+		t.Fatal("a waiter stays after the pairing went")
+	}
+
+	e.clock.add(time.Minute)
+	if err := e.svc.Sweep(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if limited(r.pub()) || !said(code) {
+		t.Fatalf("after a minute: limiter %v (want gone), answer %v (want kept)", limited(r.pub()), said(code))
+	}
+	e.clock.add(pairSaidKeep)
+	if err := e.svc.Sweep(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if said(code) {
+		t.Fatal("the last answer outlives pairSaidKeep")
 	}
 }

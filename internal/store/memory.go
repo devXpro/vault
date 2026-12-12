@@ -204,6 +204,28 @@ func (m *Memory) CountPairings(_ context.Context, now int64) (int, error) {
 	return n, nil
 }
 
+// ExpireOldestPairing implements Store.
+func (m *Memory) ExpireOldestPairing(_ context.Context, now int64) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var oldest *Pairing
+	for _, p := range m.pairings {
+		if p.Acc != "" || p.Expires <= now {
+			continue
+		}
+		if oldest == nil || p.Created < oldest.Created || p.Created == oldest.Created && p.Code < oldest.Code {
+			oldest = &p
+		}
+	}
+	if oldest == nil {
+		return "", ErrNotFound
+	}
+	oldest.Expires = now
+	oldest.Ver++
+	m.pairings[oldest.Code] = *oldest
+	return oldest.Code, nil
+}
+
 // DropPairings implements Store.
 func (m *Memory) DropPairings(_ context.Context, now int64) error {
 	m.mu.Lock()

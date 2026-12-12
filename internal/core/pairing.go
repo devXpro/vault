@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/devXpro/family-hub/pkg/contract"
@@ -38,6 +40,8 @@ const (
 	pairWaitHeld   = 2  // pair_wait calls held at once per pending pairing
 	pairWaitMax    = 30 // pair_wait calls a minute per key
 	pendSweepEvery = time.Minute
+	pairSaidKeep   = 2 * time.Minute // a code's last pair_wait answer is remembered this long after it
+	pairSaidMax    = 10000           // codes whose last answer is remembered at once
 
 	pairingAccount = "pairings" // the place the pairing box binds its values to
 )
@@ -192,14 +196,10 @@ func (s *Service) pairStart(ctx context.Context, b wire.Body) (any, error) {
 		}
 	}
 	if cur.Ver == 0 || cur.Expires <= t {
-		n, err := s.store.CountPairings(ctx, t)
-		if err != nil {
+		if err := s.makeRoom(ctx, t); err != nil {
 			return nil, err
 		}
-		if n >= pendingMax {
-			s.log.Warn("pairing refused: too many pending pairings")
-			return nil, apiLimited(time.Minute)
-		}
+		cur.Created = t
 	}
 	cur.Sealed = s.sealPending(code, pendingInfo{Pub: p.Pub, Name: cleanName(p.Name), Backends: slices.Clone(p.Backends),
 		Mode: p.Mode})
@@ -212,8 +212,30 @@ func (s *Service) pairStart(ctx context.Context, b wire.Body) (any, error) {
 	return wire.PairStartAnswer{Code: code, ExpiresAt: cur.Expires, Hub: s.hub}, nil
 }
 
+// makeRoom keeps a place for a new pending pairing (L3): at the cap the oldest unbound one expires now, so pending
+// pairings nobody enters never block new ones; its receiver's pair_wait answers expired. Only when every pending
+// pairing is bound (each one a person's code entry) is a new one refused.
+func (s *Service) makeRoom(ctx context.Context, t int64) error {
+	n, err := s.store.CountPairings(ctx, t)
+	if err != nil || n < pendingMax {
+		return err
+	}
+	code, err := s.store.ExpireOldestPairing(ctx, t)
+	if errors.Is(err, store.ErrNotFound) {
+		s.log.Warn("pairing refused: too many pending pairings, all of them bound")
+		return apiLimited(time.Minute)
+	}
+	if err != nil {
+		return err
+	}
+	s.log.Warn("too many pending pairings: the oldest one expired to make room")
+	s.wakeKey(pairKey(code))
+	return nil
+}
+
 // pairWait answers the state of a receiver's pending pairing (PROTOCOL §8.3). It holds the call up to wait seconds
-// while the state is the one it found first and still open (waiting or confirming).
+// while the state is the one it last answered for the code (pairSaid) and still open (waiting or confirming), so a
+// change between two calls is answered at once.
 func (s *Service) pairWait(ctx context.Context, b wire.Body) (any, error) {
 	raw, sig, err := wire.Open(b)
 	if err != nil {
@@ -237,28 +259,36 @@ func (s *Service) pairWait(ctx context.Context, b wire.Body) (any, error) {
 	if p.Wait < 0 || p.Wait > wire.MaxWait || p.Inst != "" && !wire.InstanceID.MatchString(p.Inst) {
 		return nil, apiInvalid
 	}
+	code := wire.PairCode(confirm.Fingerprint(pub))
+	// Look the pairing up before anything is kept in memory for the key (L3): a key that never started a pairing
+	// leaves no limiter entry, waiter or last answer behind.
+	if _, _, _, err := s.pairStatus(ctx, code, p.Pub); err != nil {
+		return nil, err
+	}
 	if !s.limits.allow("pairwait|"+p.Pub, pairWaitMax, time.Minute, now) {
 		return nil, apiLimited(time.Minute / pairWaitMax)
 	}
-	code := wire.PairCode(confirm.Fingerprint(pub))
 	release, ok := s.held.take("pairwait|"+code, pairWaitHeld)
 	if !ok {
 		return nil, apiLimited(time.Second)
 	}
-	defer release()
+	defer func() {
+		release()
+		// Drop the code's waiter channel, so that one made for a pairing that ends meanwhile does not stay. A call
+		// still held for the code wakes, reads the status again and goes on holding.
+		s.wakeKey(pairKey(code))
+	}()
 	deadline := now.Add(time.Duration(p.Wait) * time.Second)
-	first := ""
+	said := s.pairSaid.get(code, now)
 	for {
 		chCode := s.changedKey(pairKey(code))
 		ans, chPerson, due, err := s.pairStatus(ctx, code, p.Pub)
 		if err != nil {
 			return nil, err
 		}
-		if first == "" {
-			first = ans.Status
-		}
 		left := deadline.Sub(s.now())
-		if ans.Status != first || ans.Status != wire.PairWaiting && ans.Status != wire.PairConfirming || left <= 0 {
+		if ans.Status != said || ans.Status != wire.PairWaiting && ans.Status != wire.PairConfirming || left <= 0 {
+			s.pairSaid.put(code, ans.Status, s.now())
 			return ans, nil
 		}
 		next := left
@@ -276,6 +306,51 @@ func (s *Service) pairWait(ctx context.Context, b wire.Body) (any, error) {
 		}
 		t.Stop()
 	}
+}
+
+// saidStatus remembers per pairing code the status pair_wait last answered (the phase lag of INT3v): a held call
+// compares with what the receiver was last told, not with what it finds when the call comes in, so a code entered
+// between two calls is answered at once. It is a hint only: a code it does not know counts as told "waiting", so an
+// entry may go any time; entries go pairSaidKeep after their answer, and there are never more than pairSaidMax.
+type saidStatus struct {
+	mu sync.Mutex
+	m  map[string]saidAt
+}
+
+type saidAt struct {
+	status string
+	at     time.Time
+}
+
+func (x *saidStatus) get(code string, now time.Time) string {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if e, ok := x.m[code]; ok && now.Sub(e.at) < pairSaidKeep {
+		return e.status
+	}
+	return wire.PairWaiting
+}
+
+func (x *saidStatus) put(code, status string, now time.Time) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if _, ok := x.m[code]; !ok && len(x.m) >= pairSaidMax {
+		x.sweepLocked(now)
+		if len(x.m) >= pairSaidMax {
+			return
+		}
+	}
+	x.m[code] = saidAt{status: status, at: now}
+}
+
+func (x *saidStatus) sweep(now time.Time) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.sweepLocked(now)
+}
+
+func (x *saidStatus) sweepLocked(now time.Time) {
+	maps.DeleteFunc(x.m, func(_ string, e saidAt) bool { return now.Sub(e.at) >= pairSaidKeep })
 }
 
 // pairStatus is the answer of pair_wait now, the channel of the bound person's next change (nil while unbound) and
@@ -530,7 +605,8 @@ func (s *Service) handedOut(ctx context.Context, code string) {
 	s.wakeKey(pairKey(code))
 }
 
-// dropPending drops the expired pending pairings, at most once every pendSweepEvery.
+// dropPending drops the expired pending pairings and the in-memory entries past their time, at most once every
+// pendSweepEvery.
 func (s *Service) dropPending(ctx context.Context) error {
 	now := s.now()
 	s.pendMu.Lock()
@@ -542,5 +618,9 @@ func (s *Service) dropPending(ctx context.Context) error {
 		return err
 	}
 	s.pendSwept = now
+	// The in-memory entries go with them (L3): limiter keys with no event left in their window, and the last pair_wait
+	// answers past their time.
+	s.limits.sweep(now)
+	s.pairSaid.sweep(now)
 	return nil
 }

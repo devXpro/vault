@@ -58,6 +58,7 @@ type Service struct {
 	instances instances
 	limits    limiter
 	nonces    nonces
+	pairSaid  saidStatus
 
 	pairBox   *crypt.Box // seals the details of pending pairings, which belong to no account yet
 	pendMu    sync.Mutex // orders the changes of pending pairings in this process
@@ -82,11 +83,12 @@ func New(cfg Config) (*Service, error) {
 		s.now = time.Now
 	}
 	s.presence.m = map[string]*pres{}
-	s.limits.m = map[string][]time.Time{}
+	s.limits.m = map[string]limitEvents{}
 	s.held.m = map[string]int{}
 	s.auth.m = map[string]authKey{}
 	s.instances.m = map[string]*instSeen{}
 	s.nonces.m = map[string]time.Time{}
+	s.pairSaid.m = map[string]saidAt{}
 	return s, nil
 }
 
@@ -368,19 +370,25 @@ func (p *presence) online(rcv string, now time.Time) bool {
 // limiter counts events per key in a sliding window, in memory.
 type limiter struct {
 	mu sync.Mutex
-	m  map[string][]time.Time
+	m  map[string]limitEvents
+}
+
+// limitEvents are a key's events within its window.
+type limitEvents struct {
+	ts     []time.Time
+	window time.Duration
 }
 
 // allow records an event for key unless n already happened within window.
 func (l *limiter) allow(key string, n int, window time.Duration, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	ts := slices.DeleteFunc(l.m[key], func(t time.Time) bool { return now.Sub(t) >= window })
+	ts := slices.DeleteFunc(l.m[key].ts, func(t time.Time) bool { return now.Sub(t) >= window })
 	if len(ts) >= n {
-		l.m[key] = ts
+		l.m[key] = limitEvents{ts: ts, window: window}
 		return false
 	}
-	l.m[key] = append(ts, now)
+	l.m[key] = limitEvents{ts: append(ts, now), window: window}
 	return true
 }
 
@@ -388,9 +396,25 @@ func (l *limiter) allow(key string, n int, window time.Duration, now time.Time) 
 func (l *limiter) full(key string, n int, window time.Duration, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	ts := slices.DeleteFunc(l.m[key], func(t time.Time) bool { return now.Sub(t) >= window })
-	l.m[key] = ts
-	return len(ts) >= n
+	e, ok := l.m[key]
+	if !ok {
+		return false
+	}
+	e.ts = slices.DeleteFunc(e.ts, func(t time.Time) bool { return now.Sub(t) >= window })
+	l.m[key] = e
+	return len(e.ts) >= n
+}
+
+// sweep drops the keys none of whose events is within its window any more (L3): a key that comes back starts empty,
+// which is what it would find anyway.
+func (l *limiter) sweep(now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for k, e := range l.m {
+		if len(e.ts) == 0 || now.Sub(e.ts[len(e.ts)-1]) >= e.window {
+			delete(l.m, k)
+		}
+	}
 }
 
 // nonces remembers the receiver calls' nonces for 5 minutes.
