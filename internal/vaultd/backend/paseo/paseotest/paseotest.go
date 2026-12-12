@@ -5,7 +5,7 @@
 // the key of the armed function as the page would, and records every call so that tests can check that
 // no value ever travels in a tool argument and that nothing but a list, a reload and the close of the agent's login
 // tab (the hand-over after a login) touches the agent's tab. With Token set it authenticates every call as Paseo 0.21
-// does with its local credential.
+// does with its local credential; WriteHome writes the Paseo home that goes with it (the credential and the pid file).
 package paseotest
 
 import (
@@ -108,6 +108,9 @@ type Fake struct {
 	// RefuseAfter, when above 0, answers 401 to every request after that many (Paseo restarted mid-fill with a new
 	// credential).
 	RefuseAfter int
+	// TooMany answers every request 429 {"error":"Too many authentication attempts"} (Paseo's limiter of failed
+	// password attempts).
+	TooMany bool
 
 	agentGone bool // the agent's tab was closed
 	idx       int
@@ -266,6 +269,8 @@ func (f *Fake) authenticate(header string) (int, string) {
 	defer f.mu.Unlock()
 	f.Auths = append(f.Auths, header)
 	switch {
+	case f.TooMany:
+		return http.StatusTooManyRequests, "Too many authentication attempts"
 	case f.Forbid:
 		return http.StatusForbidden, "callerAgentId does not match token"
 	case f.RefuseAfter > 0 && len(f.Auths) > f.RefuseAfter,
@@ -619,4 +624,23 @@ func (f *Fake) ReopenAgentTab() {
 	f.mu.Lock()
 	f.agentGone = false
 	f.mu.Unlock()
+}
+
+// WriteHome makes home the home of this fake as a running Paseo 0.21 keeps it: the local credential (0600, with a
+// newline) and the pid file, whose "listen" is the fake's address and "uid" the current user's.
+func (f *Fake) WriteHome(home, credential string) error {
+	if err := os.WriteFile(filepath.Join(home, "local-credential"), []byte(credential+"\n"), 0o600); err != nil {
+		return err
+	}
+	return WritePid(home, strings.TrimPrefix(f.Server.URL, "http://"))
+}
+
+// WritePid writes Paseo's pid file into home (0600) as Paseo 0.21 writes it, with listen and the current user's uid.
+func WritePid(home, listen string) error {
+	lock, err := json.Marshal(map[string]any{"pid": os.Getpid(), "startedAt": time.Now().UTC().Format(time.RFC3339Nano),
+		"hostname": "alice-laptop", "uid": os.Getuid(), "listen": listen, "heartbeat": true})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(home, "paseo.pid"), lock, 0o600)
 }

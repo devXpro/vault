@@ -706,7 +706,7 @@ func TestPaseoAuth(t *testing.T) {
 	}
 	waitLastError(t, e.d, "paseo_auth")
 
-	if err := os.WriteFile(filepath.Join(home, paseo.CredentialFile), []byte(tok+"\n"), 0o600); err != nil {
+	if err := fp.WriteHome(home, tok); err != nil {
 		t.Fatal(err)
 	}
 	if rep := fillOnce("lr_NNNNNNNNNNNNNNNNNNNNNN"); rep.Outcome != "done" {

@@ -79,13 +79,15 @@ var lineRe = regexp.MustCompile(`^\s*- ([a-z]+)(?: ("(?:[^"\\]|\\.)*"))? \[(?:[^
 
 // Backend fills logins in Paseo browser tabs.
 type Backend struct {
-	base string
-	http *http.Client
-	log  *slog.Logger
-	seq  atomic.Int64
+	base   string
+	target string // base as Paseo's pid file names an address (normalizeTarget): its local credential goes only there
+	http   *http.Client
+	log    *slog.Logger
+	seq    atomic.Int64
 
 	// Home is Paseo's home directory (--paseo-home): before each fill the backend reads Paseo's local credential from
-	// it (CredentialFile) and sends it as a bearer token with every call of that fill. "" reads none.
+	// it (CredentialFile) and sends it as a bearer token with every call of that fill, when Paseo's pid file (PidFile)
+	// says that the daemon running from it listens on the backend's address. "" reads none.
 	Home string
 
 	// Timings; New sets the protocol's, tests shorten them.
@@ -117,7 +119,8 @@ func New(base string, log *slog.Logger) (*Backend, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Backend{
-		base: strings.TrimRight(base, "/"),
+		base:   strings.TrimRight(base, "/"),
+		target: normalizeTarget(u.Host),
 		http: &http.Client{
 			Transport:     &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 2},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -160,7 +163,7 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 	// Paseo 0.21 lets only an authenticated caller act as an agent: its local credential makes vaultd an owner caller
 	// that may name the agent. Without one the calls go as Paseo 0.20 takes them. The credential lives in this fill's
 	// client only.
-	c := &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq, token: localCredential(b.Home)}
+	c := &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq, token: localCredential(b.Home, b.target)}
 	auth := "none"
 	if c.token != "" {
 		auth = "local_credential"

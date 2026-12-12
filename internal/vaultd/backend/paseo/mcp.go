@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -24,7 +27,7 @@ const maxAnswer = 4 << 20
 
 // callError is a failed tool call, by kind only: the text of Paseo's errors is never logged (it may hold page text).
 type callError struct {
-	kind string // "unavailable", "gone", "stale", "tool", "auth" (Paseo refused the caller: HTTP 401 or 403)
+	kind string // "unavailable", "gone", "stale", "tool", "auth" (Paseo refused the caller: HTTP 401, 403 or 429)
 	code string // Paseo's browser error code when it gave one
 }
 
@@ -75,7 +78,8 @@ type mcpClient struct {
 	// token is Paseo's local credential read for this fill ("" when there is none): every call carries it as a bearer
 	// token. It is never logged and never put in an error.
 	token string
-	// refused is set once Paseo refused a call as unauthorized or forbidden (HTTP 401 or 403).
+	// refused is set once Paseo refused a call (HTTP 401, 403, or 429 for too many failed attempts): every later call of
+	// the fill fails the same way without a request, so a refused credential is not sent again and again (SR5 L1).
 	refused bool
 }
 
@@ -103,6 +107,9 @@ type rpcResponse struct {
 
 // call runs one browser tool and returns its structured result. Tool errors come back as *callError.
 func (c *mcpClient) call(ctx context.Context, tool string, args map[string]any) (*toolResult, error) {
+	if c.refused {
+		return nil, &callError{kind: "auth", code: "refused"}
+	}
 	id := c.seq.Add(1)
 	body, err := json.Marshal(rpcRequest{JSONRPC: "2.0", ID: id, Method: "tools/call",
 		Params: map[string]any{"name": tool, "arguments": args}})
@@ -127,7 +134,9 @@ func (c *mcpClient) call(ctx context.Context, tool string, args map[string]any) 
 		return nil, &callError{kind: "unavailable"}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	// 429: Paseo's limiter of failed authentications ("Too many authentication attempts"), a refusal too.
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden ||
+		resp.StatusCode == http.StatusTooManyRequests {
 		c.refused = true
 		return nil, &callError{kind: "auth", code: fmt.Sprintf("http_%d", resp.StatusCode)}
 	}
@@ -246,37 +255,130 @@ const maxCredentialFile = 128
 
 var credentialRe = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
-// localCredential reads Paseo's local credential from home ("" when there is none): a regular file (not a link) of
-// this user, at most maxCredentialFile bytes, whose content without surrounding white space has the credential's
-// form. Nothing of it is logged.
-func localCredential(home string) string {
-	if home == "" {
+// PidFile is the file in Paseo's home where the running Paseo daemon (0.21 writes it while it runs) records itself as
+// JSON; its "listen" is the address the daemon holds.
+const PidFile = "paseo.pid"
+
+// maxPidFile is the largest pid file vaultd reads.
+const maxPidFile = 4096
+
+// localCredential reads Paseo's local credential from home for the Paseo daemon at target (vaultd's --paseo address,
+// normalized by normalizeTarget); "" when there is none. As Paseo's own CLI does (readLocalCredentialForTarget), the
+// credential goes only to the daemon that wrote it (SR5 M1): home's pid file must say that the daemon running from
+// home listens on target. home must be a directory of this user that neither group nor others may write, and the
+// credential file a regular file (not a link) of this user with one link (SR5 L2), at most maxCredentialFile bytes,
+// whose content without surrounding white space has the credential's form. Nothing of it is logged.
+func localCredential(home, target string) string {
+	if home == "" || target == "" || !privateDir(home) {
 		return ""
 	}
-	path := filepath.Join(home, CredentialFile)
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxCredentialFile || ownedByMe(fi) != nil {
+	if listen, ok := pidListen(home); !ok || normalizeTarget(listen) != target {
 		return ""
+	}
+	buf, ok := readOwnFile(filepath.Join(home, CredentialFile), maxCredentialFile, true)
+	if !ok {
+		return ""
+	}
+	defer clear(buf)
+	token := strings.TrimSpace(string(buf))
+	if !credentialRe.MatchString(token) {
+		return ""
+	}
+	return token
+}
+
+// privateDir tells whether dir (followed when it is a link) is a directory of this user that neither group nor
+// others may write: no one else can put a file or a link into it.
+func privateDir(dir string) bool {
+	fi, err := os.Stat(dir)
+	return err == nil && fi.IsDir() && ownedByMe(fi) == nil && fi.Mode().Perm()&0o022 == 0
+}
+
+// pidListen reads the "listen" of Paseo's pid file in home: a regular file (not a link) of this user, at most
+// maxPidFile bytes, a JSON object whose "listen" is a string and whose "uid", when it has one, is this user's. Other
+// keys are ignored.
+func pidListen(home string) (string, bool) {
+	buf, ok := readOwnFile(filepath.Join(home, PidFile), maxPidFile, false)
+	if !ok {
+		return "", false
+	}
+	var lock struct {
+		Listen *string          `json:"listen"`
+		UID    *json.RawMessage `json:"uid"`
+	}
+	if json.Unmarshal(buf, &lock) != nil || lock.Listen == nil {
+		return "", false
+	}
+	if lock.UID != nil {
+		var uid int64
+		if json.Unmarshal(*lock.UID, &uid) != nil || uid != int64(os.Getuid()) {
+			return "", false
+		}
+	}
+	return *lock.Listen, true
+}
+
+// readOwnFile reads a small file of this user: a regular file (not a link) owned by the user, at most limit bytes, with
+// exactly one link when oneLink is set. Anything else, or an error, is false. The caller clears the bytes it gets.
+func readOwnFile(path string, limit int, oneLink bool) ([]byte, bool) {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > int64(limit) || ownedByMe(fi) != nil {
+		return nil, false
 	}
 	// O_NOFOLLOW and the same-file check: a link or another file put there after the Lstat is not read; O_NONBLOCK:
 	// a pipe put there does not hang the fill.
 	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: Paseo's home, checked above
 	if err != nil {
-		return ""
+		return nil, false
 	}
 	defer func() { _ = fh.Close() }()
-	if gi, err := fh.Stat(); err != nil || !os.SameFile(fi, gi) {
-		return ""
+	gi, err := fh.Stat()
+	if err != nil || !os.SameFile(fi, gi) || oneLink && !singleLink(gi) {
+		return nil, false
 	}
-	buf := make([]byte, maxCredentialFile+1)
-	defer clear(buf)
+	buf := make([]byte, limit+1)
 	n, _ := io.ReadFull(fh, buf)
-	if n > maxCredentialFile {
+	if n > limit {
+		clear(buf)
+		return nil, false
+	}
+	return buf[:n], true
+}
+
+// singleLink tells whether a file has exactly one link: a hard link to another file of the user has two.
+func singleLink(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink == 1
+}
+
+// normalizeTarget is Paseo's normalizeTarget (local-credential.js) for TCP addresses: "tcp://host:port" and
+// "host:port" give "host:port", a port alone "localhost:<port>", and the loopback hosts 127.0.0.1, ::1 and localhost
+// become "localhost". A Unix socket or a pipe (unix://, pipe://, an absolute path), or anything that is not a host and
+// a port, gives "": it never matches.
+func normalizeTarget(s string) string {
+	s = strings.TrimSpace(s)
+	switch {
+	case strings.HasPrefix(s, "tcp://"):
+		s = strings.TrimPrefix(s, "tcp://")
+	case strings.HasPrefix(s, "unix://"), strings.HasPrefix(s, "pipe://"), strings.HasPrefix(s, "/"),
+		strings.HasPrefix(s, `\\.\pipe\`):
+		return ""
+	case validPort(s):
+		return "localhost:" + s
+	}
+	host, port, err := net.SplitHostPort(s)
+	if err != nil || host == "" || !validPort(port) {
 		return ""
 	}
-	token := strings.TrimSpace(string(buf[:n]))
-	if !credentialRe.MatchString(token) {
-		return ""
+	switch host = strings.ToLower(host); host {
+	case "127.0.0.1", "::1", "localhost":
+		host = "localhost"
 	}
-	return token
+	return net.JoinHostPort(host, port)
+}
+
+// validPort tells whether s is a port number in its plain decimal form (1-65535, no sign, no leading zero).
+func validPort(s string) bool {
+	p, err := strconv.Atoi(s)
+	return err == nil && p >= 1 && p <= 65535 && strconv.Itoa(p) == s
 }
