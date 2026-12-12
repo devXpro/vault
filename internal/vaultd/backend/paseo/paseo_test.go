@@ -286,7 +286,8 @@ func TestHandOverSurvivesCloseFailure(t *testing.T) {
 	}
 }
 
-// When the field-clearing function cannot run, the tab may still hold a value: it is not handed over.
+// When the field-clearing function cannot run (tried twice), the tab may still hold a value: it is not handed over
+// and it is closed after every outcome, needs_code included (SR3 L2).
 func TestNoHandOverWithoutClear(t *testing.T) {
 	for _, otp := range []bool{false, true} {
 		f := paseotest.New(t.TempDir())
@@ -299,14 +300,29 @@ func TestNoHandOverWithoutClear(t *testing.T) {
 		if res.Tab != "" || f.AgentCloses != 0 || !f.AgentTabOpen() {
 			t.Fatalf("otp=%v: tab %q agent closes %d", otp, res.Tab, f.AgentCloses)
 		}
-		// done: as before the hand-over (vaultd's tab closed, the agent's reloaded); needs_code: the tab stays.
-		wantOpen, wantReloads := map[bool]int{false: 0, true: 1}[otp], map[bool]int{false: 1, true: 0}[otp]
-		if f.OpenTabs() != wantOpen || f.AgentReloads != wantReloads {
-			t.Fatalf("otp=%v: open %d reloads %d", otp, f.OpenTabs(), f.AgentReloads)
+		// vaultd's tab closed; after done the agent's is reloaded, as before the hand-over.
+		wantReloads := map[bool]int{false: 1, true: 0}[otp]
+		if f.OpenTabs() != 0 || f.Closed != 1 || f.AgentReloads != wantReloads || f.Cleared != 0 {
+			t.Fatalf("otp=%v: open %d closed %d reloads %d cleared %d", otp, f.OpenTabs(), f.Closed, f.AgentReloads,
+				f.Cleared)
 		}
 		noLeak(t, f)
 		f.Close()
 	}
+}
+
+// A clear that fails once is tried again: the tab is handed over all the same.
+func TestClearRetried(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.ClearFailOnce = true
+	f.After.OTP = true
+	res := fill(t, newBackend(t, f), f.Target())
+	check(t, res, backend.NeedsCode, "")
+	if f.Cleared != 1 || res.Tab == "" || f.OpenTabs() != 1 || f.AgentCloses != 1 {
+		t.Fatalf("cleared %d tab %q open %d agent closes %d", f.Cleared, res.Tab, f.OpenTabs(), f.AgentCloses)
+	}
+	noLeak(t, f)
 }
 
 // A failure before any value reached the page closes vaultd's tab without a clear.

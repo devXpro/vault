@@ -72,6 +72,7 @@ type Fake struct {
 	Delay         time.Duration     // before every answer
 	NoRead        bool              // the page never reads the uploaded file
 	ClearFails    bool              // the clear function cannot run (a tool error)
+	ClearFailOnce bool              // only its first run fails
 	AgentCloseErr string            // browser_close_tab of the agent's own tab answers this Paseo error code
 
 	agentGone bool // the agent's tab was closed
@@ -288,7 +289,8 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 			"format": "aria-yaml", "snapshot": f.snapshot(), "truncated": false}, ""
 	case "browser_evaluate":
 		fn, _ := args["function"].(string)
-		if f.ClearFails && strings.Contains(fn, "Empties, in the page") {
+		if (f.ClearFails || f.ClearFailOnce) && strings.Contains(fn, "Empties, in the page") {
+			f.ClearFailOnce = false
 			return nil, "browser_timeout"
 		}
 		res := f.evaluate(fn)
