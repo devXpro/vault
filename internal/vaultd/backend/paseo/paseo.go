@@ -163,7 +163,10 @@ func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 	defer cancel()
 	cleared := true
 	if f.touched {
-		cleared = f.clear(cctx) || f.clear(cctx)
+		cleared = f.clear(cctx)
+		if !cleared {
+			cleared = f.clear(cctx) // once more: a Paseo hiccup should not cost the hand-over
+		}
 	}
 	handOver := res.Outcome == backend.Done || res.Outcome == backend.NeedsCode
 	if handOver && cleared {
