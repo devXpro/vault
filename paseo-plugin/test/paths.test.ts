@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PASEO, parsePaseoConfig, paseoURL, pathsFor, readPaseoConfig } from "../server/paths";
+import { DEFAULT_PASEO, parsePaseoConfig, paseoHome, paseoURL, pathsFor, readPaseoConfig } from "../server/paths";
 import { paseoConfig, scratch } from "./fakes";
 
 describe("paths", () => {
@@ -44,6 +44,13 @@ describe("Paseo's config", () => {
     expect(paseoURL("unix:///tmp/paseo.sock")).toBe(DEFAULT_PASEO);
     expect(paseoURL("127.0.0.1:99999")).toBe(DEFAULT_PASEO);
     expect(paseoURL("")).toBe(DEFAULT_PASEO);
+  });
+
+  it("finds Paseo's home: an absolute PASEO_HOME, else ~/.paseo", () => {
+    expect(paseoHome("/home/alice", {})).toBe("/home/alice/.paseo");
+    expect(paseoHome("/home/alice", { PASEO_HOME: "/data/paseo" })).toBe("/data/paseo");
+    expect(paseoHome("/home/alice", { PASEO_HOME: "relative/paseo" })).toBe("/home/alice/.paseo");
+    expect(paseoHome("/home/alice", { PASEO_HOME: "" })).toBe("/home/alice/.paseo");
   });
 
   it("reads the file under PASEO_HOME or ~/.paseo", async () => {

@@ -92,6 +92,10 @@ describe("viewOf", () => {
       problem: "keychain_denied",
       pairAgain: false,
     });
+    expect(viewOf(at({ state: "paired", last_error: "paseo_auth" }))).toMatchObject({
+      problem: "paseo_auth",
+      pairAgain: false,
+    });
     expect(viewOf(at({ state: "repairing" }))).toMatchObject({ kind: "paired", repairing: true, last: null });
   });
 

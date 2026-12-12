@@ -72,11 +72,15 @@ deliberately: read the next release's changes, then install it again with its ta
     moved into place. The log: `~/Library/Logs/vaultd/build.log`.
 - **The Keychain.** Every build has a new signature, so after each update macOS asks once whether `vaultd` may use its
   Keychain item: click **Always Allow**.
-- **Run.** The plugin runs `vaultd run --backend paseo --paseo <Paseo's address> --parent-watch` as its child, with
+- **Run.** The plugin runs `vaultd run --backend paseo --paseo <Paseo's address> --paseo-home <Paseo's home> --parent-watch` as its child, with
   its output in `~/Library/Logs/vaultd/vaultd.log`. `vaultd` stops when the plugin stops (it watches the pipe the
   plugin holds) and is started again, after a growing pause, when it exits. Paseo's address comes from `PASEO_LISTEN`
   or `daemon.listen` in Paseo's config (a loopback TCP address; anything else means `127.0.0.1:6767`). From that
-  config the plugin reads only that and its own directory (`plugins.vault.path`).
+  config the plugin reads only that and its own directory (`plugins.vault.path`). Paseo's home is `PASEO_HOME` (an
+  absolute path) or `~/.paseo`; `vaultd` reads Paseo's local credential from it itself during a fill (Paseo 0.21 needs
+  it), so the child's environment carries nothing of Paseo's. After `paseo plugin update` Paseo restarts the plugin
+  before it writes the new checkout's path: the builder looks again every 500 ms for up to 10 s before it says the
+  plugin's files were not found.
 - **Another vaultd.** When a `vaultd` already answers on the control socket (an older LaunchAgent, or one started in a
   terminal), the plugin uses it and starts none. To let the plugin run it, remove the LaunchAgent:
   `launchctl bootout gui/$(id -u)/<its label>` and delete its plist from `~/Library/LaunchAgents`.

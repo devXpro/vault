@@ -47,6 +47,11 @@ export interface PaseoConfig {
   paseo: string;
 }
 
+/** Paseo's home directory: `$PASEO_HOME` when it is an absolute path, else `<home>/.paseo`. */
+export function paseoHome(home: string, env: NodeJS.ProcessEnv): string {
+  return env.PASEO_HOME && path.isAbsolute(env.PASEO_HOME) ? env.PASEO_HOME : path.join(home, ".paseo");
+}
+
 /**
  * Reads Paseo's config (`$PASEO_HOME/config.json`, default `~/.paseo/config.json`). A plugin cannot find its own
  * directory otherwise: Paseo compiles it to a bundle without `import.meta` or `__dirname`, and its working directory
@@ -54,10 +59,9 @@ export interface PaseoConfig {
  * `daemon.listen` are read; nothing of the file is logged.
  */
 export async function readPaseoConfig(home: string, env: NodeJS.ProcessEnv): Promise<PaseoConfig> {
-  const dir = env.PASEO_HOME && path.isAbsolute(env.PASEO_HOME) ? env.PASEO_HOME : path.join(home, ".paseo");
   let text = "";
   try {
-    text = await fs.readFile(path.join(dir, "config.json"), "utf8");
+    text = await fs.readFile(path.join(paseoHome(home, env), "config.json"), "utf8");
   } catch {
     // No config: Paseo's defaults.
   }
