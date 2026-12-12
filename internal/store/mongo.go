@@ -30,9 +30,21 @@ type mdoc struct {
 	Ver       int64    `bson:"ver"`
 	State     []byte   `bson:"state"`
 	Receivers []string `bson:"rcvs"`
-	PairHash  string   `bson:"pair,omitempty"`
 	Due       int64    `bson:"due"`
 	OutIDs    []string `bson:"out"`
+}
+
+// mpairing is a pending pairing as Mongo keeps it.
+type mpairing struct {
+	Code     string `bson:"_id"`
+	Ver      int64  `bson:"ver"`
+	Sealed   []byte `bson:"sealed"`
+	Expires  int64  `bson:"exp"`
+	Acc      string `bson:"acc,omitempty"`
+	Person   string `bson:"person,omitempty"`
+	Rcv      string `bson:"rcv,omitempty"`
+	Deadline int64  `bson:"deadline,omitempty"`
+	Status   string `bson:"status,omitempty"`
 }
 
 type mkey struct {
@@ -60,16 +72,23 @@ func OpenMongo(ctx context.Context, url, name string) (*Mongo, error) {
 	return m, nil
 }
 
-func (m *Mongo) people() *mongo.Collection { return m.db.Collection("people") }
-func (m *Mongo) keys() *mongo.Collection   { return m.db.Collection("keys") }
+func (m *Mongo) people() *mongo.Collection   { return m.db.Collection("people") }
+func (m *Mongo) keys() *mongo.Collection     { return m.db.Collection("keys") }
+func (m *Mongo) pairings() *mongo.Collection { return m.db.Collection("pairings") }
 
 func (m *Mongo) indexes(ctx context.Context) error {
 	_, err := m.people().Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "acc", Value: 1}}},
 		{Keys: bson.D{{Key: "rcvs", Value: 1}}},
-		{Keys: bson.D{{Key: "pair", Value: 1}}, Options: options.Index().SetSparse(true)},
 		{Keys: bson.D{{Key: "due", Value: 1}}},
 		{Keys: bson.D{{Key: "out", Value: 1}}},
+	})
+	if err != nil {
+		return fmt.Errorf("store: indexes: %w", err)
+	}
+	_, err = m.pairings().Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "exp", Value: 1}}},
+		{Keys: bson.D{{Key: "acc", Value: 1}, {Key: "person", Value: 1}}, Options: options.Index().SetSparse(true)},
 	})
 	if err != nil {
 		return fmt.Errorf("store: indexes: %w", err)
@@ -114,8 +133,8 @@ func (m *Mongo) AddKey(ctx context.Context, acc string, wrapped []byte) ([]byte,
 }
 
 func fromM(d mdoc) Doc {
-	return Doc{Acc: d.Acc, Person: d.Person, Ver: d.Ver, State: d.State, Receivers: d.Receivers, PairHash: d.PairHash,
-		Due: d.Due, OutIDs: d.OutIDs}
+	return Doc{Acc: d.Acc, Person: d.Person, Ver: d.Ver, State: d.State, Receivers: d.Receivers, Due: d.Due,
+		OutIDs: d.OutIDs}
 }
 
 func (m *Mongo) one(ctx context.Context, filter bson.M) (Doc, error) {
@@ -160,14 +179,6 @@ func (m *Mongo) ByReceiver(ctx context.Context, rcv string) (Doc, error) {
 	return m.one(ctx, bson.M{"rcvs": rcv})
 }
 
-// ByPairHash implements Store.
-func (m *Mongo) ByPairHash(ctx context.Context, hash string) (Doc, error) {
-	if hash == "" {
-		return Doc{}, ErrNotFound
-	}
-	return m.one(ctx, bson.M{"pair": hash})
-}
-
 // ByOutIDs implements Store.
 func (m *Mongo) ByOutIDs(ctx context.Context, ids []string) ([]Doc, error) {
 	if len(ids) == 0 {
@@ -189,7 +200,7 @@ func (m *Mongo) DueBy(ctx context.Context, now int64, limit int) ([]Doc, error) 
 // Put implements Store.
 func (m *Mongo) Put(ctx context.Context, d Doc) (int64, error) {
 	next := mdoc{ID: key(d.Acc, d.Person), Acc: d.Acc, Person: d.Person, Ver: d.Ver + 1, State: d.State,
-		Receivers: nonNil(d.Receivers), PairHash: d.PairHash, Due: d.Due, OutIDs: nonNil(d.OutIDs)}
+		Receivers: nonNil(d.Receivers), Due: d.Due, OutIDs: nonNil(d.OutIDs)}
 	if d.Ver == 0 {
 		_, err := m.people().InsertOne(ctx, next)
 		if mongo.IsDuplicateKeyError(err) {
@@ -222,6 +233,9 @@ func (m *Mongo) DeletePerson(ctx context.Context, acc, person string) error {
 	if _, err := m.people().DeleteOne(ctx, bson.M{"_id": key(acc, person)}); err != nil {
 		return fmt.Errorf("store: delete person: %w", err)
 	}
+	if _, err := m.pairings().DeleteMany(ctx, bson.M{"acc": acc, "person": person}); err != nil {
+		return fmt.Errorf("store: delete person: %w", err)
+	}
 	return nil
 }
 
@@ -232,6 +246,71 @@ func (m *Mongo) DeleteAccount(ctx context.Context, acc string) error {
 	}
 	if _, err := m.people().DeleteMany(ctx, bson.M{"acc": acc}); err != nil {
 		return fmt.Errorf("store: delete account: %w", err)
+	}
+	if _, err := m.pairings().DeleteMany(ctx, bson.M{"acc": acc}); err != nil {
+		return fmt.Errorf("store: delete account: %w", err)
+	}
+	return nil
+}
+
+// GetPairing implements Store.
+func (m *Mongo) GetPairing(ctx context.Context, code string) (Pairing, error) {
+	var p mpairing
+	err := m.pairings().FindOne(ctx, bson.M{"_id": code}).Decode(&p)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return Pairing{}, ErrNotFound
+	}
+	if err != nil {
+		return Pairing{}, fmt.Errorf("store: pairing: %w", err)
+	}
+	return Pairing(p), nil
+}
+
+// PutPairing implements Store.
+func (m *Mongo) PutPairing(ctx context.Context, p Pairing) (int64, error) {
+	next := mpairing(p)
+	next.Ver++
+	if p.Ver == 0 {
+		_, err := m.pairings().InsertOne(ctx, next)
+		if mongo.IsDuplicateKeyError(err) {
+			return 0, ErrConflict
+		}
+		if err != nil {
+			return 0, fmt.Errorf("store: put pairing: %w", err)
+		}
+		return next.Ver, nil
+	}
+	res, err := m.pairings().ReplaceOne(ctx, bson.M{"_id": p.Code, "ver": p.Ver}, next)
+	if err != nil {
+		return 0, fmt.Errorf("store: put pairing: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return 0, ErrConflict
+	}
+	return next.Ver, nil
+}
+
+// DeletePairing implements Store.
+func (m *Mongo) DeletePairing(ctx context.Context, code string) error {
+	if _, err := m.pairings().DeleteOne(ctx, bson.M{"_id": code}); err != nil {
+		return fmt.Errorf("store: delete pairing: %w", err)
+	}
+	return nil
+}
+
+// CountPairings implements Store.
+func (m *Mongo) CountPairings(ctx context.Context, now int64) (int, error) {
+	n, err := m.pairings().CountDocuments(ctx, bson.M{"exp": bson.M{"$gt": now}})
+	if err != nil {
+		return 0, fmt.Errorf("store: count pairings: %w", err)
+	}
+	return int(n), nil
+}
+
+// DropPairings implements Store.
+func (m *Mongo) DropPairings(ctx context.Context, now int64) error {
+	if _, err := m.pairings().DeleteMany(ctx, bson.M{"exp": bson.M{"$lte": now}}); err != nil {
+		return fmt.Errorf("store: drop pairings: %w", err)
 	}
 	return nil
 }

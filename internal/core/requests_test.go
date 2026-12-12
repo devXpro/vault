@@ -23,6 +23,7 @@ func setup(t *testing.T) (*env, *receiver, *receiver) {
 	rec := e.state(a).Records[0].ID
 	if err := e.svc.update(e.ctx, a.Acc, a.Sub, func(st *State, _ time.Time) error {
 		st.receiver(mac.rcv).Known = []string{rec}
+		st.Confirms = nil // the two pairings' trust confirmations: the tests count the budget from zero
 		return nil
 	}); err != nil {
 		t.Fatal(err)

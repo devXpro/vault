@@ -10,8 +10,9 @@ import (
 // The sentences of the MCP tools (PROTOCOL §6). They never depend on whether an alias or a site that the receiver does
 // not know exists among the person's records.
 const (
-	txtNoReceivers = "No receiver is paired. The owner pairs one on the Vault screen of the Family Hub."
-	txtRevealSent  = "If a login named “%s” exists, the owner's phone asks to show it there. You will not see it."
+	txtNoReceivers = "No receiver is paired. The owner pairs one from the Mac (the Vault plugin of Paseo, or vaultd " +
+		"pair) and the Family Hub app on the iPhone."
+	txtRevealSent = "If a login named “%s” exists, the owner's phone asks to show it there. You will not see it."
 	// txtConfirmLimit: the hub sends a person at most contract.ConfirmMaxPer10Min approvals of one module in 10 minutes.
 	txtConfirmLimit = "The owner's phone already got the most approval requests the Family Hub sends in 10 minutes."
 	// txtConfirmFailed is vault_wait's sentence for a request that failed with failConfirmLimit.
@@ -92,6 +93,7 @@ type Refusal struct {
 	Code    string
 	Message string
 	Field   string
+	key     string // the sentence's key in the catalogs
 }
 
 func (r *Refusal) Error() string { return r.Code }
@@ -115,7 +117,12 @@ var (
 )
 
 func newRefusal(status int, code, field string) *Refusal {
-	return &Refusal{status, code, textsEN["ref."+code], field}
+	return newRefusalKey(status, code, field, "ref."+code)
+}
+
+// newRefusalKey is a refusal whose sentence has a key of its own: two refusals of one code may say different things.
+func newRefusalKey(status int, code, field, key string) *Refusal {
+	return &Refusal{Status: status, Code: code, Message: textsEN[key], Field: field, key: key}
 }
 
 // localize puts the sentence of a refusal in lang; anything else is returned as it is.
@@ -123,7 +130,7 @@ func localize(err error, lang string) error {
 	var ref *Refusal
 	if errors.As(err, &ref) {
 		c := *ref
-		c.Message = tr(lang, "ref."+ref.Code)
+		c.Message = tr(lang, ref.key)
 		return &c
 	}
 	return err

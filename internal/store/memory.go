@@ -9,16 +9,17 @@ import (
 
 // Memory is a Store in memory, for tests and local runs.
 type Memory struct {
-	mu   sync.Mutex
-	keys map[string][]byte
-	docs map[string]Doc // acc + "/" + person
+	mu       sync.Mutex
+	keys     map[string][]byte
+	docs     map[string]Doc // acc + "/" + person
+	pairings map[string]Pairing
 }
 
 var _ Store = (*Memory)(nil)
 
 // NewMemory returns an empty Memory.
 func NewMemory() *Memory {
-	return &Memory{keys: map[string][]byte{}, docs: map[string]Doc{}}
+	return &Memory{keys: map[string][]byte{}, docs: map[string]Doc{}, pairings: map[string]Pairing{}}
 }
 
 func key(acc, person string) string { return acc + "/" + person }
@@ -94,14 +95,6 @@ func (m *Memory) ByReceiver(_ context.Context, rcv string) (Doc, error) {
 	return m.find(func(d Doc) bool { return slices.Contains(d.Receivers, rcv) })
 }
 
-// ByPairHash implements Store.
-func (m *Memory) ByPairHash(_ context.Context, hash string) (Doc, error) {
-	if hash == "" {
-		return Doc{}, ErrNotFound
-	}
-	return m.find(func(d Doc) bool { return d.PairHash == hash })
-}
-
 // ByOutIDs implements Store.
 func (m *Memory) ByOutIDs(_ context.Context, ids []string) ([]Doc, error) {
 	return m.filter(len(m.docs)+1, func(d Doc) bool {
@@ -145,6 +138,7 @@ func (m *Memory) DeletePerson(_ context.Context, acc, person string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.docs, key(acc, person))
+	maps.DeleteFunc(m.pairings, func(_ string, p Pairing) bool { return p.Acc == acc && p.Person == person })
 	return nil
 }
 
@@ -158,6 +152,63 @@ func (m *Memory) DeleteAccount(_ context.Context, acc string) error {
 			delete(m.docs, k)
 		}
 	}
+	maps.DeleteFunc(m.pairings, func(_ string, p Pairing) bool { return p.Acc == acc })
+	return nil
+}
+
+// GetPairing implements Store.
+func (m *Memory) GetPairing(_ context.Context, code string) (Pairing, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.pairings[code]
+	if !ok {
+		return Pairing{}, ErrNotFound
+	}
+	p.Sealed = slices.Clone(p.Sealed)
+	return p, nil
+}
+
+// PutPairing implements Store.
+func (m *Memory) PutPairing(_ context.Context, p Pairing) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.pairings[p.Code]
+	switch {
+	case !ok && p.Ver != 0, ok && cur.Ver != p.Ver:
+		return 0, ErrConflict
+	}
+	p.Sealed = slices.Clone(p.Sealed)
+	p.Ver++
+	m.pairings[p.Code] = p
+	return p.Ver, nil
+}
+
+// DeletePairing implements Store.
+func (m *Memory) DeletePairing(_ context.Context, code string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.pairings, code)
+	return nil
+}
+
+// CountPairings implements Store.
+func (m *Memory) CountPairings(_ context.Context, now int64) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, p := range m.pairings {
+		if p.Expires > now {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// DropPairings implements Store.
+func (m *Memory) DropPairings(_ context.Context, now int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.pairings, func(_ string, p Pairing) bool { return p.Expires <= now })
 	return nil
 }
 

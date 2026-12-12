@@ -225,20 +225,56 @@ func (r *receiver) callAs(k *ecdsa.PrivateKey, op string, payload any) (any, err
 	return r.e.svc.Receive(r.e.ctx, op, raw)
 }
 
-// pair pairs the receiver with a pairing code the person makes on the screen.
+// pair pairs the receiver as pairing v2 goes (PROTOCOL §8.3): pair_start, the person enters its code in the form pair,
+// the phone approves the trust confirmation (which the hub then acknowledges), and pair_wait hands the pairing out.
 func (r *receiver) pair(c Caller, name, mode string) {
 	r.e.t.Helper()
-	code := r.e.pairingCode(c)
-	res, err := r.call(wire.OpPair, wire.Pair{Code: code, Name: name, Pub: r.pub(), Backends: []string{"paseo"},
-		Mode: mode, TS: r.e.clock.now().Unix(), N: wire.Nonce()})
-	if err != nil {
-		r.e.t.Fatalf("pair: %v", err)
+	code := r.start(name, mode)
+	if _, err := r.e.submitPair(c, code); err != nil {
+		r.e.t.Fatalf("the form pair: %v", err)
 	}
-	a := res.(wire.PairAnswer)
-	if a.Fingerprint != confirm.Fingerprint(confirm.PublicKey(r.identity)) || a.Hub != hub {
-		r.e.t.Fatal("the fingerprint is not the receiver's, or the hub is not HUB_ISSUER")
+	item := r.e.trustItem(c, code)
+	if err := r.e.svc.Result(r.e.ctx, c, r.e.phone.decide(item, contract.ResultApproved, "", "", r.e.clock.now())); err != nil {
+		r.e.t.Fatalf("the trust result: %v", err)
+	}
+	if err := r.e.svc.Outbox().Ack(r.e.ctx, []string{item.ID}); err != nil {
+		r.e.t.Fatal(err)
+	}
+	a, err := r.waitPair(0)
+	if err != nil || a.Status != wire.PairPaired {
+		r.e.t.Fatalf("pair_wait: %+v %v", a, err)
+	}
+	if a.Fingerprint != r.fingerprint() || a.Hub != hub || !wire.ReceiverName.MatchString(a.Name) ||
+		a.Device != confirm.Encode(confirm.PublicKey(r.e.phone.sign)) || (a.Ticket != "") != (mode == wire.ModeMemory) {
+		r.e.t.Fatalf("the pairing handed out is not right: %+v", a)
 	}
 	r.rcv, r.cap, r.ticket = a.Rcv, a.Cap, a.Ticket
+}
+
+// start calls pair_start and returns the code.
+func (r *receiver) start(name, mode string) string {
+	r.e.t.Helper()
+	res, err := r.call(wire.OpPairStart, wire.PairStart{Pub: r.pub(), Name: name, Backends: []string{"paseo"},
+		Mode: mode, TS: r.e.clock.now().Unix(), N: wire.Nonce(), Inst: r.inst})
+	if err != nil {
+		r.e.t.Fatalf("pair_start: %v", err)
+	}
+	a := res.(wire.PairStartAnswer)
+	if a.Code != wire.PairCode(r.fingerprint()) || a.Hub != hub {
+		r.e.t.Fatalf("pair_start answered %+v", a)
+	}
+	return a.Code
+}
+
+// waitPair calls pair_wait.
+func (r *receiver) waitPair(wait int) (wire.PairWaitAnswer, error) {
+	r.e.t.Helper()
+	res, err := r.call(wire.OpPairWait, wire.PairWait{Pub: r.pub(), Wait: wait, TS: r.e.clock.now().Unix(),
+		N: wire.Nonce(), Inst: r.inst})
+	if err != nil {
+		return wire.PairWaitAnswer{}, err
+	}
+	return res.(wire.PairWaitAnswer), nil
 }
 
 // poll polls once without waiting.
@@ -291,13 +327,22 @@ func (r *receiver) report(req, outcome string) {
 	}
 }
 
-// pairingCode taps Pair on the screen and reads the code.
-func (e *env) pairingCode(c Caller) string {
+// submitPair sends the form pair with a code, as the iPhone app does after a scan or typing.
+func (e *env) submitPair(c Caller, code string) (contract.TabActionResult, error) {
+	return e.svc.FormPost(e.ctx, c, formPair, contract.FormRequest{Values: map[string]string{"code": code},
+		Action: actPair})
+}
+
+// trustItem is the trust confirmation of the person's receiver whose pairing has this code.
+func (e *env) trustItem(c Caller, code string) contract.OutboxItem {
 	e.t.Helper()
-	if _, err := e.svc.TabAction(e.ctx, c, contract.TabActionRequest{Action: actPair}); err != nil {
-		e.t.Fatal(err)
+	for _, rc := range e.state(c).Receivers {
+		if rc.Pair != nil && rc.Pair.Code == code {
+			return e.item(trustID(rc.ID))
+		}
 	}
-	return e.state(c).Pairing.Code
+	e.t.Fatal("no receiver waits for its trust confirmation")
+	return contract.OutboxItem{}
 }
 
 // addRecord adds a record through the add form, as the iPhone app sends it.

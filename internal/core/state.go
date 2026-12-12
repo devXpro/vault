@@ -12,7 +12,6 @@ type State struct {
 	Recent    string     `json:"recent,omitempty"` // the record the person added or marked "Use next" last
 	Receivers []Receiver `json:"receivers,omitempty"`
 	Requests  []Request  `json:"requests,omitempty"`
-	Pairing   *Pairing   `json:"pairing,omitempty"`
 	// Outbox holds the items the hub has not acknowledged yet.
 	Outbox []contract.OutboxItem `json:"outbox,omitempty"`
 	// Logins and Shows are the Unix seconds of the person's vault_login and reveal calls of the last 10 minutes.
@@ -58,7 +57,7 @@ type Receiver struct {
 	Mode     string   `json:"mode"`
 	Created  int64    `json:"created"`
 	Seen     int64    `json:"seen,omitempty"`
-	Trusted  bool     `json:"trusted,omitempty"` // the phone approved a login for it once
+	Trusted  bool     `json:"trusted,omitempty"` // the phone approved its pairing, or a login for it once
 	Known    []string `json:"known,omitempty"`   // record ids approved with it
 	Revoked  int64    `json:"revoked,omitempty"`
 	Why      string   `json:"why,omitempty"`  // why it was revoked: why*
@@ -67,7 +66,28 @@ type Receiver struct {
 	// call.
 	Issue  bool    `json:"issue,omitempty"`
 	Repair *Repair `json:"repair,omitempty"`
+	// Device is the signing key of the phone that approved the pairing (base64url of the 65-byte point), the one key
+	// the receiver takes envelopes from (PROTOCOL §8.3). Empty for a generation a re-pair made.
+	Device string `json:"device,omitempty"`
+	// Pair is the receiver's pairing while it is open (PROTOCOL §8.3): until the person decides, then until the
+	// receiver fetched its capability.
+	Pair *PairOpen `json:"pair,omitempty"`
 }
+
+// PairOpen is a receiver's open pairing. A receiver whose pairing waits for the person's decision (Item set) is not
+// usable and not shown; an approved one keeps its capability and ticket in clear here (only in the sealed state) until
+// the receiver's first poll or Until, whichever comes first.
+type PairOpen struct {
+	Code     string               `json:"code"`               // the pending pairing's code
+	Item     *contract.OutboxItem `json:"item,omitempty"`     // the trust confirmation as sent, until decided
+	Deadline int64                `json:"deadline,omitempty"` // when vault stops waiting for the decision
+	Cap      string               `json:"cap"`                // the capability in clear
+	Ticket   string               `json:"ticket,omitempty"`   // the re-pair ticket in clear (memory mode)
+	Until    int64                `json:"until,omitempty"`    // approved: pair_wait hands the pairing out until then
+}
+
+// pairing reports whether the receiver's pairing waits for the person's decision.
+func (rc *Receiver) pairing() bool { return rc.Pair != nil && rc.Pair.Item != nil }
 
 // Why a receiver was revoked.
 const (
@@ -93,13 +113,6 @@ const (
 	repairPending  = "pending"
 	repairApproved = "approved"
 )
-
-// Pairing is the person's open pairing code.
-type Pairing struct {
-	Code    string `json:"code"` // the normalised code, shown on the screen until it is used or expires
-	Hash    string `json:"hash"` // hex SHA-256 of Code: the receiver API finds the person by it
-	Expires int64  `json:"expires"`
-}
 
 // Request is one login request (PROTOCOL §7).
 type Request struct {
@@ -252,6 +265,14 @@ func (st *State) request(id string) *Request {
 // them.
 func (st *State) dropOutbox(ids ...string) {
 	st.Outbox = slices.DeleteFunc(st.Outbox, func(it contract.OutboxItem) bool { return slices.Contains(ids, it.ID) })
+}
+
+// dropReceiver removes a receiver whose pairing failed, with its trust confirmation if the hub has not taken it.
+func (st *State) dropReceiver(id string) {
+	if rc := st.receiver(id); rc != nil && rc.Pair != nil && rc.Pair.Item != nil {
+		st.dropOutbox(rc.Pair.Item.ID)
+	}
+	st.Receivers = slices.DeleteFunc(st.Receivers, func(rc Receiver) bool { return rc.ID == id })
 }
 
 // openCodes are the codes in use by the person's open requests and re-pairs.

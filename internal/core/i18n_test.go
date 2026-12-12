@@ -60,7 +60,7 @@ func TestCatalogs(t *testing.T) {
 			case key == "tab.title":
 				limit = contract.TabMaxTitle
 			case strings.HasPrefix(key, "confirm.") && key != "confirm.login_title" && key != "confirm.show_title" &&
-				key != "confirm.repair_title":
+				key != "confirm.repair_title" && key != "confirm.pair_title":
 				limit = contract.ConfirmMaxLine - 40 // room for the value the line carries
 			case strings.HasPrefix(key, "confirm."):
 				limit = contract.ItemMaxTitle - 40

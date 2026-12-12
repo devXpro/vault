@@ -33,7 +33,7 @@ func Run(t *testing.T, s store.Store) {
 
 	t.Run("documents", func(t *testing.T) {
 		d := store.Doc{Acc: "acc_a", Person: "per_a", State: []byte("s1"), Receivers: []string{"rcv_1", "rcv_2"},
-			PairHash: "h1", Due: 100, OutIDs: []string{"vault:x"}}
+			Due: 100, OutIDs: []string{"vault:x"}}
 		v, err := s.Put(ctx, d)
 		if err != nil || v != 1 {
 			t.Fatalf("Put new: %d %v", v, err)
@@ -42,32 +42,100 @@ func Run(t *testing.T, s store.Store) {
 			t.Fatalf("a second new Put: %v", err)
 		}
 		got, err := s.Get(ctx, "acc_a", "per_a")
-		if err != nil || got.Ver != 1 || !bytes.Equal(got.State, d.State) || got.PairHash != "h1" || got.Due != 100 {
+		if err != nil || got.Ver != 1 || !bytes.Equal(got.State, d.State) || got.Due != 100 {
 			t.Fatalf("Get: %+v %v", got, err)
 		}
-		for name, find := range map[string]func() (store.Doc, error){
-			"ByReceiver": func() (store.Doc, error) { return s.ByReceiver(ctx, "rcv_2") },
-			"ByPairHash": func() (store.Doc, error) { return s.ByPairHash(ctx, "h1") },
-		} {
-			if got, err := find(); err != nil || got.Person != "per_a" {
-				t.Fatalf("%s: %+v %v", name, got, err)
-			}
+		if got, err := s.ByReceiver(ctx, "rcv_2"); err != nil || got.Person != "per_a" {
+			t.Fatalf("ByReceiver: %+v %v", got, err)
 		}
 		if _, err := s.ByReceiver(ctx, "rcv_none"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("ByReceiver of an unknown id: %v", err)
 		}
-		if _, err := s.ByPairHash(ctx, ""); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("ByPairHash of nothing: %v", err)
-		}
-		got.State, got.PairHash, got.Due, got.OutIDs = []byte("s2"), "", 0, nil
+		got.State, got.Due, got.OutIDs = []byte("s2"), 0, nil
 		if v, err := s.Put(ctx, got); err != nil || v != 2 {
 			t.Fatalf("Put over v1: %d %v", v, err)
 		}
 		if _, err := s.Put(ctx, got); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("Put over a stale version: %v", err)
 		}
-		if _, err := s.ByPairHash(ctx, "h1"); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("a cleared pairing hash still finds: %v", err)
+	})
+
+	t.Run("pairings", func(t *testing.T) {
+		if _, err := s.GetPairing(ctx, "AAAABBBBCCCCDDDD"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("GetPairing of an unknown code: %v", err)
+		}
+		p := store.Pairing{Code: "AAAABBBBCCCCDDDD", Sealed: []byte("x"), Expires: 100}
+		if v, err := s.PutPairing(ctx, p); err != nil || v != 1 {
+			t.Fatalf("PutPairing new: %d %v", v, err)
+		}
+		if _, err := s.PutPairing(ctx, p); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("a second new PutPairing: %v", err)
+		}
+		got, err := s.GetPairing(ctx, p.Code)
+		if err != nil || got.Ver != 1 || string(got.Sealed) != "x" || got.Expires != 100 || got.Acc != "" {
+			t.Fatalf("GetPairing: %+v %v", got, err)
+		}
+		got.Acc, got.Person, got.Rcv, got.Deadline, got.Status, got.Expires = "acc_p", "per_p", "rcv_p", 150, "denied", 200
+		if v, err := s.PutPairing(ctx, got); err != nil || v != 2 {
+			t.Fatalf("PutPairing over v1: %d %v", v, err)
+		}
+		if _, err := s.PutPairing(ctx, got); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("PutPairing over a stale version: %v", err)
+		}
+		got, err = s.GetPairing(ctx, p.Code)
+		if err != nil || got.Acc != "acc_p" || got.Person != "per_p" || got.Rcv != "rcv_p" || got.Deadline != 150 ||
+			got.Status != "denied" || got.Expires != 200 {
+			t.Fatalf("GetPairing after a bind: %+v %v", got, err)
+		}
+		for i, exp := range []int64{50, 300} {
+			c := []string{"EEEEFFFFGGGGHHHH", "IIIIJJJJKKKKLLLL"}[i]
+			if _, err := s.PutPairing(ctx, store.Pairing{Code: c, Sealed: []byte("y"), Expires: exp}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n, err := s.CountPairings(ctx, 100); err != nil || n != 2 {
+			t.Fatalf("CountPairings: %d %v", n, err)
+		}
+		if err := s.DropPairings(ctx, 100); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.GetPairing(ctx, "EEEEFFFFGGGGHHHH"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal("an expired pairing survived DropPairings")
+		}
+		if n, _ := s.CountPairings(ctx, 0); n != 2 {
+			t.Fatalf("DropPairings dropped a live pairing: %d left", n)
+		}
+		if err := s.DeletePairing(ctx, "IIIIJJJJKKKKLLLL"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeletePairing(ctx, "IIIIJJJJKKKKLLLL"); err != nil {
+			t.Fatal("a second pairing delete failed")
+		}
+		if _, err := s.GetPairing(ctx, "IIIIJJJJKKKKLLLL"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal("a deleted pairing is still there")
+		}
+		// A person's delete takes the pairings bound to the person; an account's delete those bound to the account.
+		if err := s.DeletePerson(ctx, "acc_p", "per_other"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.GetPairing(ctx, p.Code); err != nil {
+			t.Fatal("another person's delete took the pairing")
+		}
+		if err := s.DeletePerson(ctx, "acc_p", "per_p"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.GetPairing(ctx, p.Code); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal("the person's delete left the pairing bound to the person")
+		}
+		if _, err := s.PutPairing(ctx, store.Pairing{Code: p.Code, Sealed: []byte("z"), Expires: 400, Acc: "acc_p",
+			Person: "per_q", Rcv: "rcv_q"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteAccount(ctx, "acc_p"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.GetPairing(ctx, p.Code); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal("the account's delete left a pairing bound to it")
 		}
 	})
 

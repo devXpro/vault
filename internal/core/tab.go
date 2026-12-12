@@ -18,17 +18,14 @@ import (
 const (
 	secPickPrefix = "pick:"
 	secRepairs    = "repairs"
-	secPairing    = "pairing"
 	secLogins     = "logins"
 	secReceivers  = "receivers"
 	secRequests   = "requests"
 
-	rowCode = "code"
 	rowNone = "none"
 
 	actAdd     = "add"
 	actPair    = "pair"
-	actCancel  = "cancel"
 	actUseNext = "use_next"
 	actShow    = "show"
 	actEdit    = "edit"
@@ -66,7 +63,7 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 	doc := &contract.TabDocument{Version: contract.TabDocumentVersion, Title: tr(lang, "tab.title"), RefreshAfter: 300,
 		Sections: []contract.TabSection{},
 		Actions: []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Form: formAdd},
-			{ID: actPair, Title: tr(lang, "act.pair")}},
+			{ID: actPair, Title: tr(lang, "act.pair"), Form: formPair}},
 		Empty: &contract.TabEmpty{Title: tr(lang, "tab.empty.title"), Text: tr(lang, "tab.empty.text")}}
 	urgent := false
 	rows := 0
@@ -120,25 +117,14 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 	}
 	addSection(repairs)
 
-	// Pairing.
-	if p := st.Pairing; p != nil {
-		urgent = true
-		footer := tr(lang, "tab.pair_footer")
-		if s.pairingPaused(now) > 0 {
-			footer += " " + tr(lang, "tab.pair_paused")
-		}
-		addSection(contract.TabSection{ID: secPairing, Title: tr(lang, "tab.pairing"), Footer: footer,
-			Rows: []contract.TabRow{{ID: rowCode, Title: p.Code[:5] + "-" + p.Code[5:],
-				Subtitle: tr(lang, "tab.pair_sub", s.hub, in(now, p.Expires, lang)),
-				Actions:  []contract.TabAction{{ID: actCancel, Title: tr(lang, "act.cancel")}}}}})
-	}
-
 	// Receivers and recent requests are drawn before the logins are cut to fit the row limit.
 	receivers := contract.TabSection{ID: secReceivers, Title: tr(lang, "tab.receivers")}
 	for _, rc := range st.Receivers {
 		pub, _ := confirm.DecodeKey(rc.Identity)
 		row := contract.TabRow{ID: rc.ID, Title: rc.Name}
 		switch {
+		case rc.pairing():
+			continue // the phone asks the person to pair it: it shows once approved
 		case rc.Revoked == 0:
 			seen := tr(lang, "tab.never_seen")
 			if rc.Seen > 0 {
@@ -261,16 +247,9 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 	switch {
 	case q.Section == "" && q.Row == "":
 		switch q.Action {
-		case actPair:
-			code := newPairingCode()
-			st.Pairing = &Pairing{Code: code, Hash: hashHex(code), Expires: now.Add(pairingLife).Unix()}
-			return tr(lang, "toast.pair_ready"), nil
-		case actAdd:
+		case actAdd, actPair:
 			return "", refUpdateApp // a form action posted by a client that predates forms
 		}
-	case q.Section == secPairing && q.Row == rowCode && q.Action == actCancel && st.Pairing != nil:
-		st.Pairing = nil
-		return tr(lang, "toast.pair_cancel"), nil
 	case q.Section == secLogins:
 		rec := st.record(q.Row)
 		if rec == nil {
@@ -298,7 +277,7 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 		}
 	case q.Section == secReceivers:
 		rc := st.receiver(q.Row)
-		if rc == nil || rc.Revoked != 0 {
+		if rc == nil || rc.Revoked != 0 || rc.pairing() {
 			break
 		}
 		switch q.Action {
