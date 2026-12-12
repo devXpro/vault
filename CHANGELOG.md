@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-13
+
+The module does not change (updating it is optional); update the Paseo plugin to 1.1.4 (it rebuilds `vaultd`: macOS
+asks once more for the Keychain item, click Always Allow).
+
+- **`vaultd` opens a login pop-up.** When the page shows no field a fill can take, `vaultd` looks for the site's login
+  control before any value exists in the page: by its code attributes (`id`, `class`, `name`, `data-*`, a link's path
+  and hash, read as words: `login`, `signin`, `auth`, …) or by its visible label (log-in words adapted from DuckDuckGo
+  autofill for English, Italian, German, Dutch, French, Spanish and Swedish, plus Polish, Russian and Ukrainian), never
+  one that reads as log out, sign up, forgotten password or a social provider. It clicks it only when there is
+  exactly one, never a link to another origin, once per fill, waits up to 6 s for the login field and fills as usual.
+  Otherwise the fill ends `no_login_form` with detail `no_trigger`, `many_triggers` or `trigger_no_form`.
+- **A search box is never a login field.** A field of type search, in a search form, or named or labelled as search
+  is never filled; without a password field only a field that reads as a login, or the only field of a form with a
+  submit control, is.
+- The word lists live in one file (`js/words.json`); the DuckDuckGo-derived patterns keep their Apache-2.0 notice in
+  `third_party/duckduckgo-autofill/`.
+- **Paseo plugin 1.1.4:** rebuilds this `vaultd`; no behaviour change of its own.
+
 ## [1.1.3] - 2026-12-12
 
 The module does not change (updating it is optional); update the Paseo plugin to 1.1.3 (it rebuilds `vaultd`: macOS
