@@ -18,7 +18,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,9 +46,14 @@ const (
 	login    = "bella@example.com"
 	password = "Marker-Password-5c1e"
 	target   = "browser:s1/t1"
+	// tab is the tab vaultd hands to the agent after a done fill (D4).
+	tab = "bid_7"
+	// host is the computer's name; vaultd suggests the receiver name made from it (D6).
+	host = "Bellas-MacBook-Pro.local"
+	name = "bellas-macbook-pro"
 )
 
-// fillBackend records what vaultd asked it to fill.
+// fillBackend records what vaultd asked it to fill, and hands its own tab over after the login.
 type fillBackend struct{ got chan string }
 
 func (*fillBackend) Prefix() string { return "browser" }
@@ -57,7 +64,7 @@ func (*fillBackend) ValidTarget(t string) bool {
 
 func (b *fillBackend) Fill(_ context.Context, r backend.FillRequest) backend.FillResult {
 	b.got <- string(r.Fields.Login) + "|" + string(r.Fields.Password) + "|" + strings.Join(r.Origins, ",")
-	return backend.FillResult{Outcome: backend.Done}
+	return backend.FillResult{Outcome: backend.Done, Tab: tab}
 }
 
 // world is one vault module, the hub's gateway in front of its receiver API, and one person with an iPhone.
@@ -67,12 +74,12 @@ type world struct {
 	shim  *httptest.Server
 	alice core.Caller
 	phone *phone
+	// held counts the pair_wait calls the gateway has in flight.
+	held *atomic.Int32
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	t.Skip("vault speaks pairing v2 only (pair_start, the form pair, pair_wait) and the v1 code on the screen is " +
-		"gone; this vaultd still pairs with v1. The integration step moves these tests to pairing v2 with the new vaultd.")
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -95,11 +102,16 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(module.Close)
 	// The gateway: vaultd calls <hub>/api/vault/public/v1/<op>; the hub signs the call and forwards it to the module
 	// at /api/public/v1/<op>.
+	held := &atomic.Int32{}
 	shim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		op, ok := strings.CutPrefix(r.URL.Path, "/api/vault/public/v1/")
 		if !ok || r.Method != http.MethodPost {
 			http.NotFound(w, r)
 			return
+		}
+		if op == wire.OpPairWait {
+			held.Add(1)
+			defer held.Add(-1)
 		}
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 8<<10))
 		path := "/api/public/v1/" + op
@@ -129,7 +141,7 @@ func newWorld(t *testing.T) *world {
 	}))
 	t.Cleanup(shim.Close)
 	return &world{t: t, svc: svc, shim: shim, alice: core.Caller{Acc: "acc_family", Sub: "per_alice", Client: "claude"},
-		phone: newPhone(t)}
+		phone: newPhone(t), held: held}
 }
 
 // phone plays the person's iPhone: its device keys, the bundles it seals, its decisions.
@@ -198,6 +210,43 @@ func (p *phone) decide(item contract.OutboxItem, state, env string) contract.Not
 			DevicePub: confirm.Encode(pub), Request: confirm.Encode(req), Sig: confirm.Encode(sig), Envelope: env}}
 }
 
+// newSigningKey is the same iPhone (its bundle and agreement keys) after its device signing key changed, as after a
+// Face ID reset: the decisions and envelopes it signs come from another key.
+func (p *phone) newSigningKey() *phone {
+	sign, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return &phone{t: p.t, agree: p.agree, sign: sign, bkey: p.bkey}
+}
+
+// pub is the phone's device signing key as the pairing hands it to vaultd.
+func (p *phone) pub() string { return confirm.Encode(confirm.PublicKey(p.sign)) }
+
+// trust does what the phone does with a pairing's trust confirmation: it checks the receiver's key against the code
+// the person scanned or typed (no comparison by eye), then approves with Face ID: a signed decision, no envelope.
+func (p *phone) trust(item contract.OutboxItem, entered string) contract.NotifyResult {
+	p.t.Helper()
+	if err := confirm.CheckItem(item); err != nil {
+		p.t.Fatalf("the trust confirmation breaks the contract: %v", err)
+	}
+	if item.Kind != contract.NotifyConfirm || item.Requires != contract.RequiresDevice || item.Bundle != nil ||
+		item.Trust == nil {
+		p.t.Fatalf("not a trust confirmation: %+v", item)
+	}
+	key, err := confirm.DecodeKey(item.Trust.Identity)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	if got := wire.NormCode(confirm.Fingerprint(key)); got != wire.NormCode(entered) {
+		p.t.Fatalf("the key to pin has the fingerprint %s, the person entered %s", got, entered)
+	}
+	if item.Trust.Name != name {
+		p.t.Fatalf("the phone is asked to pair %q, want the computer's name %q", item.Trust.Name, name)
+	}
+	return p.decide(item, contract.ResultApproved, "")
+}
+
 // addRecord adds the test login through the add form, sealed by the phone as the app does.
 func (w *world) addRecord() {
 	w.t.Helper()
@@ -230,10 +279,22 @@ func (w *world) outbox(prefix string) (contract.OutboxItem, bool) {
 	return contract.OutboxItem{}, false
 }
 
+// decided hands the phone's decision to the module, then acknowledges the item as the hub does once it delivered it.
+func (w *world) decided(res contract.NotifyResult) {
+	w.t.Helper()
+	ctx := context.Background()
+	if err := w.svc.Result(ctx, w.alice, res); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := w.svc.Outbox().Ack(ctx, []string{res.ID}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 // eventually waits for cond.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out: %s", what)
@@ -246,6 +307,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 type runner struct {
 	d      *daemon.Daemon
 	fill   *fillBackend
+	ctx    context.Context // the process lifetime: the control socket passes it to pair
 	cancel context.CancelFunc
 	done   chan struct{}
 }
@@ -254,9 +316,9 @@ func (w *world) start(dir string) *runner {
 	w.t.Helper()
 	fb := &fillBackend{got: make(chan string, 4)}
 	d := daemon.New(daemon.Config{Store: vstore.NewMemory(dir), Backends: []backend.Backend{fb}, Version: "test",
-		Log: slog.New(slog.DiscardHandler)})
+		Log: slog.New(slog.DiscardHandler), Hostname: func() (string, error) { return host, nil }})
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &runner{d: d, fill: fb, cancel: cancel, done: make(chan struct{})}
+	r := &runner{d: d, fill: fb, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	go func() { _ = d.Run(ctx); close(r.done) }()
 	w.t.Cleanup(r.stop)
 	return r
@@ -270,13 +332,57 @@ func (r *runner) stop() {
 
 func (r *runner) state() string { return r.d.Status().State }
 
-// pair pairs a first daemon, through the typed loopback address.
-//
-// vaultd speaks pairing v2 now (pair_start, pair_wait, the phone's trust confirmation); the module's side of it is
-// another work package. Until it lands here, every test that needs a paired daemon is skipped.
-func (w *world) pair(*runner) {
+// startPair starts a pairing as the plugin's Connect does, through the typed loopback address, and returns the code
+// vaultd shows (the plugin's screen: a QR and the code in groups of four).
+func (w *world) startPair(r *runner) string {
 	w.t.Helper()
-	w.t.Skip("needs the module's pairing v2 (pair_start, pair_wait, the form pair): vaultd no longer has the v1 pair op")
+	if err := r.d.StartPair(r.ctx, w.shim.URL); err != nil {
+		w.t.Fatalf("pair: %v", err)
+	}
+	st := r.d.Status()
+	if st.State != daemon.StatePairing || st.Pairing == nil || st.Pairing.Phase != daemon.PhaseScan ||
+		st.Pairing.QRPNG == "" || st.Pairing.Code != st.Fingerprint || st.Hub != w.shim.URL || st.Name != name ||
+		!wire.PairCodeSyntax.MatchString(wire.NormCode(st.Pairing.Code)) {
+		w.t.Fatalf("the status after pair: %+v", st)
+	}
+	return st.Pairing.Code
+}
+
+// enter is the person entering the code in the app's form pair; it returns the trust confirmation the phone gets.
+// A person takes seconds to scan or type the code: vaultd's first pair_wait is held by then. (A code entered between
+// two pair_wait calls shows as the confirm phase only when the next call's 25 s hold ends: vault holds a call until
+// the status differs from the one it found when the call came in.)
+func (w *world) enter(r *runner, code string) contract.OutboxItem {
+	w.t.Helper()
+	eventually(w.t, "vaultd waits for the code", func() bool { return w.held.Load() > 0 })
+	if _, err := w.svc.FormPost(context.Background(), w.alice, "pair",
+		contract.FormRequest{Values: map[string]string{"code": code}, Action: "pair"}); err != nil {
+		w.t.Fatalf("the form pair: %v", err)
+	}
+	eventually(w.t, "vaultd shows the confirm phase", func() bool {
+		st := r.d.Status()
+		return st.Pairing != nil && st.Pairing.Phase == daemon.PhaseConfirm
+	})
+	var item contract.OutboxItem
+	eventually(w.t, "the trust confirmation", func() bool {
+		var ok bool
+		item, ok = w.outbox("vault:pair:")
+		return ok
+	})
+	return item
+}
+
+// pair pairs r by pairing v2: vaultd shows a code, the person types it into the app (with spaces, as the screen shows
+// it), the phone checks the key against it and approves, vaultd pins that phone.
+func (w *world) pair(r *runner) {
+	w.t.Helper()
+	code := w.startPair(r)
+	w.decided(w.phone.trust(w.enter(r, code), code))
+	eventually(w.t, "vaultd is paired", func() bool { return r.state() == daemon.StatePaired })
+	if st := r.d.Status(); st.Pairing != nil || st.Name != name || st.Fingerprint != code || st.LastError != "" {
+		w.t.Fatalf("the status once paired: %+v", st)
+	}
+	w.online()
 }
 
 // online waits until the module sees the receiver polling (vaultd's own status only turns online when a held poll
@@ -284,17 +390,17 @@ func (w *world) pair(*runner) {
 func (w *world) online() {
 	w.t.Helper()
 	eventually(w.t, "the module sees the receiver online", func() bool {
-		res, err := w.svc.Aliases(context.Background(), w.alice, "mac")
+		res, err := w.svc.Aliases(context.Background(), w.alice, name)
 		return err == nil && res.Data.(map[string]any)["online"] == true
 	})
 }
 
-// login runs one whole login: the alias names one record, so it goes straight to the phone, the person approves,
-// vaultd fills and reports.
-func (w *world) login(r *runner) {
+// login asks for a login whose alias names one record: it goes straight to the phone (D8), with no pick, also the
+// first time for this receiver. ph approves it; the request id is returned.
+func (w *world) login(ph *phone) string {
 	w.t.Helper()
 	ctx := context.Background()
-	res, err := w.svc.Login(ctx, w.alice, core.LoginIn{Alias: "bank.example", Receiver: "mac", Target: target})
+	res, err := w.svc.Login(ctx, w.alice, core.LoginIn{Alias: "bank.example", Receiver: name, Target: target})
 	if err != nil {
 		w.t.Fatalf("login: %v", err)
 	}
@@ -305,45 +411,146 @@ func (w *world) login(r *runner) {
 		item, ok = w.outbox("vault:" + id)
 		return ok
 	})
-	if err := w.svc.Result(ctx, w.alice, w.phone.approve(item)); err != nil {
-		w.t.Fatal(err)
+	if _, picked := w.outbox("vault:pick:" + id); picked {
+		w.t.Fatal("the person was asked to pick a login that only one record matches")
 	}
+	w.decided(ph.approve(item))
+	return id
+}
+
+// filled waits for vaultd's fill and checks what it filled.
+func (r *runner) filled(t *testing.T) {
+	t.Helper()
 	select {
 	case got := <-r.fill.got:
 		if want := login + "|" + password + "|" + site; got != want {
-			w.t.Fatalf("vaultd filled %q, want %q", got, want)
+			t.Fatalf("vaultd filled %q, want %q", got, want)
 		}
-	case <-time.After(20 * time.Second):
-		w.t.Fatal("vaultd never filled")
+	case <-time.After(30 * time.Second):
+		t.Fatal("vaultd never filled")
 	}
-	zero := 0
-	eventually(w.t, "the request is done", func() bool {
-		res, err := w.svc.Wait(ctx, w.alice, id, &zero)
-		return err == nil && res.Data.(map[string]string)["status"] == "done"
-	})
 }
 
-// TestLoginUsesTheIssuerFromThePairAnswer: vaultd is typed a loopback address, the module's hub URL is something
-// else. The phone checks the key statement against the hub URL and opens an envelope bound to it, so the whole login
-// works only if vaultd took the pair answer's hub, not what was typed.
-func TestLoginUsesTheIssuerFromThePairAnswer(t *testing.T) {
+// ended waits until the request is over and gives vault_wait's answer.
+func (w *world) ended(id string) map[string]string {
+	w.t.Helper()
+	var data map[string]string
+	zero := 0
+	eventually(w.t, "the request ends", func() bool {
+		res, err := w.svc.Wait(context.Background(), w.alice, id, &zero)
+		if err != nil {
+			return false
+		}
+		data = res.Data.(map[string]string)
+		return data["status"] != "waiting"
+	})
+	return data
+}
+
+// done runs one whole login approved by the paired phone: vaultd fills, hands its tab over and reports it, and
+// vault_wait passes the tab to the assistant (D4).
+func (w *world) done(r *runner) {
+	w.t.Helper()
+	id := w.login(w.phone)
+	r.filled(w.t)
+	data := w.ended(id)
+	if data["status"] != "done" || data["tab"] != tab || !strings.Contains(data["message"], "new tab of yours: "+tab) {
+		w.t.Fatalf("vault_wait after the fill: %+v", data)
+	}
+}
+
+// TestPairAndLogin: pairing v2 end to end, then logins. vaultd is typed a loopback address, the module's hub URL is
+// something else. The phone checks the key statement against the hub URL and opens an envelope bound to it, so a
+// login works only if vaultd took the answer's hub, not what was typed. The phone that approved the pairing is the
+// one vaultd pins.
+func TestPairAndLogin(t *testing.T) {
 	w := newWorld(t)
 	w.addRecord()
 	dir := t.TempDir()
 	r := w.start(dir)
+	if r.state() != daemon.StateUnpaired {
+		t.Fatalf("a fresh vaultd is %s", r.state())
+	}
 	w.pair(r)
-	w.online()
 	st, _, err := vstore.NewMemory(dir).Previous()
-	if err != nil || st.Hub != w.shim.URL || st.Issuer != issuer {
-		t.Fatalf("kept hub %q issuer %q (%v), want the typed %q and the answer's %q", st.Hub, st.Issuer, err, w.shim.URL, issuer)
+	if err != nil || st.Hub != w.shim.URL || st.Issuer != issuer || st.Name != name {
+		t.Fatalf("kept hub %q issuer %q name %q (%v), want the typed %q, the answer's %q and %q", st.Hub, st.Issuer,
+			st.Name, err, w.shim.URL, issuer, name)
+	}
+	if len(st.Devices) != 1 || st.Devices[0] != w.phone.pub() {
+		t.Fatalf("pinned devices %v, want only the phone that approved the pairing", st.Devices)
 	}
 	// A receiver that never used the record goes straight to the phone, and so does its next login.
-	w.login(r)
-	w.login(r)
+	w.done(r)
+	w.done(r)
+	if rec := r.d.Status().Recent; len(rec) != 2 || rec[1].Outcome != "done" || rec[1].Alias != "bank.example" {
+		t.Fatalf("recent %+v", rec)
+	}
+}
+
+// TestPairEnds: a pairing the person denies, or whose confirmation expires, leaves vaultd unpaired with the reason,
+// and the module keeps no receiver; the next pairing works.
+func TestPairEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name, why string
+		result    func(w *world, item contract.OutboxItem) contract.NotifyResult
+	}{
+		{"denied", "pair_denied", func(w *world, item contract.OutboxItem) contract.NotifyResult {
+			return w.phone.decide(item, contract.ResultDenied, "")
+		}},
+		{"expired", "pair_expired", func(_ *world, item contract.OutboxItem) contract.NotifyResult {
+			return contract.NotifyResult{ID: item.ID, State: contract.ResultExpired, At: time.Now().UTC().Format(time.RFC3339)}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			r := w.start(t.TempDir())
+			code := w.startPair(r)
+			w.decided(tc.result(w, w.enter(r, code)))
+			eventually(t, "vaultd is unpaired", func() bool { return r.state() == daemon.StateUnpaired })
+			if st := r.d.Status(); st.LastError != tc.why || st.Pairing != nil || st.Hub != w.shim.URL {
+				t.Fatalf("the status: %+v", st)
+			}
+			res, err := w.svc.Aliases(context.Background(), w.alice, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rcvs := reflect.ValueOf(res.Data.(map[string]any)["receivers"]); rcvs.Len() != 0 {
+				t.Fatalf("the module kept a receiver: %v", rcvs)
+			}
+			w.pair(r)
+		})
+	}
+}
+
+// TestRestartDuringPairing: vaultd stops while its code is shown. The pairing is gone with the process (its identity
+// key lived only in memory): the new process is unpaired, and pairs again with a new code.
+func TestRestartDuringPairing(t *testing.T) {
+	w := newWorld(t)
+	w.addRecord()
+	dir := t.TempDir()
+	a := w.start(dir)
+	old := w.startPair(a)
+	a.stop()
+
+	b := w.start(dir)
+	time.Sleep(200 * time.Millisecond) // the new process has looked for a pairing to load or re-pair
+	if st := b.d.Status(); st.State != daemon.StateUnpaired || st.Pairing != nil {
+		t.Fatalf("after a restart during a pairing: %+v", st)
+	}
+	if _, ok := w.outbox("vault:rp:"); ok {
+		t.Fatal("a pairing never approved was re-paired")
+	}
+	w.pair(b)
+	if b.d.Status().Fingerprint == old {
+		t.Fatal("the new pairing reuses the lost key")
+	}
+	w.done(b)
 }
 
 // TestQuickRestart: the process dies and comes back at once over the same state files. It re-pairs without any wait,
-// the person approves, nothing trips, and the new generation logs in with the issuer it kept.
+// the person approves, nothing trips, and the new generation logs in with the issuer it kept. The re-pair is
+// approved by the phone with a new signing key: the answer names it, vaultd pins it in place of the old one.
 func TestQuickRestart(t *testing.T) {
 	w := newWorld(t)
 	w.addRecord()
@@ -351,7 +558,6 @@ func TestQuickRestart(t *testing.T) {
 	a := w.start(dir)
 	w.pair(a)
 	oldFingerprint := a.d.Status().Fingerprint
-	w.online()
 	a.stop()
 
 	b := w.start(dir)
@@ -361,21 +567,49 @@ func TestQuickRestart(t *testing.T) {
 		item, ok = w.outbox("vault:rp:")
 		return ok
 	})
-	if err := w.svc.Result(context.Background(), w.alice, w.phone.decide(item, contract.ResultApproved, "")); err != nil {
-		t.Fatal(err)
-	}
+	renewed := w.phone.newSigningKey()
+	w.decided(renewed.decide(item, contract.ResultApproved, ""))
 	eventually(t, "the new generation is paired", func() bool { return b.state() == daemon.StatePaired })
 	if b.d.Status().Fingerprint == oldFingerprint {
 		t.Fatal("no new identity key")
+	}
+	if st, _, err := vstore.NewMemory(dir).Previous(); err != nil || len(st.Devices) != 1 || st.Devices[0] != renewed.pub() {
+		t.Fatalf("pinned after the re-pair: %v (%v), want the phone that approved it", st.Devices, err)
 	}
 	if _, ok := w.outbox("vault:trip:"); ok {
 		t.Fatal("a quick restart tripped the wire")
 	}
 	w.online()
-	w.login(b)
+	w.phone = renewed
+	w.done(b)
 	if _, ok := w.outbox("vault:trip:"); ok {
 		t.Fatal("the wire tripped later")
 	}
+}
+
+// TestEnvelopeFromAnotherPhone (D7): an envelope signed by any phone key but the pinned one is refused: nothing is
+// filled, the report says envelope_invalid, the status says device_changed. The paired phone still works.
+func TestEnvelopeFromAnotherPhone(t *testing.T) {
+	w := newWorld(t)
+	w.addRecord()
+	r := w.start(t.TempDir())
+	w.pair(r)
+
+	id := w.login(w.phone.newSigningKey())
+	data := w.ended(id)
+	if data["status"] != "failed" || !strings.Contains(data["message"], "envelope_invalid") {
+		t.Fatalf("vault_wait after an envelope from another phone: %+v", data)
+	}
+	select {
+	case got := <-r.fill.got:
+		t.Fatalf("vaultd filled %q from an envelope of another phone", got)
+	default:
+	}
+	if st := r.d.Status(); st.LastError != "device_changed" || len(st.Recent) != 1 ||
+		st.Recent[0].Outcome != "envelope_invalid" {
+		t.Fatalf("the status: %+v", st)
+	}
+	w.done(r)
 }
 
 // TestClone: a copy of the state files is started while the original still runs. The clone's re-pair makes the
@@ -386,7 +620,6 @@ func TestClone(t *testing.T) {
 	dir := t.TempDir()
 	a := w.start(dir)
 	w.pair(a)
-	w.online()
 
 	clone := t.TempDir()
 	for _, f := range []string{"state.json", "ticket"} {
