@@ -463,8 +463,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 			} else {
 				quick = 0
 			}
-			busy := d.busyOnly(ans.Events)
 			d.handle(ctx, p, client, ans.Events)
+			// After handle: an envelope seen for the first time is being filled by now, and polling again at once
+			// would only bring it back.
+			busy := d.busyOnly(ans.Events)
 			switch {
 			case quick >= 5:
 				// A newer poll of the same receiver answers ours at once: another copy may be polling.
@@ -592,11 +594,29 @@ func (d *Daemon) poll(ctx context.Context, p *store.Pairing, client *api.Client)
 	}
 	cctx, cancel := context.WithTimeout(ctx, (pollWait+20)*time.Second)
 	defer cancel()
+	if d.awaitingEnvelope() {
+		cctx = api.Urgent(cctx) // the poll that brings the envelope once the person approves
+	}
 	err = client.Call(cctx, key, wire.OpPoll, wire.Poll{Common: d.common(p), Wait: pollWait}, &ans)
 	if err != nil && ctx.Err() == nil && cctx.Err() != nil {
 		err = api.ErrUnreachable
 	}
 	return ans, err
+}
+
+// awaitingEnvelope reports whether a key vaultd published still waits for its envelope: the person may be approving
+// on the phone, and the poll that brings the envelope may use the limiter's reserve.
+func (d *Daemon) awaitingEnvelope() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, rounds := range d.keys {
+		for _, k := range rounds {
+			if !k.published.IsZero() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // handle acts on a poll's events in order.

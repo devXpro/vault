@@ -129,7 +129,7 @@ func (d *Daemon) report(ctx context.Context, p *store.Pairing, client *api.Clien
 	until := d.now().Add(reportFor)
 	backoff := time.Duration(0)
 	for {
-		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		cctx, cancel := context.WithTimeout(api.Urgent(ctx), 15*time.Second) // the person waits for it
 		err := client.Call(cctx, key, wire.OpReport, wire.Report{Common: d.common(p), Req: req,
 			Outcome: string(dr.outcome), Detail: dr.detail, Tab: dr.tab}, nil)
 		cancel()

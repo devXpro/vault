@@ -488,6 +488,29 @@ func TestPairAndLogin(t *testing.T) {
 	}
 }
 
+// TestBackToBackLogins (INT3v): three logins one right after the other, right after the pairing, with vaultd's
+// default limits. The phone approves the moment the confirmation shows; each login still ends within 3 s of that.
+func TestBackToBackLogins(t *testing.T) {
+	w := newWorld(t)
+	w.addRecord()
+	r := w.start(t.TempDir())
+	w.pair(r)
+	for i := range 3 {
+		id := w.login(w.phone)
+		approved := time.Now()
+		r.filled(t)
+		if data := w.ended(id); data["status"] != "done" {
+			t.Fatalf("login %d: vault_wait %+v", i+1, data)
+		}
+		if took := time.Since(approved); took > 3*time.Second {
+			t.Fatalf("login %d ended %v after the approval", i+1, took)
+		}
+	}
+	if st := r.d.Status(); st.LastError != "" || len(st.Recent) != 3 {
+		t.Fatalf("the status: %+v", st)
+	}
+}
+
 // TestPairEnds: a pairing the person denies, or whose confirmation expires, leaves vaultd unpaired with the reason,
 // and the module keeps no receiver; the next pairing works.
 func TestPairEnds(t *testing.T) {
