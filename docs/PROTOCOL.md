@@ -347,7 +347,8 @@ Four tools, all person-scoped (`acc`, `sub` of the identity). Results are MCP to
 §6.6 and `structuredContent` `{"error": "<code>", "message": "<text>"}`. Every input is optional in the JSON schema;
 the module checks the shape itself and answers the fixed `invalid` sentence, so a client's own schema validation never
 produces a different message. Every tool description carries the rule below. **No answer, error, timing or status ever depends on whether an alias or a site exists among the person's records,
-except `needs_name` for a login that cannot be used until it has a short name (§6.2).**
+except `needs_name` for a login that cannot be used until it has a short name (§6.2), and the time to `expired` of a
+login nobody answers (§7.3, THREATS 4.15).**
 
 | Tool | access | Purpose |
 |---|---|---|
@@ -519,7 +520,7 @@ receiver answers each round once with a new key and echoes `round` in `key` (§8
 | State | Ends after | Then |
 |---|---|---|
 | `probing` | 10 s without a valid key | `receiver_offline` |
-| `picking` | 5 min from the request's creation | `expired` |
+| `picking` | 5 min | `expired` |
 | `keying` | 10 s without a valid key | `receiver_offline` |
 | `confirming` | the confirm's `expires_at`: 2 min | `expired` (or the hub's result) |
 | `approved` | 60 s without the envelope being taken | `receiver_offline` |
@@ -528,15 +529,6 @@ receiver answers each round once with a new key and echoes `round` in `key` (§8
 `vault_wait` shows every open state as `waiting`: the moment a fill starts never shows to an assistant (SR2 C1; earlier
 versions showed `approved` and `filling` as `filling`). The person's screen still shows `filling`.
 A request ends at its own deadline (not at the next sweep) and is kept 24 h after that.
-
-**An unanswered login ends at one moment for the assistant (SR3 L1).** A direct request nobody answers ends `expired`
-with its confirmation (2 minutes and the slack after the confirmation, or the hub's `expired` result), about 3 minutes
-after its creation; a pick nobody answers ends at its creation plus 5 minutes. So that the time to `expired` never
-tells whether an alias or a site names a login, a direct request that ends `expired` before its creation plus
-5 minutes is **held** until then (`held`, in the person's state): `vault_wait` answers `waiting`, a `vault_login` for
-its target answers `busy`, and it counts against the open-request limits, exactly as an open pick would; the sweep
-that ends an unanswered pick ends the hold (the person's document is due then). The person's screen shows `expired`
-at once. A denial, any other end, and a request the person picked first are not held.
 
 ### 7.2 Direct
 
@@ -610,10 +602,10 @@ match goes direct, §7.2):
 3. **Use** on a candidate → the request continues as **direct** with that record (key, confirm with Face ID). The
    record joins `known` when the request reaches `done` (or `needs_code`). Candidate order is as above; the last
    row of the pick section is always "None of these".
-4. **Decline** → `denied`. Nothing chosen within 5 minutes of the request's creation → `expired`.
+4. **Decline** → `denied`. Nothing chosen within 5 minutes → `expired`.
 
-The assistant's view is the same in both paths: `waiting` until the confirm's outcome, and an unanswered request ends
-`expired` at the same moment in both (§7.1).
+The assistant's view is the same in both paths: `waiting` until the confirm's outcome. Only the time to `expired` of a
+request nobody answers differs (about 2 minutes direct, 5 for a pick): an accepted leak, THREATS 4.15.
 
 ## 8. Receiver API
 

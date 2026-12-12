@@ -47,7 +47,7 @@ uses, when, from which receiver); availability (being able to log in at all).
 
 | Part | Sees | Never sees |
 |---|---|---|
-| Assistant (the model and its client) | the aliases of logins already used with a receiver (`known`, only for `vault_aliases`), the tab it was handed after a login (`tab`), receiver names and online state, request ids, codes, outcome words, the page after login | a login or password value; whether an alias or a site exists (but see 4.15 for `needs_name`); capabilities, tickets, keys |
+| Assistant (the model and its client) | the aliases of logins already used with a receiver (`known`, only for `vault_aliases`), the tab it was handed after a login (`tab`), receiver names and online state, request ids, codes, outcome words, the page after login | a login or password value; whether an alias or a site exists (but see 4.15 for `needs_name` and the time to `expired`); capabilities, tickets, keys |
 | Paseo plugin | `vaultd`'s status (names, fingerprints, error codes), the pairing code and its QR (a public key's fingerprint), the targets its `vault_target` tool makes and the agents' titles | values, capabilities, keys, envelopes |
 | Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's bodies as it forwards them, with each receiver's capability in clear (4.6) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd` |
 | Push relay, Apple | sealed push payloads (hub docs/PUSH.md) | anything of vault |
@@ -402,12 +402,14 @@ the owner's rights can bind any target (the control socket is the user's, 4.19).
 
 `vault_login` and `vault_reveal` answer the same, with the same timing, whether an alias or a site exists. An unknown
 alias goes to the person's phone as a pick; nothing comes back to the assistant but `waiting`, then `denied` or
-`expired` or the outcome of the login the person chose. Since D8 a login that names one record goes straight to a
-confirmation, which expires sooner than a pick; an unanswered one is held (`waiting`, its target busy) until the
-moment an unanswered pick would end, the request's creation plus 5 minutes, so `expired` comes at the same time
-either way (SR3 L1, PROTOCOL §7.1). What still differs is what the person does: a denial ends either at once, and the
-person sees which one it was. Residual: while the person has no phone that can confirm, a direct login ends
-`no_device` at once and a pick only after the person picks. `vault_aliases` lists only logins already used with that
+`expired` or the outcome of the login the person chose. **Accepted low leak (SR3 L1):** since D8 a login that names
+one record (an alias that exists, or a site with exactly one login) goes straight to a confirmation, which expires
+after about 2 minutes (3 at most); a pick expires after 5. An assistant that asks and lets the request go unanswered
+can tell from the time to `expired` whether that alias or unique site exists: it learns that a name exists, never a
+value. It is noisy (every probe puts a confirmation or a pick in front of the person, who can deny it at once), and
+holding the direct path back to 5 minutes would cost every missed push 3 more minutes and block the agent's retry on
+the same target, which the owner chose not to pay. Likewise, while the person has no phone that can confirm, a direct
+login ends `no_device` at once and a pick only after the person picks. `vault_aliases` lists only logins already used with that
 receiver. The one difference, `needs_name` for a login that cannot be used until it has a short name (PROTOCOL §4.3),
 is now given for any alias, `recent` or site that goes straight to such a login, whether or not the receiver used it
 before (D8; until v1.1 only for a login `vault_aliases` already listed, because `known` decided what went straight).
@@ -504,6 +506,8 @@ this residual stated, as now.
   then log that Mac's agents into accounts it controls without a prompt on the phone; no value of the person's, and
   the real phone is refused, visibly.
 - After a login is handed over, what the site keeps in page memory (4.2, §1).
+- An assistant can tell from the time to `expired` of a login nobody answers whether an alias or a unique site exists
+  (4.15): a name, never a value.
 - Cross-origin login iframes in the Paseo browser (filled by the stage-4 server browser only).
 - Metadata in vault: which sites, which receiver, when.
 - Sites that need a one-time code: the person gives it (no seed is stored).
