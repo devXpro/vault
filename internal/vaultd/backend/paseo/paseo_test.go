@@ -3,10 +3,13 @@ package paseo_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +142,11 @@ func TestTwoStepLogin(t *testing.T) {
 	check(t, fill(t, newBackend(t, f), f.Target()), backend.Done, "")
 	if len(f.Got) != 2 || len(f.Uploaded) != 2 || f.Uploaded[0] == f.Uploaded[1] {
 		t.Fatalf("want two rounds with two files, got %d/%d", len(f.Got), len(f.Uploaded))
+	}
+	// The login-only round's file carries the login only; the password round's both.
+	if f.Got[0].Login != markerLogin || f.Got[0].Password != "" || f.Got[1].Login != markerLogin ||
+		f.Got[1].Password != markerPassword {
+		t.Fatal("the files did not carry what their rounds fill")
 	}
 	noLeak(t, f)
 }
@@ -454,6 +462,8 @@ func r(marks ...string) paseotest.Reading {
 			rd.O = false
 		case "loading":
 			rd.Rs = false
+		case "mv":
+			rd.Mv = true
 		}
 	}
 	return rd
@@ -463,6 +473,15 @@ func times(n int, rd paseotest.Reading) []paseotest.Reading {
 	out := make([]paseotest.Reading, n)
 	for i := range out {
 		out[i] = rd
+	}
+	return out
+}
+
+// alternate is n readings, a and b in turn.
+func alternate(n int, a, b paseotest.Reading) []paseotest.Reading {
+	out := make([]paseotest.Reading, n)
+	for i := range out {
+		out[i] = map[bool]paseotest.Reading{true: a, false: b}[i%2 == 0]
 	}
 	return out
 }
@@ -491,6 +510,9 @@ func TestWatch(t *testing.T) {
 		{"password step after several readings", twoSteps,
 			[][]paseotest.Reading{append(times(4, r("lg", "kept")), r("pw")), nil}, backend.Done, "", 2, 2, true},
 		{"login step, nothing asked", loginStep, [][]paseotest.Reading{{r()}}, backend.LoginSent, "", -10, 1, true},
+		// A login-only round ignores mv: the page moved, but nothing tells that a password step follows.
+		{"login step, moved, nothing asked", loginStep, [][]paseotest.Reading{{r("mv")}}, backend.LoginSent, "", -10, 1,
+			true},
 		{"login step, code", loginStep, [][]paseotest.Reading{{r("lg", "kept"), r("otp")}},
 			backend.NeedsCode, "", 3, 1, true},
 		{"login step leaves the origin", loginStep, [][]paseotest.Reading{{r("away")}},
@@ -505,22 +527,42 @@ func TestWatch(t *testing.T) {
 		{"password asked again", nil, [][]paseotest.Reading{{r("pw")}}, backend.Rejected, "asked_again", 2, 1, false},
 		{"password error", nil, [][]paseotest.Reading{{r("pw", "kept"), r("pw", "err", "kept")}},
 			backend.Rejected, "password_error", 3, 1, false},
-		{"form gone", nil, [][]paseotest.Reading{{r()}}, backend.Done, "", 2, 1, true},
-		{"form hidden", nil, [][]paseotest.Reading{{r("kept")}}, backend.Done, "", 6, 1, true},
+		// SR4 M1: a toggle turned the filled password field into text (lg) and nothing was sent: never done.
+		{"filled field still shown as text", nil, [][]paseotest.Reading{{r("lg", "kept")}},
+			backend.Rejected, "", -10, 1, false},
+		{"password field gone, login still shown", nil, [][]paseotest.Reading{{r("lg", "kept", "mv")}},
+			backend.Rejected, "", -10, 1, false},
+		// SR4 M3: nothing asked decides done early after a navigation, else only after 10 equal readings (5 s).
+		{"form gone, page moved", nil, [][]paseotest.Reading{{r("mv")}}, backend.Done, "", 2, 1, true},
+		{"form gone, same document", nil, [][]paseotest.Reading{{r()}}, backend.Done, "", 10, 1, true},
+		{"form hidden, same document", nil, [][]paseotest.Reading{{r("kept")}}, backend.Done, "", 10, 1, true},
+		{"form hidden, route changed", nil, [][]paseotest.Reading{{r("kept", "mv")}}, backend.Done, "", 2, 1, true},
+		// The SPA that unmounts its form while it signs in, then shows it again: no done on the empty screen.
+		{"spinner, then the form again", nil, [][]paseotest.Reading{append(times(3, r()), r("pw", "kept"))},
+			backend.Rejected, "", -10, 1, false},
+		{"spinner, then the form with an error", nil,
+			[][]paseotest.Reading{append(times(8, r()), r("pw", "err", "kept"))},
+			backend.Rejected, "password_error", 10, 1, false},
 		{"hidden form comes back with an error", nil,
 			[][]paseotest.Reading{append(times(4, r("kept")), r("lg", "err", "kept"))},
 			backend.Rejected, "password_error", 6, 1, false},
 		{"password round, code", nil, [][]paseotest.Reading{{r("otp")}}, backend.NeedsCode, "", 2, 1, true},
 		{"password round leaves the origin", nil, [][]paseotest.Reading{{r("away")}},
 			backend.Done, "left_origin", 2, 1, true},
-		{"never loaded: decided at the end", nil, [][]paseotest.Reading{{r("loading")}},
+		// At the end, nothing asked: done only when the last reading is loaded or moved, else the watch could not tell.
+		{"never loaded: timeout at the end", nil, [][]paseotest.Reading{{r("loading")}},
+			backend.Timeout, "watch", -10, 1, false},
+		{"still loading the next page at the end", nil, [][]paseotest.Reading{{r("loading", "mv")}},
 			backend.Done, "", -10, 1, true},
-		// A hidden form that flickers never reaches six equal readings: no done while it does.
+		{"nothing asked, never settled: done at the end", nil,
+			[][]paseotest.Reading{alternate(80, r(), r("kept"))},
+			backend.Done, "", -10, 1, true},
+		// A hidden form that flickers never reaches ten equal readings: no done while it does.
 		{"readings that disagree, then the form stays", nil,
 			[][]paseotest.Reading{{r("kept"), r("kept"), r("kept"), r("pw", "kept"), r("kept"), r("kept"), r("kept"),
 				r("kept"), r("pw", "kept"), r("kept"), r("pw", "kept")}},
 			backend.Rejected, "", -10, 1, false},
-		{"failed probes give no reading", nil, [][]paseotest.Reading{{{Fail: true}, {Fail: true}, r(), r()}},
+		{"failed probes give no reading", nil, [][]paseotest.Reading{{{Fail: true}, {Fail: true}, r("mv"), r("mv")}},
 			backend.Done, "", 4, 1, true},
 		{"no reading at all", nil, [][]paseotest.Reading{{{Fail: true}}}, backend.Timeout, "watch", -10, 1, false},
 	}
@@ -604,7 +646,8 @@ func TestReadiness(t *testing.T) {
 }
 
 // When the slot is gone with the page (the browser left the origin's session), a password went out only when the
-// page showed a password field before the round: a login-only round that left the origin is not done.
+// round was a password round by its arm answer: a login-only round that left the origin is not done, whatever the
+// page showed before it (SR4 L1).
 func TestSlotGone(t *testing.T) {
 	f := paseotest.New(t.TempDir())
 	defer f.Close()
@@ -616,6 +659,181 @@ func TestSlotGone(t *testing.T) {
 	f2.SlotGone, f2.After.OtherOrigin = true, true
 	f2.Forms = []paseotest.Form{{Login: true}}
 	check(t, fill(t, newBackend(t, f2), f2.Target()), backend.WrongSite, "next_step_origin")
+
+	// The page showed a password field before the round (every probe says pw), but arm.js found none it could fill:
+	// a login-only round. The page left the origin on blur; nothing went out but the login.
+	f3 := paseotest.New(t.TempDir())
+	defer f3.Close()
+	f3.SlotGone, f3.After.OtherOrigin, f3.ArmRound = true, true, "armed"
+	check(t, fill(t, newBackend(t, f3), f3.Target()), backend.WrongSite, "next_step_origin")
+	if len(f3.Got) != 1 || f3.Got[0].Password != "" {
+		t.Fatal("a login-only round's file carried the password")
+	}
+	noLeak(t, f3)
+}
+
+// The round's type is the arm answer (SR4 L1, M4 fix 4): "armed" is a login-only round whose file carries no
+// password, "armed_password" a password round; neither a reading nor the slot's p changes it, a login-only round 2
+// is refused before its upload, and no round follows a password round.
+func TestRoundType(t *testing.T) {
+	t.Run("login-only file", func(t *testing.T) {
+		f := paseotest.New(t.TempDir())
+		defer f.Close()
+		f.Forms = []paseotest.Form{{Login: true}}
+		check(t, fill(t, newBackend(t, f), f.Target()), backend.LoginSent, "")
+		if len(f.Got) != 1 || f.Got[0].Login != markerLogin || f.Got[0].Password != "" {
+			t.Fatal("the login-only file did not carry the login only")
+		}
+		noLeak(t, f)
+	})
+	t.Run("the slot's p is not read", func(t *testing.T) {
+		// arm.js said login-only; the page's slot claims a password was filled and the page then moved on with
+		// nothing asked. The login-only rules hold: login_sent, never done.
+		f := paseotest.New(t.TempDir())
+		defer f.Close()
+		f.ArmRound, f.ForceSlotP = "armed", true
+		f.Script = [][]paseotest.Reading{{r("mv")}}
+		check(t, fill(t, newBackend(t, f), f.Target()), backend.LoginSent, "")
+		if len(f.Got) != 1 || f.Got[0].Password != "" {
+			t.Fatal("a login-only round's file carried the password")
+		}
+		noLeak(t, f)
+	})
+	t.Run("password round", func(t *testing.T) {
+		f := paseotest.New(t.TempDir())
+		defer f.Close()
+		f.Forms = []paseotest.Form{{Login: true}}
+		f.ArmRound = "armed_password"
+		f.Script = [][]paseotest.Reading{{r("mv")}}
+		check(t, fill(t, newBackend(t, f), f.Target()), backend.Done, "")
+		if len(f.Got) != 1 || f.Got[0].Password != markerPassword {
+			t.Fatal("the password round's file did not carry the password")
+		}
+		noLeak(t, f)
+	})
+	t.Run("login-only round 2 refused", func(t *testing.T) {
+		f := paseotest.New(t.TempDir())
+		defer f.Close()
+		f.Forms = []paseotest.Form{{Login: true}, {Login: true, Password: true}}
+		f.ArmRound = "armed" // round 2's page shows no password field a fill can take
+		check(t, fill(t, newBackend(t, f), f.Target()), backend.NoLoginForm, "no_fields")
+		if len(f.Got) != 1 || len(f.Uploaded) != 1 {
+			t.Fatalf("the login went out %d times", len(f.Got))
+		}
+		if f.Cleared != 1 || f.OpenTabs() != 0 || !f.AgentTabOpen() {
+			t.Fatalf("cleared %d open %d", f.Cleared, f.OpenTabs())
+		}
+		noLeak(t, f)
+	})
+	t.Run("no round after a password round", func(t *testing.T) {
+		// The page asks for a password again after the password round, and a further form is there to fill.
+		f := paseotest.New(t.TempDir())
+		defer f.Close()
+		f.Forms = []paseotest.Form{{Login: true, Password: true}, {Password: true}}
+		check(t, fill(t, newBackend(t, f), f.Target()), backend.Rejected, "asked_again")
+		if len(f.Got) != 1 || len(f.ProbesAfter) != 1 {
+			t.Fatalf("rounds %d", len(f.Got))
+		}
+		noLeak(t, f)
+	})
+}
+
+// formEncode is a browser's application/x-www-form-urlencoded byte serializer: alphanumerics and *-._ stay, a space
+// is '+', everything else %XX.
+func formEncode(v string) string {
+	var b strings.Builder
+	for i := 0; i < len(v); i++ {
+		switch c := v[i]; {
+		case 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("*-._", c) >= 0:
+			b.WriteByte(c)
+		case c == ' ':
+			b.WriteByte('+')
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// SR4 L2: a tab whose URL carries the login or the password (a page's own form.submit() sent a GET) is never handed
+// over: it is closed and the outcome is no_login_form/form_method. A URL that cannot be read is not handed over
+// either; the outcome stands.
+func TestURLBackstop(t *testing.T) {
+	const login = "dana.marker@example.com"
+	const password = "MARKER pw+7f/3a~9c*&=" //nolint:gosec // G101: a fake marker with characters every encoding treats differently
+	if q, pe, fe := url.QueryEscape(password), url.PathEscape(password), formEncode(password); q == password ||
+		pe == password || fe == password || q == pe || q == fe || pe == fe {
+		t.Fatal("the marker does not tell the encodings apart")
+	}
+	cases := []struct {
+		name     string
+		forms    []paseotest.Form
+		login    string
+		url      string
+		listFail bool
+		want     backend.Outcome
+		detail   string
+		handed   bool
+	}{
+		{"clean URL", nil, login, "https://bank.example/home", false, backend.Done, "", true},
+		{"password raw", nil, login, "https://bank.example/login?p=" + password, false, backend.NoLoginForm,
+			"form_method", false},
+		{"password query-escaped", nil, login, "https://bank.example/login?u=x&p=" + url.QueryEscape(password), false,
+			backend.NoLoginForm, "form_method", false},
+		{"password path-escaped", nil, login, "https://bank.example/login/" + url.PathEscape(password), false,
+			backend.NoLoginForm, "form_method", false},
+		{"password form-encoded", nil, login, "https://bank.example/login?p=" + formEncode(password), false,
+			backend.NoLoginForm, "form_method", false},
+		{"password lower-case hex", nil, login, "https://bank.example/login?p=" +
+			regexp.MustCompile(`%[0-9A-F]{2}`).ReplaceAllStringFunc(url.QueryEscape(password), strings.ToLower), false,
+			backend.NoLoginForm, "form_method", false},
+		{"login query-escaped", nil, login, "https://bank.example/home#u=" + url.QueryEscape(login), false,
+			backend.NoLoginForm, "form_method", false},
+		{"login raw after a login step", []paseotest.Form{{Login: true}}, login,
+			"https://bank.example/check-mail?email=" + login, false, backend.NoLoginForm, "form_method", false},
+		{"short login not compared", nil, "bob", "https://bank.example/home?bob=1", false, backend.Done, "", true},
+		{"URL not read", nil, login, "https://bank.example/home", true, backend.Done, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			if c.forms != nil {
+				f.Forms = c.forms
+				f.Script = [][]paseotest.Reading{{r("mv")}}
+			}
+			f.URLAfter, f.ListFailAfterSend = c.url, c.listFail
+			var logs bytes.Buffer
+			b, err := paseo.New(f.Server.URL, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			shorten(b)
+			fields := backend.Fields{Login: []byte(c.login), Password: []byte(password)}
+			defer fields.Wipe()
+			res := b.Fill(context.Background(), backend.FillRequest{Target: f.Target(), Origins: origins, Fields: fields,
+				Deadline: time.Now().Add(10 * time.Second)})
+			check(t, res, c.want, c.detail)
+			if f.Cleared != 1 {
+				t.Fatalf("cleared %d", f.Cleared)
+			}
+			if c.handed {
+				checkHandedOver(t, f, res)
+			} else {
+				reloads := map[bool]int{true: 1, false: 0}[res.Outcome == backend.Done]
+				if res.Tab != "" || f.OpenTabs() != 0 || f.AgentCloses != 0 || !f.AgentTabOpen() ||
+					f.AgentReloads != reloads {
+					t.Fatalf("tab %q open %d agent closes %d reloads %d", res.Tab, f.OpenTabs(), f.AgentCloses,
+						f.AgentReloads)
+				}
+			}
+			for _, enc := range []func(string) string{func(v string) string { return v }, url.QueryEscape} {
+				if strings.Contains(logs.String(), enc(password)) || strings.Contains(logs.String(), enc(login)) {
+					t.Fatal("a value is in the log")
+				}
+			}
+		})
+	}
 }
 
 // The watch stops watchReserve (3 s) before the fill's deadline: the outcome is the watch's, not timeout.

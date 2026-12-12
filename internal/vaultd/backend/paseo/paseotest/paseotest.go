@@ -40,8 +40,8 @@ type After struct {
 
 // Reading is one answer of the probe function (probe.js), or a probe call that fails.
 type Reading struct {
-	O, Pw, Otp, Lg, Err, Kept, Rs bool
-	Fail                          bool // the call answers a Paseo error: no reading
+	O, Pw, Otp, Lg, Err, Kept, Rs, Mv bool
+	Fail                              bool // the call answers a Paseo error: no reading
 }
 
 // Call is one recorded tool call.
@@ -88,6 +88,16 @@ type Fake struct {
 	// Script scripts the probe's readings after each round the page sent (Script[0] after the first, in order, the
 	// last repeats); a missing or empty entry: the page as Forms and After show it.
 	Script [][]Reading
+	// ArmRound overrides the round type an armed page answers ("armed", "armed_password"); by default it is
+	// "armed_password" when the current form shows a password field, as arm.js decides it. (ArmAnswer overrides
+	// the whole answer: nothing is armed.)
+	ArmRound string
+	// ForceSlotP makes the page's slot say it filled a password (p) whatever it got.
+	ForceSlotP bool
+	// URLAfter is the URL of vaultd's tab once the page sent (in browser_list_tabs and snapshots).
+	URLAfter string
+	// ListFailAfterSend makes browser_list_tabs answer a Paseo error once the page sent.
+	ListFailAfterSend bool
 
 	agentGone bool // the agent's tab was closed
 	idx       int
@@ -251,6 +261,9 @@ func (f *Fake) pageURL(id string) string {
 	if f.form() == nil && f.After.OtherOrigin {
 		return "https://elsewhere.example/home"
 	}
+	if f.sent > 0 && f.URLAfter != "" {
+		return f.URLAfter
+	}
 	return f.tabs[id]
 }
 
@@ -258,6 +271,9 @@ func (f *Fake) pageURL(id string) string {
 func (f *Fake) tool(name string, args map[string]any) (any, string) {
 	if code := f.ToolErr[name]; code != "" {
 		return nil, code
+	}
+	if name == "browser_list_tabs" && f.ListFailAfterSend && f.sent > 0 {
+		return nil, "browser_timeout"
 	}
 	id, _ := args["browserId"].(string)
 	switch name {
@@ -321,7 +337,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 				return nil, "browser_timeout"
 			}
 			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
-				"rs": r.Rs}
+				"rs": r.Rs, "mv": r.Mv}
 		} else {
 			res = f.evaluate(fn)
 		}
@@ -348,7 +364,7 @@ func (f *Fake) listTabs() []map[string]any {
 	}
 	sort.Strings(ids)
 	for _, t := range ids {
-		tabs = append(tabs, map[string]any{"browserId": t, "workspaceId": f.WorkspaceID, "url": f.tabs[t],
+		tabs = append(tabs, map[string]any{"browserId": t, "workspaceId": f.WorkspaceID, "url": f.pageURL(t),
 			"title": "Log in"})
 	}
 	return tabs
@@ -395,6 +411,12 @@ func (f *Fake) evaluate(fn string) any {
 		f.dropLabel, _ = cfg["l"].(string)
 		s, _ := cfg["s"].(string)
 		f.slots[s] = map[string]any{"s": "armed"}
+		if f.ArmRound != "" {
+			return f.ArmRound
+		}
+		if fm.Password {
+			return "armed_password"
+		}
 		return "armed"
 	case strings.Contains(fn, "Reads (and, once final"):
 		s, _ := cfg["s"].(string)
@@ -438,10 +460,11 @@ func (f *Fake) nextReading(cfg map[string]any) Reading {
 	if fm := f.form(); fm != nil {
 		// A form step: after a round, the login vaultd filled is shown (and marked) when the step shows a login.
 		marked := f.sent > 0 && fm.Login
-		return Reading{O: true, Pw: fm.Password, Lg: marked, Kept: marked, Rs: true}
+		return Reading{O: true, Pw: fm.Password, Lg: marked, Kept: marked, Rs: true, Mv: f.sent > 0}
 	}
-	// After the last form: a password field still shown is the filled one (a wrong password).
-	return Reading{O: !f.After.OtherOrigin, Pw: f.After.Password, Otp: f.After.OTP, Kept: f.After.Password, Rs: true}
+	// After the last form (a new page): a password field still shown is the filled one (a wrong password).
+	return Reading{O: !f.After.OtherOrigin, Pw: f.After.Password, Otp: f.After.OTP, Kept: f.After.Password, Rs: true,
+		Mv: true}
 }
 
 func (f *Fake) upload(id string, args map[string]any) (any, string) {
@@ -471,7 +494,7 @@ func (f *Fake) upload(id string, args map[string]any) (any, string) {
 	f.Got = append(f.Got, got)
 	fm := f.form()
 	l := fm.Login && got.Login != ""
-	p := fm.Password
+	p := fm.Password && got.Password != "" || f.ForceSlotP // the page never fills a password from an empty "p"
 	switch {
 	case f.Refuse != "":
 		f.slots[s] = map[string]any{"s": f.Refuse, "d": f.RefuseCode, "l": l, "p": p}

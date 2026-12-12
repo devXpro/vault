@@ -12,6 +12,7 @@
 package paseo
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -34,6 +35,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/devXpro/vault/internal/origin"
 	"github.com/devXpro/vault/internal/vaultd/backend"
@@ -170,6 +172,11 @@ func handsOver(o backend.Outcome) bool {
 // from it. After every other outcome it closes vaultd's tab and leaves the agent's. When the field-clearing page
 // function fails twice, the tab may still hold a value: it is closed whatever the outcome, needs_code included,
 // nothing is handed over (res.Tab stays empty), and after done the agent's tab is reloaded.
+//
+// Before a hand-over it reads the tab's URL as the agent would list it (SR4 L2): a URL that carries the login or the
+// password (a page sent the form by GET with its own script) is never handed over; the tab is closed and the outcome
+// is no_login_form/form_method. A URL it cannot read is not handed over either (the outcome stands, as after a failed
+// clear).
 func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 	if f.tab == "" {
 		return
@@ -181,6 +188,16 @@ func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 		cleared = f.clear(cctx)
 		if !cleared {
 			cleared = f.clear(cctx) // once more: a Paseo hiccup should not cost the hand-over
+		}
+	}
+	if handsOver(res.Outcome) && cleared {
+		switch carries, ok := f.urlCarriesValue(cctx); {
+		case !ok:
+			f.b.log.Warn("paseo: the URL of vaultd's tab not read; not handed over", "detail", "url_unread")
+			cleared = false
+		case carries:
+			f.b.log.Warn("paseo: the URL of vaultd's tab carries a value; closed", "detail", "form_method")
+			*res = result(backend.NoLoginForm, "form_method")
 		}
 	}
 	if handsOver(res.Outcome) && cleared {
@@ -203,6 +220,86 @@ func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 	}
 }
 
+// urlCarriesValue reads the URL of vaultd's tab from browser_list_tabs (what the agent sees) and tells whether it
+// holds the login (when it has 4 characters or more) or the password, as is or percent-encoded (query, path or form
+// encoding). ok is false when the URL could not be read. Nothing of the URL or the values is logged.
+func (f *fill) urlCarriesValue(ctx context.Context) (carries, ok bool) {
+	tr, err := f.c.call(ctx, "browser_list_tabs", map[string]any{})
+	if err != nil {
+		return false, false
+	}
+	var lt struct {
+		Tabs []tab `json:"tabs"`
+	}
+	if json.Unmarshal(tr.Result, &lt) != nil {
+		return false, false
+	}
+	for _, t := range lt.Tabs {
+		if t.BrowserID == f.tab {
+			login := f.fields.Login
+			if utf8.RuneCount(login) < 4 {
+				login = nil
+			}
+			return holds(t.URL, login) || holds(t.URL, f.fields.Password), true
+		}
+	}
+	return false, false
+}
+
+// holds tells whether u contains v: as is, or after percent-decoding u, once with '+' read as a space (form and
+// url.QueryEscape encoding) and once without (url.PathEscape, encodeURIComponent). An empty v is never held. The
+// decoded copies are overwritten before it returns.
+func holds(u string, v []byte) bool {
+	if len(v) == 0 {
+		return false
+	}
+	if bytes.Contains([]byte(u), v) { // the URL is copied, never the value
+		return true
+	}
+	for _, plus := range []bool{true, false} {
+		d := unescape(u, plus)
+		found := bytes.Contains(d, v)
+		clear(d)
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// unescape percent-decodes s leniently (a '%' not followed by two hex digits stays as it is); plus reads '+' as a
+// space.
+func unescape(s string, plus bool) []byte {
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]):
+			out = append(out, unhex(s[i+1])<<4|unhex(s[i+2]))
+			i += 2
+		case c == '+' && plus:
+			out = append(out, ' ')
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+func unhex(c byte) byte {
+	switch {
+	case c <= '9':
+		return c - '0'
+	case c >= 'a':
+		return c - 'a' + 10
+	default:
+		return c - 'A' + 10
+	}
+}
+
 // alreadyClosed is a tool error that says the tab is gone: nothing is left to close.
 func alreadyClosed(err error) bool {
 	var ce *callError
@@ -222,7 +319,6 @@ type fill struct {
 	cwd      string
 	touched  bool      // a value may have reached the page
 	deadline time.Time // the fill's end: a watch stops watchReserve before it
-	before   *reading  // the last reading of the page before round 1, nil when there was none
 }
 
 // fail maps a tool call's error to an outcome.
@@ -296,13 +392,13 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 	// 3-8, at most two rounds (a login step, then a password step), both in vaultd's tab, each followed by a watch.
 	// One attempt: a round is never repeated.
 	for round := 1; round <= 2; round++ {
-		st, r, ok := f.round(ctx, round)
+		afterPassword, r, ok := f.round(ctx, round)
 		if !ok {
 			return r
 		}
-		res, next := f.watch(ctx, st.P)
-		if !next {
-			return res
+		res, next := f.watch(ctx, afterPassword)
+		if !next || afterPassword {
+			return res // decide never asks for a round after a password round: one attempt
 		}
 	}
 	return result(backend.NoLoginForm, "rounds")
@@ -362,11 +458,8 @@ func (f *fill) waitPage(ctx context.Context) (backend.FillResult, bool) {
 func (f *fill) waitReady(ctx context.Context) {
 	until := time.Now().Add(f.b.PageWait)
 	for {
-		if r, ok := f.probe(ctx); ok {
-			f.before = &r
-			if r.Rs {
-				break
-			}
+		if r, ok := f.probe(ctx); ok && r.Rs {
+			break
 		}
 		if time.Now().After(until) || !sleep(ctx, 2*f.b.Step) {
 			break
@@ -375,11 +468,10 @@ func (f *fill) waitReady(ctx context.Context) {
 	sleep(ctx, 2*f.b.Step)
 }
 
-// roundState is what the page function recorded.
+// roundState is what the page function recorded: its state and detail code (its flags l and p are not read: the
+// round's type comes from the arm answer).
 type roundState struct {
 	S string `json:"s"`
-	L bool   `json:"l"`
-	P bool   `json:"p"`
 	D string `json:"d"`
 }
 
@@ -391,26 +483,27 @@ func (st roundState) detail(def string) string {
 	return def
 }
 
-// round arms the page, hands the encrypted values over and reads what the page did.
-func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillResult, bool) {
-	var st roundState
+// round arms the page, hands the encrypted values over and reads what the page did. afterPassword is the round's
+// type as arm.js decided it when it was armed (a fillable password field visible then: "armed_password"), never a
+// reading or the slot's p: a login-only round's file carries no password and its page never fills one.
+func (f *fill) round(ctx context.Context, round int) (afterPassword bool, res backend.FillResult, ok bool) {
 	s, err := f.snapshot(ctx)
 	if err != nil {
-		return st, fail(err, "snapshot"), false
+		return false, fail(err, "snapshot"), false
 	}
 	if !origin.Allowed(s.URL, f.origins) {
-		return st, result(backend.WrongSite, "page_origin"), false
+		return false, result(backend.WrongSite, "page_origin"), false
 	}
 	refs := textboxRefs(s.Snapshot)
 	if len(refs) == 0 {
-		return st, result(backend.NoLoginForm, "no_textbox"), false
+		return false, result(backend.NoLoginForm, "no_textbox"), false
 	}
 	if len(refs) > 3 {
 		refs = refs[:3]
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
-		return st, result(backend.BackendUnavailable, "rand"), false
+		return false, result(backend.BackendUnavailable, "rand"), false
 	}
 	defer clear(key)
 	cfg := map[string]any{
@@ -426,7 +519,7 @@ func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillRe
 		raw, err := f.eval(ctx, armJS, cfg, ref)
 		if err != nil {
 			if k := kindOf(err); k == "gone" || k == "unavailable" || k == "deadline" {
-				return st, fail(err, "arm"), false
+				return false, fail(err, "arm"), false
 			}
 			continue
 		}
@@ -434,69 +527,77 @@ func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillRe
 		_ = json.Unmarshal(raw, &ans)
 		switch ans {
 		case "wrong_site":
-			return st, result(backend.WrongSite, "arm"), false
+			return false, result(backend.WrongSite, "arm"), false
 		case "tampered":
-			return st, result(backend.BackendUnavailable, "page_builtins"), false
+			return false, result(backend.BackendUnavailable, "page_builtins"), false
 		case "armed":
 			armed = true
+		case "armed_password":
+			armed, afterPassword = true, true
 		}
 		if armed {
 			break
 		}
 	}
 	if !armed {
-		return st, result(backend.NoLoginForm, "no_fields"), false
+		return false, result(backend.NoLoginForm, "no_fields"), false
+	}
+	if round == 2 && !afterPassword {
+		// The page asked for a password after the login step, but shows no field a fill can take (read-only, in a
+		// frame): a second login-only round would send the login again. Nothing is uploaded.
+		return false, result(backend.NoLoginForm, "no_fields"), false
 	}
 	s, err = f.snapshot(ctx)
 	if err != nil {
-		return st, fail(err, "snapshot"), false
+		return false, fail(err, "snapshot"), false
 	}
 	drop := labelRef(s.Snapshot, cfg["l"].(string))
 	if drop == "" {
-		return st, result(backend.NoLoginForm, "no_drop"), false
+		return false, result(backend.NoLoginForm, "no_drop"), false
 	}
-	if r, ok := f.handOver(ctx, key, drop, cfg); !ok {
-		return st, r, false
+	if r, ok := f.handOver(ctx, key, drop, cfg, afterPassword); !ok {
+		return false, r, false
 	}
 	// 7. The page's result.
 	until := time.Now().Add(f.b.ResultWait)
 	for {
-		st = f.read(ctx, cfg, false)
+		st := f.read(ctx, cfg, false)
 		switch st.S {
-		case "submitted":
-			return st, backend.FillResult{}, true
+		case "submitted", "none":
+			// "none": the slot is gone with the page; the form was sent and the browser left this origin's session.
+			// Either way, whether a password went out is the round's type from the arm answer.
+			return afterPassword, backend.FillResult{}, true
 		case "not_accepted":
-			// The form did not take the values (a field empty again, a submit control that stayed disabled): the
-			// page function emptied them and sent nothing.
-			return st, result(backend.NotAccepted, st.detail("")), false
+			// The form did not take the values (a field empty again, a submit control that stayed disabled, a toggle
+			// that was clicked, a form the browser found invalid): the page function emptied them and sent nothing.
+			return false, result(backend.NotAccepted, st.detail("")), false
 		case "wrong_site":
-			return st, result(backend.WrongSite, st.detail("page")), false
+			return false, result(backend.WrongSite, st.detail("page")), false
 		case "no_fields":
-			return st, result(backend.NoLoginForm, "no_fields"), false
+			return false, result(backend.NoLoginForm, "no_fields"), false
 		case "no_submit":
-			return st, result(backend.NoLoginForm, st.detail("no_submit")), false
+			return false, result(backend.NoLoginForm, st.detail("no_submit")), false
 		case "error":
-			return st, result(backend.NoLoginForm, st.detail("page_error")), false
-		case "none":
-			// The slot is gone with the page: the form was sent and the browser left this origin's session. Whether
-			// a password went out is what the page showed before the round: round 2 is a password step; round 1
-			// filled one when a password field was visible (unknown without a reading: as before, yes).
-			st.P = round == 2 || f.before == nil || f.before.Pw
-			return st, backend.FillResult{}, true
+			return false, result(backend.NoLoginForm, st.detail("page_error")), false
 		}
 		if time.Now().After(until) || !sleep(ctx, f.b.Step) {
-			return st, result(backend.Timeout, "page_result"), false
+			return false, result(backend.Timeout, "page_result"), false
 		}
 	}
 }
 
-// handOver writes the encrypted file, uploads it into the drop input and deletes it once the page has read it.
-func (f *fill) handOver(ctx context.Context, key []byte, ref string, cfg map[string]any) (backend.FillResult, bool) {
+// handOver writes the encrypted file, uploads it into the drop input and deletes it once the page has read it. The
+// file of a login-only round carries the login only (withPassword false: "p" is the empty string).
+func (f *fill) handOver(ctx context.Context, key []byte, ref string, cfg map[string]any, withPassword bool) (backend.FillResult, bool) {
 	dir, err := dropDir(f.cwd)
 	if err != nil {
 		return result(backend.BackendUnavailable, "drop_dir"), false
 	}
-	path, err := writeDrop(dir, key, f.fields)
+	var password []byte
+	if withPassword {
+		password = f.fields.Password
+	}
+	path, err := writeDrop(dir, key, f.fields.Login, password)
 	if err != nil {
 		return result(backend.BackendUnavailable, "drop_file"), false
 	}
@@ -528,6 +629,7 @@ type reading struct {
 	Err  bool // a visible marked input with aria-invalid="true"
 	Kept bool // a marked input is still in a document, visible or not
 	Rs   bool // the top document's readyState is complete
+	Mv   bool // the top page moved since the submission: a new document, or another location (an SPA route)
 }
 
 // page is what of a reading the watch compares: everything but the readiness.
@@ -550,18 +652,20 @@ func (f *fill) probe(ctx context.Context) (reading, bool) {
 		Err  bool  `json:"err"`
 		Kept bool  `json:"kept"`
 		Rs   *bool `json:"rs"`
+		Mv   bool  `json:"mv"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
 		return reading{}, false
 	}
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
-	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs}, true
+	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
+		Mv: p.Mv}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
 // a login-only round led to a password step (round 2). It probes every 2 Steps until Watch passes (cut watchReserve
 // before the deadline) and decides early once two readings in a row agree on a loaded page; else by the last reading.
-// afterPassword is the round's slot flag p: done is possible only when a password went out.
+// afterPassword is the round's type from the arm answer: done is possible only when a password went out.
 func (f *fill) watch(ctx context.Context, afterPassword bool) (res backend.FillResult, next bool) {
 	end := time.Now().Add(f.b.Watch)
 	if cut := f.deadline.Add(-watchReserve); cut.Before(end) {
@@ -596,6 +700,10 @@ func (f *fill) watch(ctx context.Context, afterPassword bool) (res backend.FillR
 	return res, next
 }
 
+// sameDocDone is how many equal readings (5 s) a password round needs to end done early when the page asks for
+// nothing but did not move: an SPA at work may unmount its form while it signs in and show it again with an error.
+const sameDocDone = 10
+
 // decide maps a reading to a round's end. early: two readings agree on a loaded page and the watch goes on unless the
 // reading decides (ok false: keep watching); else it is the last reading at the end of the watch, which always
 // decides.
@@ -627,17 +735,24 @@ func decide(r reading, afterPassword bool, same int, early bool) (res backend.Fi
 		return result(backend.NeedsCode, ""), false, true
 	case r.Err:
 		return result(backend.Rejected, "password_error"), false, true
-	case r.Pw && early && !r.Kept:
+	case r.Pw && !r.Kept && early:
 		return result(backend.Rejected, "asked_again"), false, true // a new page asks for the password again
-	case r.Pw && early:
-		return backend.FillResult{}, false, false // still the filled form: the site may be at work
-	case r.Pw:
-		return result(backend.Rejected, ""), false, true
-	case early && r.Kept && same < 6:
-		// The filled form is hidden, not gone: a site at work may show it again with an error. 3 s of the same.
+	case (r.Pw || r.Lg) && early:
+		// A filled field is still on the screen (lg also counts a password field a toggle turned into text): the
+		// site may be at work.
 		return backend.FillResult{}, false, false
-	default:
+	case r.Pw || r.Lg:
+		return result(backend.Rejected, ""), false, true
+	// Nothing is asked from here on.
+	case early && (r.Mv || same >= sameDocDone):
 		return result(backend.Done, ""), false, true
+	case early:
+		return backend.FillResult{}, false, false
+	case r.Rs || r.Mv:
+		return result(backend.Done, ""), false, true
+	default:
+		// The page never settled and never moved: the watch could not tell whether the site took the password.
+		return result(backend.Timeout, "watch"), false, true
 	}
 }
 
@@ -802,9 +917,10 @@ func dropDir(cwd string) (string, error) {
 	return d, nil
 }
 
-// writeDrop writes {"iv","ct"}: AES-256-GCM under key of {"u": base64(login), "p": base64(password)}, into a new
-// file (O_EXCL, O_NOFOLLOW, 0600) with a random name. The plaintext buffer is overwritten before it returns.
-func writeDrop(dir string, key []byte, fields backend.Fields) (string, error) {
+// writeDrop writes {"iv","ct"}: AES-256-GCM under key of {"u": base64(login), "p": base64(password)} (password may
+// be empty: "p" is then ""), into a new file (O_EXCL, O_NOFOLLOW, 0600) with a random name. The plaintext buffer is
+// overwritten before it returns.
+func writeDrop(dir string, key, login, password []byte) (string, error) {
 	blk, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
@@ -814,11 +930,11 @@ func writeDrop(dir string, key []byte, fields backend.Fields) (string, error) {
 		return "", err
 	}
 	enc := base64.StdEncoding
-	plain := make([]byte, 0, 16+enc.EncodedLen(len(fields.Login))+enc.EncodedLen(len(fields.Password)))
+	plain := make([]byte, 0, 16+enc.EncodedLen(len(login))+enc.EncodedLen(len(password)))
 	plain = append(plain, `{"u":"`...)
-	plain = enc.AppendEncode(plain, fields.Login)
+	plain = enc.AppendEncode(plain, login)
 	plain = append(plain, `","p":"`...)
-	plain = enc.AppendEncode(plain, fields.Password)
+	plain = enc.AppendEncode(plain, password)
 	plain = append(plain, `"}`...)
 	defer clear(plain)
 	iv := make([]byte, gcm.NonceSize())
