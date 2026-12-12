@@ -30,9 +30,14 @@ func newBackend(t *testing.T, f *paseotest.Fake) *paseo.Backend {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.PageWait, b.Settle, b.Step, b.UploadWait = 300*time.Millisecond, 200*time.Millisecond, 5*time.Millisecond,
-		200*time.Millisecond
+	shorten(b)
 	return b
+}
+
+// shorten sets test timings: a probe every 10 ms, a watch of about 28 readings.
+func shorten(b *paseo.Backend) {
+	b.PageWait, b.Watch, b.ResultWait, b.Step, b.UploadWait = 300*time.Millisecond, 300*time.Millisecond,
+		200*time.Millisecond, 5*time.Millisecond, 200*time.Millisecond
 }
 
 func fill(t *testing.T, b *paseo.Backend, target string) backend.FillResult {
@@ -188,6 +193,16 @@ func TestOutcomes(t *testing.T) {
 		}, nil, backend.WrongSite, "next_step_origin"},
 		{"page never reads the file", func(f *paseotest.Fake) { f.NoRead = true }, nil, backend.Timeout,
 			"page_result"},
+		{"field value reset", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "not_accepted", "value_reset" },
+			nil, backend.NotAccepted, "value_reset"},
+		{"submit stays disabled", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "not_accepted", "button_disabled" },
+			nil, backend.NotAccepted, "button_disabled"},
+		{"login step, nothing asked", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{Login: true}} }, nil,
+			backend.LoginSent, ""},
+		{"login step, then a code", func(f *paseotest.Fake) {
+			f.Forms = []paseotest.Form{{Login: true}}
+			f.After.OTP = true
+		}, nil, backend.NeedsCode, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -206,9 +221,9 @@ func TestOutcomes(t *testing.T) {
 	}
 }
 
-// Every outcome after a hand-over empties what vaultd filled (SR2 H1). After done and needs_code vaultd's tab stays
-// open for the agent and its login tab is closed; after every other outcome vaultd's tab is closed and the agent's
-// stays.
+// Every outcome after a hand-over empties what vaultd filled (SR2 H1). After done, needs_code and login_sent vaultd's
+// tab stays open for the agent and its login tab is closed; after every other outcome vaultd's tab is closed and the
+// agent's stays.
 func TestEveryOutcomeClears(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -227,6 +242,13 @@ func TestEveryOutcomeClears(t *testing.T) {
 			backend.WrongSite, false},
 		{"two steps", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{Login: true}, {Password: true}} },
 			backend.Done, true},
+		{"login sent", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{Login: true}} }, backend.LoginSent, true},
+		{"login rejected", func(f *paseotest.Fake) {
+			f.Forms = []paseotest.Form{{Login: true}}
+			f.Script = [][]paseotest.Reading{{{O: true, Lg: true, Kept: true, Rs: true}}}
+		}, backend.LoginRejected, false},
+		{"not accepted", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "not_accepted", "value_reset" },
+			backend.NotAccepted, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -271,8 +293,7 @@ func TestHandOverSurvivesCloseFailure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b.PageWait, b.Settle, b.Step, b.UploadWait = 300*time.Millisecond, 200*time.Millisecond,
-			5*time.Millisecond, 200*time.Millisecond
+		shorten(b)
 		res := fill(t, b, f.Target())
 		check(t, res, backend.Done, "")
 		if res.Tab == "" || f.OpenTabs() != 1 || f.Closed != 0 || f.AgentCloses != 0 {
@@ -289,21 +310,24 @@ func TestHandOverSurvivesCloseFailure(t *testing.T) {
 // When the field-clearing function cannot run (tried twice), the tab may still hold a value: it is not handed over
 // and it is closed after every outcome, needs_code included (SR3 L2).
 func TestNoHandOverWithoutClear(t *testing.T) {
-	for _, otp := range []bool{false, true} {
+	for _, want := range []backend.Outcome{backend.Done, backend.NeedsCode, backend.LoginSent} {
 		f := paseotest.New(t.TempDir())
 		f.ClearFails = true
-		f.After.OTP = otp
+		f.After.OTP = want == backend.NeedsCode
+		if want == backend.LoginSent {
+			f.Forms = []paseotest.Form{{Login: true}}
+		}
 		res := fill(t, newBackend(t, f), f.Target())
-		if want := map[bool]backend.Outcome{false: backend.Done, true: backend.NeedsCode}[otp]; res.Outcome != want {
+		if res.Outcome != want {
 			t.Fatalf("outcome %s, want %s", res.Outcome, want)
 		}
 		if res.Tab != "" || f.AgentCloses != 0 || !f.AgentTabOpen() {
-			t.Fatalf("otp=%v: tab %q agent closes %d", otp, res.Tab, f.AgentCloses)
+			t.Fatalf("%s: tab %q agent closes %d", want, res.Tab, f.AgentCloses)
 		}
 		// vaultd's tab closed; after done the agent's is reloaded, as before the hand-over.
-		wantReloads := map[bool]int{false: 1, true: 0}[otp]
+		wantReloads := map[bool]int{true: 1, false: 0}[want == backend.Done]
 		if f.OpenTabs() != 0 || f.Closed != 1 || f.AgentReloads != wantReloads || f.Cleared != 0 {
-			t.Fatalf("otp=%v: open %d closed %d reloads %d cleared %d", otp, f.OpenTabs(), f.Closed, f.AgentReloads,
+			t.Fatalf("%s: open %d closed %d reloads %d cleared %d", want, f.OpenTabs(), f.Closed, f.AgentReloads,
 				f.Cleared)
 		}
 		noLeak(t, f)
@@ -408,5 +432,250 @@ func TestValidTarget(t *testing.T) {
 		if b.ValidTarget(s) {
 			t.Errorf("accepted %s", s)
 		}
+	}
+}
+
+// Readings for the watch tests: r(...) is a loaded page on an allowed origin with the named marks.
+func r(marks ...string) paseotest.Reading {
+	rd := paseotest.Reading{O: true, Rs: true}
+	for _, m := range marks {
+		switch m {
+		case "pw":
+			rd.Pw = true
+		case "otp":
+			rd.Otp = true
+		case "lg":
+			rd.Lg = true
+		case "err":
+			rd.Err = true
+		case "kept":
+			rd.Kept = true
+		case "away":
+			rd.O = false
+		case "loading":
+			rd.Rs = false
+		}
+	}
+	return rd
+}
+
+func times(n int, rd paseotest.Reading) []paseotest.Reading {
+	out := make([]paseotest.Reading, n)
+	for i := range out {
+		out[i] = rd
+	}
+	return out
+}
+
+// The watch after every round (spec C): readings → outcome, how many probes it took, and whether vaultd's tab was
+// handed over. probes > 0 is the exact number of probes after the last round (an early decision); probes < 0 means at
+// least -probes (the watch ran to its end: about 28 readings).
+func TestWatch(t *testing.T) {
+	loginStep := []paseotest.Form{{Login: true}}
+	twoSteps := []paseotest.Form{{Login: true}, {Password: true}}
+	cases := []struct {
+		name   string
+		forms  []paseotest.Form // nil: one step with login and password
+		script [][]paseotest.Reading
+		want   backend.Outcome
+		detail string
+		probes int
+		rounds int  // rounds the page got
+		handed bool // vaultd's tab handed over
+	}{
+		// The real-bank regression (v1.1.1): a login-only round whose page did not move on was reported done (login_only).
+		{"login stays", loginStep, [][]paseotest.Reading{{r("lg", "kept")}},
+			backend.LoginRejected, "login_stays", -10, 1, false},
+		{"login error early", loginStep, [][]paseotest.Reading{{r("lg", "kept"), r("lg", "err", "kept")}},
+			backend.LoginRejected, "login_error", 3, 1, false},
+		{"password step after several readings", twoSteps,
+			[][]paseotest.Reading{append(times(4, r("lg", "kept")), r("pw")), nil}, backend.Done, "", 2, 2, true},
+		{"login step, nothing asked", loginStep, [][]paseotest.Reading{{r()}}, backend.LoginSent, "", -10, 1, true},
+		{"login step, code", loginStep, [][]paseotest.Reading{{r("lg", "kept"), r("otp")}},
+			backend.NeedsCode, "", 3, 1, true},
+		{"login step leaves the origin", loginStep, [][]paseotest.Reading{{r("away")}},
+			backend.WrongSite, "next_step_origin", 2, 1, false},
+		// Readings of a page still loading never decide early; the last one decides at the end: round 2.
+		{"login step, still loading at the end", twoSteps, [][]paseotest.Reading{{r("pw", "loading")}, nil},
+			backend.Done, "", 2, 2, true},
+		{"login step, no second form after all", loginStep, [][]paseotest.Reading{{r("pw")}},
+			backend.NoLoginForm, "no_textbox", 2, 1, false},
+		{"password still asked, form kept", nil, [][]paseotest.Reading{{r("pw", "kept")}},
+			backend.Rejected, "", -10, 1, false},
+		{"password asked again", nil, [][]paseotest.Reading{{r("pw")}}, backend.Rejected, "asked_again", 2, 1, false},
+		{"password error", nil, [][]paseotest.Reading{{r("pw", "kept"), r("pw", "err", "kept")}},
+			backend.Rejected, "password_error", 3, 1, false},
+		{"form gone", nil, [][]paseotest.Reading{{r()}}, backend.Done, "", 2, 1, true},
+		{"form hidden", nil, [][]paseotest.Reading{{r("kept")}}, backend.Done, "", 6, 1, true},
+		{"hidden form comes back with an error", nil,
+			[][]paseotest.Reading{append(times(4, r("kept")), r("lg", "err", "kept"))},
+			backend.Rejected, "password_error", 6, 1, false},
+		{"password round, code", nil, [][]paseotest.Reading{{r("otp")}}, backend.NeedsCode, "", 2, 1, true},
+		{"password round leaves the origin", nil, [][]paseotest.Reading{{r("away")}},
+			backend.Done, "left_origin", 2, 1, true},
+		{"never loaded: decided at the end", nil, [][]paseotest.Reading{{r("loading")}},
+			backend.Done, "", -10, 1, true},
+		// A hidden form that flickers never reaches six equal readings: no done while it does.
+		{"readings that disagree, then the form stays", nil,
+			[][]paseotest.Reading{{r("kept"), r("kept"), r("kept"), r("pw", "kept"), r("kept"), r("kept"), r("kept"),
+				r("kept"), r("pw", "kept"), r("kept"), r("pw", "kept")}},
+			backend.Rejected, "", -10, 1, false},
+		{"failed probes give no reading", nil, [][]paseotest.Reading{{{Fail: true}, {Fail: true}, r(), r()}},
+			backend.Done, "", 4, 1, true},
+		{"no reading at all", nil, [][]paseotest.Reading{{{Fail: true}}}, backend.Timeout, "watch", -10, 1, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			if c.forms != nil {
+				f.Forms = c.forms
+			}
+			f.Script = c.script
+			res := fill(t, newBackend(t, f), f.Target())
+			check(t, res, c.want, c.detail)
+			if res.Outcome == backend.Done && len(f.Got) != c.rounds {
+				t.Fatalf("done after %d rounds", len(f.Got))
+			}
+			if len(f.Got) != c.rounds || len(f.ProbesAfter) != c.rounds {
+				t.Fatalf("rounds %d, probe rounds %d, want %d", len(f.Got), len(f.ProbesAfter), c.rounds)
+			}
+			n := f.ProbesAfter[len(f.ProbesAfter)-1]
+			if c.probes > 0 && n != c.probes || c.probes < 0 && n < -c.probes {
+				t.Fatalf("%d probes after the last round, want %d", n, c.probes)
+			}
+			if c.handed {
+				checkHandedOver(t, f, res)
+				if f.AgentCloses != 1 || f.AgentTabOpen() {
+					t.Fatalf("agent's login tab closes: %d", f.AgentCloses)
+				}
+			} else if res.Tab != "" || f.OpenTabs() != 0 || f.AgentCloses != 0 || !f.AgentTabOpen() {
+				t.Fatalf("tab %q, open %d, agent closes %d", res.Tab, f.OpenTabs(), f.AgentCloses)
+			}
+			if f.Cleared != 1 {
+				t.Fatalf("cleared %d times", f.Cleared)
+			}
+			for _, m := range f.ProbeMarks {
+				if m != f.ClearMarks[0] {
+					t.Fatalf("a probe got mark %q, the fill's is %q", m, f.ClearMarks[0])
+				}
+			}
+			noLeak(t, f)
+		})
+	}
+}
+
+// The value check failed in the page: nothing was sent, vaultd's tab is emptied and closed, nothing is watched or
+// handed over.
+func TestNotAccepted(t *testing.T) {
+	for _, d := range []string{"value_reset", "button_disabled"} {
+		f := paseotest.New(t.TempDir())
+		f.Refuse, f.RefuseCode = "not_accepted", d
+		res := fill(t, newBackend(t, f), f.Target())
+		check(t, res, backend.NotAccepted, d)
+		if res.Tab != "" || f.OpenTabs() != 0 || f.Closed != 1 || f.AgentCloses != 0 || !f.AgentTabOpen() ||
+			f.Cleared != 1 || len(f.ProbesAfter) != 0 {
+			t.Fatalf("%s: tab %q open %d closed %d agent closes %d cleared %d watched %v", d, res.Tab, f.OpenTabs(),
+				f.Closed, f.AgentCloses, f.Cleared, f.ProbesAfter)
+		}
+		noLeak(t, f)
+		f.Close()
+	}
+}
+
+// Round 1 waits for the page to be loaded (rs), and goes on when it never is.
+func TestReadiness(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.Before = []paseotest.Reading{r("pw", "loading"), {Fail: true}, r("pw", "loading"), r("pw")}
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.Done, "")
+	if f.ProbesBefore != 4 {
+		t.Fatalf("%d probes before round 1, want 4", f.ProbesBefore)
+	}
+
+	f2 := paseotest.New(t.TempDir())
+	defer f2.Close()
+	f2.Before = []paseotest.Reading{r("pw", "loading")}
+	start := time.Now()
+	check(t, fill(t, newBackend(t, f2), f2.Target()), backend.Done, "")
+	if f2.ProbesBefore < 5 || time.Since(start) < 300*time.Millisecond {
+		t.Fatalf("went on after %d probes, %v", f2.ProbesBefore, time.Since(start))
+	}
+}
+
+// When the slot is gone with the page (the browser left the origin's session), a password went out only when the
+// page showed a password field before the round: a login-only round that left the origin is not done.
+func TestSlotGone(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.SlotGone, f.After.OtherOrigin = true, true
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.Done, "left_origin")
+
+	f2 := paseotest.New(t.TempDir())
+	defer f2.Close()
+	f2.SlotGone, f2.After.OtherOrigin = true, true
+	f2.Forms = []paseotest.Form{{Login: true}}
+	check(t, fill(t, newBackend(t, f2), f2.Target()), backend.WrongSite, "next_step_origin")
+}
+
+// The watch stops watchReserve (3 s) before the fill's deadline: the outcome is the watch's, not timeout.
+func TestWatchCutByDeadline(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.Script = [][]paseotest.Reading{{r("pw", "kept")}}
+	b := newBackend(t, f)
+	b.Watch = 20 * time.Second
+	fields := backend.Fields{Login: []byte(markerLogin), Password: []byte(markerPassword)}
+	defer fields.Wipe()
+	start := time.Now()
+	res := b.Fill(context.Background(), backend.FillRequest{Target: f.Target(), Origins: origins, Fields: fields,
+		Deadline: start.Add(4 * time.Second)})
+	check(t, res, backend.Rejected, "")
+	if el := time.Since(start); el < 900*time.Millisecond || el > 3*time.Second {
+		t.Fatalf("the fill took %v", el)
+	}
+	noLeak(t, f)
+}
+
+// When the context ends during a watch, done, needs_code and login_sent stand (and hand the tab over); every other
+// outcome becomes timeout/deadline.
+func TestContextEndsDuringWatch(t *testing.T) {
+	for _, c := range []struct {
+		script []paseotest.Reading
+		want   backend.Outcome
+		detail string
+	}{
+		{[]paseotest.Reading{r()}, backend.LoginSent, ""},
+		{[]paseotest.Reading{r("lg", "kept")}, backend.Timeout, "deadline"},
+	} {
+		f := paseotest.New(t.TempDir())
+		f.Forms = []paseotest.Form{{Login: true}}
+		f.Script = [][]paseotest.Reading{c.script}
+		b := newBackend(t, f)
+		b.Watch = 10 * time.Second
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			for {
+				f.Lock()
+				n := len(f.ProbesAfter) > 0 && f.ProbesAfter[0] >= 3
+				f.Unlock()
+				if n {
+					cancel()
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
+		fields := backend.Fields{Login: []byte(markerLogin), Password: []byte(markerPassword)}
+		res := b.Fill(ctx, backend.FillRequest{Target: f.Target(), Origins: origins, Fields: fields,
+			Deadline: time.Now().Add(20 * time.Second)})
+		fields.Wipe()
+		cancel()
+		check(t, res, c.want, c.detail)
+		if handed := res.Tab != ""; handed != (c.want == backend.LoginSent) || f.Cleared != 1 {
+			t.Fatalf("%s: tab %q cleared %d", c.want, res.Tab, f.Cleared)
+		}
+		noLeak(t, f)
+		f.Close()
 	}
 }

@@ -1,7 +1,8 @@
 // Package paseotest is a fake of the Paseo daemon's agent MCP endpoint for vaultd's tests. It answers the browser
 // tools the Paseo backend calls, simulates the agent's tab and the tab vaultd opens with browser_new_tab (a login
-// page: forms in steps, what follows the last one), plays the page functions by their purpose, decrypts the uploaded
-// drop file with the key of the armed function as the page would, and records every call so that tests can check that
+// page: forms in steps, what follows the last one), plays the page functions by their purpose (the probe's readings
+// can be scripted as a sequence before the first round and after each round), decrypts the uploaded drop file with
+// the key of the armed function as the page would, and records every call so that tests can check that
 // no value ever travels in a tool argument and that nothing but a list, a reload and the close of the agent's login
 // tab (the hand-over after a login) touches the agent's tab.
 package paseotest
@@ -37,6 +38,12 @@ type After struct {
 	OTP         bool // a one-time-code field is visible
 }
 
+// Reading is one answer of the probe function (probe.js), or a probe call that fails.
+type Reading struct {
+	O, Pw, Otp, Lg, Err, Kept, Rs bool
+	Fail                          bool // the call answers a Paseo error: no reading
+}
+
 // Call is one recorded tool call.
 type Call struct {
 	Tool string
@@ -62,8 +69,8 @@ type Fake struct {
 	Forms         []Form
 	After         After
 	ArmAnswer     string            // overrides the arm function's answer ("wrong_site", "tampered")
-	Refuse        string            // the page function refuses at sending: the state it records ("wrong_site")
-	RefuseCode    string            // and its detail ("form_action")
+	Refuse        string            // the page function refuses at sending: the state it records ("not_accepted")
+	RefuseCode    string            // and its detail ("form_action", "value_reset")
 	LandOn        string            // vaultd's tab lands on this URL instead of the one asked for (a redirect)
 	NewTabID      string            // the id browser_new_tab answers (default: a fresh one)
 	ToolErr       map[string]string // tool -> Paseo browser error code
@@ -74,9 +81,18 @@ type Fake struct {
 	ClearFails    bool              // the clear function cannot run (a tool error)
 	ClearFailOnce bool              // only its first run fails
 	AgentCloseErr string            // browser_close_tab of the agent's own tab answers this Paseo error code
+	SlotGone      bool              // the result slot is gone once the page sent (it left the origin's session)
+	// Before scripts the probe's readings before the first round, in order (the last repeats); nil: the page as
+	// Forms shows it, loaded.
+	Before []Reading
+	// Script scripts the probe's readings after each round the page sent (Script[0] after the first, in order, the
+	// last repeats); a missing or empty entry: the page as Forms and After show it.
+	Script [][]Reading
 
 	agentGone bool // the agent's tab was closed
 	idx       int
+	sent      int               // rounds the page sent in vaultd's current tab
+	probePos  int               // probe calls since the last round was sent (or since the tab opened)
 	tabs      map[string]string // vaultd's open tabs -> URL
 	armed     map[string]any
 	dropLabel string
@@ -92,6 +108,10 @@ type Fake struct {
 	AgentReloads int      // reloads of the agent's tab
 	AgentCloses  int      // successful closes of the agent's tab (the hand-over)
 	AgentTouched []string // any other tool on the agent's tab (must stay empty)
+	// Probe calls in vaultd's current tab: before the first round, and after each round the page sent.
+	ProbesBefore int
+	ProbesAfter  []int
+	ProbeMarks   []string // the mark each probe call was given
 }
 
 // New is a fake with a one-step login form on https://bank.example/login and a workspace in cwd.
@@ -255,6 +275,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 		}
 		f.tabs[tid] = u
 		f.idx, f.armed, f.dropLabel = 0, nil, ""
+		f.sent, f.probePos, f.ProbesBefore, f.ProbesAfter, f.ProbeMarks = 0, 0, 0, nil, nil
 		return map[string]any{"command": "new_tab", "browserId": tid, "workspaceId": f.WorkspaceID, "url": u}, ""
 	}
 	if id == f.Browser {
@@ -293,7 +314,17 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 			f.ClearFailOnce = false
 			return nil, "browser_timeout"
 		}
-		res := f.evaluate(fn)
+		var res any
+		if strings.Contains(fn, "Classifies the page") {
+			r := f.nextReading(cfgOf(fn))
+			if r.Fail {
+				return nil, "browser_timeout"
+			}
+			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
+				"rs": r.Rs}
+		} else {
+			res = f.evaluate(fn)
+		}
 		j, _ := json.Marshal(res)
 		return map[string]any{"command": "evaluate", "browserId": id, "resultJson": string(j),
 			"truncated": false}, ""
@@ -375,12 +406,6 @@ func (f *Fake) evaluate(fn string) any {
 			delete(f.slots, s)
 		}
 		return v
-	case strings.Contains(fn, "Classifies the page"):
-		fm := f.form()
-		if fm != nil {
-			return map[string]any{"o": true, "pw": fm.Password, "otp": false}
-		}
-		return map[string]any{"o": !f.After.OtherOrigin, "pw": f.After.Password, "otp": f.After.OTP}
 	case strings.Contains(fn, "Empties, in the page"):
 		f.Cleared++
 		m, _ := cfg["m"].(string)
@@ -389,6 +414,34 @@ func (f *Fake) evaluate(fn string) any {
 	default:
 		return nil
 	}
+}
+
+// nextReading is the probe's next answer: the script's, else the page as Forms and After show it.
+func (f *Fake) nextReading(cfg map[string]any) Reading {
+	m, _ := cfg["m"].(string)
+	f.ProbeMarks = append(f.ProbeMarks, m)
+	var script []Reading
+	if f.sent == 0 {
+		f.ProbesBefore++
+		script = f.Before
+	} else {
+		f.ProbesAfter[f.sent-1]++
+		if f.sent <= len(f.Script) {
+			script = f.Script[f.sent-1]
+		}
+	}
+	pos := f.probePos
+	f.probePos++
+	if len(script) > 0 {
+		return script[min(pos, len(script)-1)]
+	}
+	if fm := f.form(); fm != nil {
+		// A form step: after a round, the login vaultd filled is shown (and marked) when the step shows a login.
+		marked := f.sent > 0 && fm.Login
+		return Reading{O: true, Pw: fm.Password, Lg: marked, Kept: marked, Rs: true}
+	}
+	// After the last form: a password field still shown is the filled one (a wrong password).
+	return Reading{O: !f.After.OtherOrigin, Pw: f.After.Password, Otp: f.After.OTP, Kept: f.After.Password, Rs: true}
 }
 
 func (f *Fake) upload(id string, args map[string]any) (any, string) {
@@ -427,6 +480,12 @@ func (f *Fake) upload(id string, args map[string]any) (any, string) {
 	default:
 		f.slots[s] = map[string]any{"s": "submitted", "l": l, "p": p}
 		f.idx++
+		f.sent++
+		f.probePos = 0
+		f.ProbesAfter = append(f.ProbesAfter, 0)
+		if f.SlotGone {
+			delete(f.slots, s)
+		}
 	}
 	f.armed = nil
 	return ok, ""

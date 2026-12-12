@@ -5,9 +5,10 @@
 // argument; the file holds AES-GCM ciphertext whose key is only in the page function's text.
 //
 // The fill never happens in the agent's own tab: vaultd opens a tab of its own (browser_new_tab, a tab no window of
-// the agent's pages holds a reference to), fills and settles there and empties every field it filled. After a login
-// (done, needs_code) the tab is handed to the agent and the agent's login tab is closed, so that a site which keeps
-// its session in one tab is not reloaded away from it; after every other outcome vaultd's tab is closed.
+// the agent's pages holds a reference to), fills there, watches the page from outside after every round and empties
+// every field it filled. After a login that went on (done, needs_code, login_sent) the tab is handed to the agent and
+// the agent's login tab is closed, so that a site which keeps its session in one tab is not reloaded away from it;
+// after every other outcome vaultd's tab is closed.
 package paseo
 
 import (
@@ -79,11 +80,19 @@ type Backend struct {
 	seq  atomic.Int64
 
 	// Timings; New sets the protocol's, tests shorten them.
-	PageWait   time.Duration // the most to wait for a login field in vaultd's tab
-	Settle     time.Duration // the most to wait for the page after sending
-	Step       time.Duration // the interval of polls
+	PageWait time.Duration // the most to wait for a login field in vaultd's tab, and then for the page to be loaded
+	Watch    time.Duration // the most to watch the page after a round (cut watchReserve before the deadline)
+	// ResultWait is the most to wait for a round's slot to say what the page function did (it may take ~2.5 s: the
+	// value check and a disabled submit control).
+	ResultWait time.Duration
+	// Step is the interval of polls; the probe runs every 2 Steps (500 ms), the page is given 2 Steps of quiet once
+	// it is loaded, and the watch starts 4 Steps (1 s) after a round.
+	Step       time.Duration
 	UploadWait time.Duration // the most the drop file may exist
 }
+
+// watchReserve is the time a watch leaves before the fill's deadline: for the clear, the hand-over and the report.
+const watchReserve = 3 * time.Second
 
 // New is a Paseo backend for the daemon at base, which must be a loopback http address.
 func New(base string, log *slog.Logger) (*Backend, error) {
@@ -106,7 +115,8 @@ func New(base string, log *slog.Logger) (*Backend, error) {
 		},
 		log:        log,
 		PageWait:   10 * time.Second,
-		Settle:     5 * time.Second,
+		Watch:      15 * time.Second,
+		ResultWait: 5 * time.Second,
 		Step:       250 * time.Millisecond,
 		UploadWait: 3 * time.Second,
 	}, nil
@@ -139,9 +149,9 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	f := &fill{b: b, c: &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq}, agentTab: m[2],
-		origins: req.Origins, fields: req.Fields, loginURL: req.URL, mark: "data-vd-" + randHex(6)}
+		origins: req.Origins, fields: req.Fields, loginURL: req.URL, mark: "data-vd-" + randHex(6), deadline: deadline}
 	res := f.run(ctx)
-	if ctx.Err() != nil && res.Outcome != backend.Done && res.Outcome != backend.NeedsCode {
+	if ctx.Err() != nil && !handsOver(res.Outcome) {
 		res = result(backend.Timeout, "deadline")
 	}
 	f.finish(ctx, &res)
@@ -149,12 +159,17 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 	return res
 }
 
-// finish runs after every fill, whatever its outcome: it empties every field vaultd filled in its tab. After done
-// and needs_code it then hands vaultd's tab (emptied) to the agent: it closes the agent's login tab and reports the
-// tab's id in res.Tab, so that a site which keeps its session in one tab (a bank) is not reloaded away from it. After
-// every other outcome it closes vaultd's tab and leaves the agent's. When the field-clearing page function fails twice,
-// the tab may still hold a value: it is closed whatever the outcome, needs_code included, nothing is handed over
-// (res.Tab stays empty), and after done the agent's tab is reloaded.
+// handsOver tells the outcomes after which the site's session goes on in vaultd's tab: it is handed to the agent.
+func handsOver(o backend.Outcome) bool {
+	return o == backend.Done || o == backend.NeedsCode || o == backend.LoginSent
+}
+
+// finish runs after every fill, whatever its outcome: it empties every field vaultd filled in its tab. After done,
+// needs_code and login_sent it then hands vaultd's tab (emptied) to the agent: it closes the agent's login tab and
+// reports the tab's id in res.Tab, so that a site which keeps its session in one tab (a bank) is not reloaded away
+// from it. After every other outcome it closes vaultd's tab and leaves the agent's. When the field-clearing page
+// function fails twice, the tab may still hold a value: it is closed whatever the outcome, needs_code included,
+// nothing is handed over (res.Tab stays empty), and after done the agent's tab is reloaded.
 func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 	if f.tab == "" {
 		return
@@ -168,8 +183,7 @@ func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 			cleared = f.clear(cctx) // once more: a Paseo hiccup should not cost the hand-over
 		}
 	}
-	handOver := res.Outcome == backend.Done || res.Outcome == backend.NeedsCode
-	if handOver && cleared {
+	if handsOver(res.Outcome) && cleared {
 		// A failure to close the agent's tab never turns the outcome into a failure: the login went through, and the
 		// agent gets the tab all the same.
 		if _, err := f.c.call(cctx, "browser_close_tab", map[string]any{"browserId": f.agentTab}); err != nil &&
@@ -206,7 +220,9 @@ type fill struct {
 	loginURL string
 	mark     string // the attribute arm.js puts on every field it fills, clear.js empties
 	cwd      string
-	touched  bool // a value may have reached the page
+	touched  bool      // a value may have reached the page
+	deadline time.Time // the fill's end: a watch stops watchReserve before it
+	before   *reading  // the last reading of the page before round 1, nil when there was none
 }
 
 // fail maps a tool call's error to an outcome.
@@ -275,30 +291,18 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 	if r, ok := f.waitPage(ctx); !ok {
 		return r
 	}
+	f.waitReady(ctx)
 
-	// 3-8, at most two rounds (a login step, then a password step), both in vaultd's tab.
+	// 3-8, at most two rounds (a login step, then a password step), both in vaultd's tab, each followed by a watch.
+	// One attempt: a round is never repeated.
 	for round := 1; round <= 2; round++ {
 		st, r, ok := f.round(ctx, round)
 		if !ok {
 			return r
 		}
-		p := f.settle(ctx)
-		switch {
-		case !p.O && st.P:
-			return result(backend.Done, "left_origin")
-		case !p.O:
-			// Only the login went out, and the next step is on an origin the record does not name.
-			return result(backend.WrongSite, "next_step_origin")
-		case round == 1 && !st.P && p.Pw:
-			continue // the login step went through; the password step follows
-		case st.P && p.Pw:
-			return result(backend.Rejected, "")
-		case p.Otp:
-			return result(backend.NeedsCode, "")
-		case !st.P:
-			return result(backend.Done, "login_only")
-		default:
-			return result(backend.Done, "")
+		res, next := f.watch(ctx, st.P)
+		if !next {
+			return res
 		}
 	}
 	return result(backend.NoLoginForm, "rounds")
@@ -350,6 +354,25 @@ func (f *fill) waitPage(ctx context.Context) (backend.FillResult, bool) {
 			return result(backend.Timeout, "page_wait"), false
 		}
 	}
+}
+
+// waitReady waits, before round 1, until the probe says the top document is loaded (readyState complete), at most
+// PageWait (it goes on without), then gives the page 2 Steps (500 ms) of quiet: a page still hydrating may reset a
+// field filled too early.
+func (f *fill) waitReady(ctx context.Context) {
+	until := time.Now().Add(f.b.PageWait)
+	for {
+		if r, ok := f.probe(ctx); ok {
+			f.before = &r
+			if r.Rs {
+				break
+			}
+		}
+		if time.Now().After(until) || !sleep(ctx, 2*f.b.Step) {
+			break
+		}
+	}
+	sleep(ctx, 2*f.b.Step)
 }
 
 // roundState is what the page function recorded.
@@ -436,12 +459,16 @@ func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillRe
 		return st, r, false
 	}
 	// 7. The page's result.
-	until := time.Now().Add(f.b.Settle)
+	until := time.Now().Add(f.b.ResultWait)
 	for {
 		st = f.read(ctx, cfg, false)
 		switch st.S {
 		case "submitted":
 			return st, backend.FillResult{}, true
+		case "not_accepted":
+			// The form did not take the values (a field empty again, a submit control that stayed disabled): the
+			// page function emptied them and sent nothing.
+			return st, result(backend.NotAccepted, st.detail("")), false
 		case "wrong_site":
 			return st, result(backend.WrongSite, st.detail("page")), false
 		case "no_fields":
@@ -451,8 +478,10 @@ func (f *fill) round(ctx context.Context, round int) (roundState, backend.FillRe
 		case "error":
 			return st, result(backend.NoLoginForm, st.detail("page_error")), false
 		case "none":
-			// The slot is gone with the page: the form was sent and the browser left this origin's session.
-			st.P = true
+			// The slot is gone with the page: the form was sent and the browser left this origin's session. Whether
+			// a password went out is what the page showed before the round: round 2 is a password step; round 1
+			// filled one when a password field was visible (unknown without a reading: as before, yes).
+			st.P = round == 2 || f.before == nil || f.before.Pw
 			return st, backend.FillResult{}, true
 		}
 		if time.Now().After(until) || !sleep(ctx, f.b.Step) {
@@ -490,36 +519,125 @@ func (f *fill) handOver(ctx context.Context, key []byte, ref string, cfg map[str
 	return backend.FillResult{}, true
 }
 
-// probeState is what probe.js tells.
-type probeState struct {
-	O   bool `json:"o"`
-	Pw  bool `json:"pw"`
-	Otp bool `json:"otp"`
+// reading is one answer of probe.js: booleans only.
+type reading struct {
+	O    bool // the top page is on an allowed origin
+	Pw   bool // a visible password field
+	Otp  bool // a visible one-time-code field
+	Lg   bool // a visible marked input that is not a password field (the login vaultd filled is still shown)
+	Err  bool // a visible marked input with aria-invalid="true"
+	Kept bool // a marked input is still in a document, visible or not
+	Rs   bool // the top document's readyState is complete
 }
 
-// settle waits for the page after sending: at least a second, then until two probes agree or Settle passes.
-func (f *fill) settle(ctx context.Context) probeState {
-	cfg := map[string]any{"o": f.origins}
-	sleep(ctx, min(time.Second, f.b.Settle))
-	until := time.Now().Add(f.b.Settle)
-	var last *probeState
+// page is what of a reading the watch compares: everything but the readiness.
+func (r reading) page() reading {
+	r.Rs = false
+	return r
+}
+
+// probe runs probe.js; false when it gave no reading.
+func (f *fill) probe(ctx context.Context) (reading, bool) {
+	raw, err := f.eval(ctx, probeJS, map[string]any{"o": f.origins, "m": f.mark}, "")
+	if err != nil {
+		return reading{}, false
+	}
+	var p struct {
+		O    bool  `json:"o"`
+		Pw   bool  `json:"pw"`
+		Otp  bool  `json:"otp"`
+		Lg   bool  `json:"lg"`
+		Err  bool  `json:"err"`
+		Kept bool  `json:"kept"`
+		Rs   *bool `json:"rs"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return reading{}, false
+	}
+	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
+	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs}, true
+}
+
+// watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
+// a login-only round led to a password step (round 2). It probes every 2 Steps until Watch passes (cut watchReserve
+// before the deadline) and decides early once two readings in a row agree on a loaded page; else by the last reading.
+// afterPassword is the round's slot flag p: done is possible only when a password went out.
+func (f *fill) watch(ctx context.Context, afterPassword bool) (res backend.FillResult, next bool) {
+	end := time.Now().Add(f.b.Watch)
+	if cut := f.deadline.Add(-watchReserve); cut.Before(end) {
+		end = cut
+	}
+	sleep(ctx, max(0, min(4*f.b.Step, f.b.Watch, time.Until(end))))
+	var last *reading
+	same := 0 // consecutive readings equal to the last on everything but the readiness, the last included
 	for {
-		raw, err := f.eval(ctx, probeJS, cfg, "")
-		if err == nil {
-			var p probeState
-			if json.Unmarshal(raw, &p) == nil {
-				if last != nil && *last == p {
-					return p
+		if r, ok := f.probe(ctx); ok {
+			if last != nil && last.page() == r.page() {
+				same++
+			} else {
+				same = 1
+			}
+			last = &r
+			if r.Rs && same >= 2 {
+				if res, next, ok := decide(r, afterPassword, same, true); ok {
+					return res, next
 				}
-				last = &p
 			}
 		}
-		if time.Now().After(until) || !sleep(ctx, 2*f.b.Step) {
-			if last != nil {
-				return *last
-			}
-			return probeState{O: true}
+		left := time.Until(end)
+		if left <= 0 || !sleep(ctx, min(2*f.b.Step, left)) {
+			break
 		}
+	}
+	if last == nil {
+		return result(backend.Timeout, "watch"), false
+	}
+	res, next, _ = decide(*last, afterPassword, same, false)
+	return res, next
+}
+
+// decide maps a reading to a round's end. early: two readings agree on a loaded page and the watch goes on unless the
+// reading decides (ok false: keep watching); else it is the last reading at the end of the watch, which always
+// decides.
+func decide(r reading, afterPassword bool, same int, early bool) (res backend.FillResult, next, ok bool) {
+	if !afterPassword {
+		switch {
+		case !r.O:
+			// Only the login went out, and the next step is on an origin the record does not name.
+			return result(backend.WrongSite, "next_step_origin"), false, true
+		case r.Pw:
+			return backend.FillResult{}, true, true // the login step went through; the password step follows
+		case r.Otp:
+			return result(backend.NeedsCode, ""), false, true
+		case r.Err:
+			return result(backend.LoginRejected, "login_error"), false, true
+		case early:
+			return backend.FillResult{}, false, false
+		case r.Lg:
+			return result(backend.LoginRejected, "login_stays"), false, true
+		default:
+			// The login field is gone and nothing is asked: an e-mail link, a confirmation in an app.
+			return result(backend.LoginSent, ""), false, true
+		}
+	}
+	switch {
+	case !r.O:
+		return result(backend.Done, "left_origin"), false, true
+	case r.Otp:
+		return result(backend.NeedsCode, ""), false, true
+	case r.Err:
+		return result(backend.Rejected, "password_error"), false, true
+	case r.Pw && early && !r.Kept:
+		return result(backend.Rejected, "asked_again"), false, true // a new page asks for the password again
+	case r.Pw && early:
+		return backend.FillResult{}, false, false // still the filled form: the site may be at work
+	case r.Pw:
+		return result(backend.Rejected, ""), false, true
+	case early && r.Kept && same < 6:
+		// The filled form is hidden, not gone: a site at work may show it again with an error. 3 s of the same.
+		return backend.FillResult{}, false, false
+	default:
+		return result(backend.Done, ""), false, true
 	}
 }
 
