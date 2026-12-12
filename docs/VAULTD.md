@@ -121,8 +121,22 @@ answer carried `hub` falls back to the typed address.
 
 ## Logs
 
-INFO: state changes, request ids, outcome and detail codes, key ids, fingerprints, receiver ids. DEBUG adds the Paseo
-backend's step outcomes. The page functions' text, snapshots and Paseo's error texts are never logged.
+INFO: state changes, request ids, outcome and detail codes, key ids, fingerprints, receiver ids, and a report a vault
+from before v1.1.1 refused as an unknown outcome and that went again as the nearest one it knows (`report refused: vault
+does not know the outcome`, [PROTOCOL.md](PROTOCOL.md) §9.8). DEBUG adds the Paseo backend's step outcomes. The page
+functions' text, snapshots and Paseo's error texts are never logged.
+
+## Fills (the Paseo backend)
+
+A fill has 45 s from the envelope ([PROTOCOL.md](PROTOCOL.md) §9.6): at most 10 s for the login page in `vaultd`'s tab
+and 10 s more for it to finish loading, 500 ms of quiet, then a round (the page function fills like a password
+manager, checks that the values took and clicks the form's submit control; up to 5 s for its result), then a watch of
+the page from outside of at most 15 s (a probe every 500 ms, an early end when two readings agree), then maybe the
+password round and its watch. A watch ends 3 s before the deadline, so the clear, the hand-over and the report still
+fit. The outcomes it can end with: `done` (only when a password went out), `needs_code`, `login_sent` (the login went
+out and the site asks for nothing more: an e-mail link, an app), `rejected`, `login_rejected`, `not_accepted` (the form
+did not take the values; nothing sent), and the failures of §9.7. After `done`, `needs_code` and `login_sent` the agent
+gets `vaultd`'s tab.
 
 ## Tests
 
@@ -137,10 +151,13 @@ Two layers. `internal/interop` runs the real `vaultd` daemon against the real va
 with the hub's signed public header in a thin shim) and a simulated phone: pairing, a whole login, a quick restart
 and a clone (skipped until the module serves pairing v2). Everything else runs against fakes: `internal/vaultd/vaulttest`
 (vault's receiver API with pairing v2, `pair_start` and `pair_wait`; it plays the person who enters the code and the
-phone that approves or denies, repeats envelopes until their report as vault does, and can rate-limit like the hub; and
-it seals envelopes as the phone does with `confirm.SealEnvelope`) and `internal/vaultd/backend/paseo/paseotest`
-(Paseo's agent MCP endpoint and a simulated login
-page that decrypts the drop file as the page function does, with the agent's tab and the tab `vaultd` opens). No Go
+phone that approves or denies, repeats envelopes until their report as vault does, can rate-limit like the hub, and
+with `V110` refuses the v1.1.1 outcomes as a v1.1.0 module does, for the report fallback; and it seals envelopes as the
+phone does with `confirm.SealEnvelope`) and `internal/vaultd/backend/paseo/paseotest` (Paseo's agent MCP endpoint and
+a simulated login page that decrypts the drop file as the page function does, with the agent's tab and the tab
+`vaultd` opens; the probe's readings can be scripted as a sequence before round 1 and after each round, which
+`TestWatch` uses for every row of the watch's table, the real-bank regression first: a login-only round whose login
+field stays is `login_rejected`, never `done`). No Go
 test calls the real Paseo daemon or opens a browser. `make pagetest` (`internal/vaultd/backend/paseo/pagetest`) runs the
 real `arm.js`, `probe.js`, `clear.js` and `read.js` in a headless Chromium of its own (a temporary profile, two local
 origins, fake credentials): the SR2 C1 attacks (a popup watching `window.opener`, a form moved to another origin, a
