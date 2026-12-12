@@ -24,10 +24,10 @@ against accidental exposure (a model reading a field, a transcript, a snapshot, 
 without the person's approval**; it cannot protect the one login the person approves from a malicious program running
 as the person. Approve logins for agents with a shell only for tasks you started yourself.
 
-Even for an agent with browser tools only, goal 1 has one limit since v1.1 (SR3 M1, 4.2): after `done` or
-`needs_code` the agent continues in the tab that held the values. Its fields are emptied, but a site that keeps the
-password in page memory (a single-page app's store or form model) still has it there, and the agent can read that
-memory with `browser_evaluate`. For such sites goal 1 holds until the login is handed over, not after.
+Even for an agent with browser tools only, goal 1 has one limit since v1.1 (SR3 M1, 4.2): after `done`,
+`needs_code` or `login_sent` the agent continues in the tab that held the values. Its fields are emptied, but a site
+that keeps the password in page memory (a single-page app's store or form model) still has it there, and the agent
+can read that memory with `browser_evaluate`. For such sites goal 1 holds until the login is handed over, not after.
 
 **Assumptions.**
 
@@ -60,7 +60,7 @@ uses, when, from which receiver); availability (being able to log in at all).
 
 ## 3. During a login and between logins
 
-- **During a login** (from the phone's approval to `vaultd`'s wipe, at most about a minute, the fill itself 30 s
+- **During a login** (from the phone's approval to `vaultd`'s wipe, at most about a minute, the fill itself 45 s
   at most): the opened values exist on the phone, inside `vaultd`, and in the page. A compromised browser, a compromised
   Paseo daemon, or a compromised Mac session at that moment gets **that one site's login and password and the session**.
 - **After a login**: the browser holds the site's session. R2: agents log out of the site when they are done (the
@@ -93,10 +93,10 @@ The agent can run JavaScript in its own tab (`browser_evaluate`, in the page's m
 read files in its workspace.
 
 - **The fill never happens in the agent's tab.** `vaultd` opens a tab of its own for each fill (`browser_new_tab` as
-  the agent, at the record's login page when the record names one, else the agent tab's page), fills and settles
-  there and empties what it filled. After `done` or `needs_code` it hands that tab to the agent and closes the agent's
-  login tab, so that a site that keeps its session in one tab (a bank) is not reloaded away from it; after every other
-  outcome it closes its own tab and leaves the agent's (§9.6). A tab created by automation has no `opener`, and no window of the agent's pages
+  the agent, at the record's login page when the record names one, else the agent tab's page), fills and watches
+  there and empties what it filled. After `done`, `needs_code` or `login_sent` it hands that tab to the agent and
+  closes the agent's login tab, so that a site that keeps its session in one tab (a bank) is not reloaded away from
+  it; after every other outcome it closes its own tab and leaves the agent's (§9.6). A tab created by automation has no `opener`, and no window of the agent's pages
   holds a reference to it, so a script the agent planted earlier (a listener, a wrapped value setter, a popup watching
   `window.opener`, SR2 C1) cannot reach the fill. Earlier versions reloaded the agent's own tab instead; that does
   **not** drop such traps (a same-origin popup keeps `opener` across the reload).
@@ -109,7 +109,8 @@ read files in its workspace.
   checkable from outside. A site that moves to another origin after the password went out is reported as `done` with
   the detail `left_origin`, which the person's screen shows ("logged in, then another site").
 - **Page builtins.** The page function takes the builtins it uses (`crypto.subtle`, `JSON.parse`, `TextDecoder`,
-  `atob`, the value setter, `dispatchEvent`, the form getters, `requestSubmit`) when it is armed, before any value
+  `atob`, the value setter, `dispatchEvent`, the event constructors, `click`, `focus`, `blur`, `setTimeout`, the
+  attribute methods, the form getters, `requestSubmit`) when it is armed, before any value
   exists in the page, and refuses (`backend_unavailable`, detail `page_builtins`) if one of them is not native code.
   What is and is not possible in the main world: a script that ran in the page before can replace anything there,
   including `Function.prototype.toString` that the check relies on, so the check catches naive replacements only. In
@@ -127,7 +128,7 @@ read files in its workspace.
   included, it removes the copies a page keeps in attributes: the `value` attribute (React mirrors a controlled input's
   value there) and every `data-*` attribute but the mark (input-mask helpers keep the previous value there); the page
   function's own wipe and its `pagehide` emptying do the same. Then it closes the tab, except
-  after `done` and `needs_code`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
+  after `done`, `needs_code` and `login_sent`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
   page that held the values** (SR3 M1), its JavaScript realm and its history included:
   - **Page memory.** A single-page app may keep the values in memory (a store, a closure, a form model, a component's
     state) where no field-clearing reaches, and an agent misled into one `browser_evaluate` that walks it gets them.

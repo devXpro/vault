@@ -1460,11 +1460,11 @@ LaunchAgent, pairing by QR and by code, and a first login with no extra question
    `browser_new_tab` answers `browser_host_ambiguous` (then the fill fails closed); the drop file appears under
    `.vaultd-drop/` for well under a second, `browser_upload` accepts the absolute path, and the snapshot shows the drop
    input with a ref. A one-step login, a two-step login, a wrong password, an OTP step (the tab stays open, emptied), a
-   page on another origin, a closed tab, Paseo stopped. After `done` and `needs_code`: the agent's login tab is gone from `browser_list_tabs`,
+   page on another origin, a closed tab, Paseo stopped. After `done`, `needs_code` and `login_sent`: the agent's login tab is gone from `browser_list_tabs`,
    `vaultd`'s tab is listed, still logged in on a site that keeps its session in one tab (a bank), and the agent can
    `browser_snapshot` it by the id `vault_wait` names.
 2. Leak checks live: an agent snapshot right after a fill, `browser_evaluate` reading every input of `vaultd`'s tab
-   after `done` and `needs_code` (all empty; the agent drives it now), the log file, the agent's workspace (THREATS 4.2).
+   after `done`, `needs_code` and `login_sent` (all empty, no value copy in an attribute; the agent drives it now), the log file, the agent's workspace (THREATS 4.2).
 3. SR2 C1 live: `window.open(location.href, …, 'width=300')` from `browser_evaluate` with a watcher in the popup, then a
    fill: nothing captured. Whether `vaultd`'s calls through `/mcp/agents` show in the agent's timeline, or in Paseo's
    daemon log with the page function's text (it holds the drop file's key) or the file path. Whether Paseo refuses a
