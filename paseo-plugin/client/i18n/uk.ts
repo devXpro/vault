@@ -50,6 +50,7 @@ export const uk = {
     unpair: "Відв'язати",
     unpairHint: "Сховище забуде цей Mac. Щоб користуватися ним знову, підключіть його заново.",
     fingerprint: "Відбиток",
+    phoneFingerprint: "Відбиток ключа телефона",
     version: "Версія",
     versionValue: "vaultd {{vaultd}} · плагін {{plugin}}",
     logFile: "Лог",

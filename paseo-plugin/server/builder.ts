@@ -43,6 +43,21 @@ const CODESIGN = "/usr/bin/codesign";
 const TAR = "/usr/bin/tar";
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
+/**
+ * The go command's settings, all pinned (SR3 L6). `GOENV=off` makes it ignore the user's go env file (an empty
+ * variable would not: cmd/go falls back to the file for ""), `GOWORK=off` ignores a go.work in any parent directory,
+ * and the proxy, checksum database and flags are the defaults, never what the user or Paseo has set. The toolchain
+ * switch (`GOTOOLCHAIN=auto`) therefore always checks what it fetches against sum.golang.org.
+ */
+export const GO_SETTINGS: Readonly<Record<string, string>> = {
+  GOENV: "off",
+  GOWORK: "off",
+  GOFLAGS: "-mod=vendor",
+  GOTOOLCHAIN: "auto",
+  GOPROXY: "https://proxy.golang.org,direct",
+  GOSUMDB: "sum.golang.org",
+};
+
 /** Failure codes the screen translates (shared/view.ts). */
 export type FailReason =
   | "no_checkout"
@@ -273,7 +288,7 @@ export class Builder {
       const r = await this.deps.exec(go, ["version"], {
         timeoutMs: 30_000,
         cwd: home,
-        env: { ...this.baseEnv(), GOTOOLCHAIN: "local" },
+        env: { ...this.baseEnv(), ...GO_SETTINGS, GOTOOLCHAIN: "local" },
       });
       const v = r.code === 0 ? goVersionOf(r.output) : null;
       if (v && (v[0] > 1 || v[1] >= MIN_GO_MINOR)) {
@@ -369,8 +384,7 @@ export class Builder {
       PATH: [path.dirname(go), ...SYSTEM_PATH].join(":"),
       CGO_ENABLED: "1",
       CC: tools.clang,
-      GOTOOLCHAIN: "auto",
-      GOFLAGS: "",
+      ...GO_SETTINGS,
       ...(tools.sdk ? { SDKROOT: tools.sdk } : {}),
     };
     const log = (s: string): void => {

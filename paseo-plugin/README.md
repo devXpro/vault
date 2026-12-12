@@ -21,7 +21,8 @@ It does three things:
   - **Pairing:** a QR code and the same code as text, "Scan with the Family Hub app: Vault → Pair", what it waits for
     and a countdown, and **Cancel**.
   - **Paired:** online or offline, the hub and this Mac's name, the last login, and **⋯** with Unpair and the details
-    (fingerprint, versions, log path).
+    (this Mac's key fingerprint, the pinned phone's key fingerprint when `vaultd` reports it, versions, log path). The
+    phone's fingerprint is the one in the Family Hub app's device list: compare them once after pairing.
   - A problem is one sentence with its fix ("macOS asks for the keychain: click Always Allow"). The screen follows
     Paseo's language: English, Russian or Ukrainian.
 
@@ -55,11 +56,17 @@ deliberately: read the next release's changes, then install it again with its ta
   once. Otherwise it builds:
   - **Apple's Command Line Tools** (for cgo: the Keychain). Missing: the screen shows **Install**, which opens Apple's
     installer (`xcode-select --install`); the build goes on by itself once they are in.
-  - **Go**: the one on the PATH or in the usual places (Homebrew, go.dev's installer, MacPorts). None: the plugin
-    downloads the official `go1.27.5.darwin-<arm64|amd64>.tar.gz` from go.dev, checks it against the SHA-256 pinned
-    in `server/builder.ts`, and keeps it in `~/Library/Application Support/vaultd/go/`. With `GOTOOLCHAIN=auto`, a
-    Go older than `go.mod`'s toolchain line fetches that toolchain from the Go proxy, verified by Go's checksum
-    database.
+  - **Go, and which one is used**: the first Go of version 1.21 or later that the plugin finds, looking in Paseo's
+    PATH, then Homebrew, go.dev's installer, MacPorts and the plugin's own directory. That Go then switches itself
+    (`GOTOOLCHAIN=auto`) to the toolchain `go.mod` names (`toolchain go1.27.5`), fetched from the Go proxy and verified
+    against Go's checksum database (`sum.golang.org`); the binary is built by go1.27.5, whatever Go was found first.
+    None found: the plugin downloads the official `go1.27.5.darwin-<arm64|amd64>.tar.gz` from go.dev, checks it against
+    the SHA-256 pinned in `server/builder.ts`, and keeps it in `~/Library/Application Support/vaultd/go/`. The build
+    log's `go ...` line names the Go that was found.
+  - **A build that ignores your Go settings.** The `go` command runs with `GOENV=off` (your `go env` file is not read),
+    `GOWORK=off` (no `go.work` of a parent directory), `GOFLAGS=-mod=vendor`, and the default `GOPROXY` and
+    `GOSUMDB`. Nothing of Paseo's or your shell's environment reaches it: not `GOFLAGS`, `GOPROXY`, `GOSUMDB=off`,
+    `CGO_CFLAGS` or `CGO_LDFLAGS`.
   - `go build -mod=vendor -trimpath` (the modules come from `vendor/`, nothing else is downloaded), then an ad hoc
     signature with the hardened runtime (`codesign --sign - --options runtime --identifier vaultd`), checked, and
     moved into place. The log: `~/Library/Logs/vaultd/build.log`.

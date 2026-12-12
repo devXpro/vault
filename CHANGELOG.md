@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **Paseo plugin: a hermetic build.** The builder runs `go` with `GOENV=off`, `GOWORK=off`, `GOFLAGS=-mod=vendor`, the
+  default `GOPROXY` and `GOSUMDB` and `GOTOOLCHAIN=auto`, so the user's go env file, a parent `go.work` and settings
+  such as `GOSUMDB=off` or `-toolexec` cannot change what is built or turn off the toolchain's checksum check. The
+  plugin README says which Go is used.
+- **Paseo plugin: the phone's key in Details.** When `vaultd`'s status carries `device_fingerprint` (the pinned phone's
+  key), **⋯** shows it as "Phone key fingerprint", to compare once with the app's device list; absent, no row.
 - **Pairing v2** (the module; needs the family-hub release with trust confirmations, `scan: qr` and `pins: receiver`):
   the receiver starts a pairing (`pair_start`) and shows its key's fingerprint as a code and a QR; the person scans or
   types it in the new form **Pair** on the iPhone; the phone pins the receiver's key with one Face ID (a trust

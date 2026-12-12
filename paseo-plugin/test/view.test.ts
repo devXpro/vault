@@ -9,6 +9,7 @@ const vaultd: VaultdStatus = {
   hub: "",
   name: "macbook-pro",
   fingerprint: "",
+  device_fingerprint: "",
   online: false,
   pairing: null,
   last_error: "",
@@ -56,6 +57,7 @@ describe("viewOf", () => {
         online: true,
         hub: "https://hub.example.com",
         fingerprint: "AAAA BBBB CCCC DDDD",
+        device_fingerprint: "EEEE FFFF GGGG HHHH",
         recent: [
           { req: "lr_1", outcome: "done", at: 10, alias: "old" },
           { req: "lr_2", outcome: "needs_code", at: 20, alias: "fakebank" },
@@ -73,10 +75,15 @@ describe("viewOf", () => {
       problem: "",
       pairAgain: false,
       fingerprint: "AAAA BBBB CCCC DDDD",
+      deviceFingerprint: "EEEE FFFF GGGG HHHH",
       version: "v1.1.0",
       pluginVersion: "1.1.0",
       log: base.log,
     });
+  });
+
+  it("paired: no phone fingerprint from vaultd means an empty one, so the screen shows no row", () => {
+    expect(viewOf(at({ state: "paired" }))).toMatchObject({ kind: "paired", deviceFingerprint: "" });
   });
 
   it("paired: a changed phone key offers pairing again; other problems are a sentence only", () => {

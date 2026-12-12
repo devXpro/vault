@@ -37,6 +37,8 @@ export const vaultdStatus = z.object({
   hub: z.string(),
   name: z.string(),
   fingerprint: z.string(),
+  /** The fingerprint of the phone whose key this Mac pinned at pairing; "" when vaultd does not say. */
+  device_fingerprint: z.string(),
   online: z.boolean(),
   pairing: pairing.nullable(),
   last_error: z.string(),

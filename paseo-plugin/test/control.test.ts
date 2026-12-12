@@ -86,6 +86,16 @@ describe("callControl", () => {
     expect(r.status?.recent).toEqual([]);
   });
 
+  it("reads the pinned phone's fingerprint", async () => {
+    const sock = await listen(() => `${JSON.stringify({ ...goStatus, device_fingerprint: "EEEE FFFF GGGG HHHH" })}\n`);
+    expect((await callControl(sock, { op: "status" })).status?.device_fingerprint).toBe("EEEE FFFF GGGG HHHH");
+  });
+
+  it("gives an empty phone fingerprint when vaultd sends none", async () => {
+    const sock = await listen(() => `${JSON.stringify(goStatus)}\n`);
+    expect((await callControl(sock, { op: "status" })).status?.device_fingerprint).toBe("");
+  });
+
   it("reads a pairing with its QR, and the alias of recent logins", async () => {
     const st = { ...pairingStatus, recent: [{ req: "lr_1", outcome: "done", at: 5, alias: "fakebank" }, { req: "lr_2", outcome: "done", at: 6 }] };
     const sock = await listen(() => `${JSON.stringify(st)}\n`);

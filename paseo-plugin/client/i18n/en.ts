@@ -50,6 +50,7 @@ export const en = {
     unpair: "Unpair",
     unpairHint: "The vault forgets this Mac. Connect again to use it.",
     fingerprint: "Fingerprint",
+    phoneFingerprint: "Phone key fingerprint",
     version: "Version",
     versionValue: "vaultd {{vaultd}} · plugin {{plugin}}",
     logFile: "Log",
