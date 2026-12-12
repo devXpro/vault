@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -63,7 +64,8 @@ type Handler interface {
 const maxLine = 4096
 
 // Listen opens the socket at path: its directory is created 0700 (or must be a directory of this user), a stale
-// socket file is replaced, the socket is 0600.
+// socket file is replaced, the socket is 0600. Closing the listener removes the socket file only while it is still the
+// one this listener made (SR3 L5): a vaultd that stops while its successor already listens leaves the successor's.
 func Listen(path string) (net.Listener, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -94,15 +96,43 @@ func Listen(path string) (net.Listener, error) {
 		}
 		_ = os.Remove(path)
 	}
-	l, err := net.Listen("unix", path)
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	l.SetUnlinkOnClose(false) // Close removes the file only after the check below
+	sl := &socket{UnixListener: l, path: path}
+	made, err := os.Lstat(path)
+	if err != nil {
 		_ = l.Close()
 		return nil, err
 	}
-	return l, nil
+	sl.made = made
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = sl.Close()
+		return nil, err
+	}
+	return sl, nil
+}
+
+// socket is the control socket's listener; it remembers the file it made.
+type socket struct {
+	*net.UnixListener
+	path string
+	made os.FileInfo
+	once sync.Once
+}
+
+// Close stops listening and removes the socket file if it is still the one this listener made (same file, same
+// modification time: a successor's socket is another file, even when the file system reuses the inode number).
+func (s *socket) Close() error {
+	err := s.UnixListener.Close()
+	s.once.Do(func() {
+		if fi, err := os.Lstat(s.path); err == nil && os.SameFile(fi, s.made) && fi.ModTime().Equal(s.made.ModTime()) {
+			_ = os.Remove(s.path)
+		}
+	})
+	return err
 }
 
 // Serve answers clients on l until ctx ends.

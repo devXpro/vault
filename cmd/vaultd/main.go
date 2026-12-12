@@ -238,7 +238,7 @@ func cmdRun(ctx context.Context, o *opts, stdin io.Reader, log *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(o.socket) }()
+	defer func() { _ = l.Close() }() // removes the socket file unless a successor's replaced it (SR3 L5)
 	go control.Serve(ctx, l, d, log)
 	if o.mode == wire.ModeMemory {
 		hub := os.Getenv("VAULTD_HUB")

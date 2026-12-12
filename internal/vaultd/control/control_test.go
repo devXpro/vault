@@ -125,6 +125,56 @@ func TestSocket(t *testing.T) {
 	if a := call(control.Request{Op: "unpair"}); a.State != daemon.StateUnpaired {
 		t.Fatalf("unpair %+v", a)
 	}
+	cancel() // the server stops: its socket file goes
+	deadline := time.Now().Add(5 * time.Second)
+	for exists(path) {
+		if time.Now().After(deadline) {
+			t.Fatal("socket left behind")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// SR3 L5: a vaultd that stops after its successor started listening leaves the successor's socket alone, whether its
+// own file was already gone (its listener closed first) or replaced while it still listened.
+func TestSocketOfASuccessorStays(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "vd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(base) }()
+	path := filepath.Join(base, "control.sock")
+	for _, replaced := range []bool{false, true} {
+		old, err := control.Listen(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replaced {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := old.Close(); err != nil || exists(path) {
+			t.Fatalf("close %v, socket left behind %v", err, exists(path))
+		}
+		next, err := control.Listen(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = old.Close() // the old process exits
+		c, err := net.DialTimeout("unix", path, time.Second)
+		if err != nil {
+			t.Fatalf("replaced %v: the successor's socket is gone: %v", replaced, err)
+		}
+		_ = c.Close()
+		if err := next.Close(); err != nil || exists(path) {
+			t.Fatalf("replaced %v: close %v, socket left behind %v", replaced, err, exists(path))
+		}
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 func TestListenRefusesAFile(t *testing.T) {
