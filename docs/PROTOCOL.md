@@ -817,7 +817,7 @@ The request in flight ends as `failed` (`receiver_revoked`) and its envelope, if
 | Mode | Where | Keeps | Restart |
 |---|---|---|---|
 | `keychain` | the Mac, under the owner's macOS user (R3): a child process of the Paseo plugin (`run --parent-watch`) or a LaunchAgent | one generic-password Keychain item: `{hub, issuer, name, rcv, cap, identity key (PKCS#8), the pinned device key}`; a non-secret `config.json` says which item, and keeps the last hub after an unpair | loads the item, goes on |
-| `memory` | the server (stage 4), or tests | everything in memory; on disk only `{hub, issuer, name, rcv, backends, the pinned device key}` (`state.json`, public data) and the ticket (file `0600`) | re-pair at once (§8.7), the pin kept |
+| `memory` | the server (stage 4), or tests | everything in memory; on disk only `{hub, issuer, name, rcv, backends, the pinned device key}` (`state.json`, public data) and the ticket (file `0600`) | re-pair at once (§8.7); the re-pair answer's `device` (the phone that approved it) replaces the pin, none keeps it |
 
 `hub` is the address typed at pairing (it only reaches the hub); `issuer` is what `pair_start` and the paired answer
 named, the string statements and envelopes are bound to (§3). The pinned device key is the signing key of the phone

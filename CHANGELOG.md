@@ -24,7 +24,8 @@
   burst of 8, then one every 3 s, at most 19 a minute), and a 429's `Retry-After` honoured (at least 2 s, backing off
   to 30 s with jitter).
 - Memory mode: the first start pairs with `VAULTD_HUB` (the code goes to the log and the status); `VAULTD_NAME` and
-  `VAULTD_PAIR_CODE` are gone. The pinned phone is kept in `state.json` and survives a re-pair.
+  `VAULTD_PAIR_CODE` are gone. The pinned phone is kept in `state.json`; a re-pair pins the phone that approved it
+  when vault's answer names it (`wire.RepairAnswer.Device`, new), else keeps the pin.
 - New dependency: `rsc.io/qr` v0.2.0 (BSD-3-Clause, pure Go, vendored) draws the QR code.
 
 ## [1.0.0] - 2026-12-12

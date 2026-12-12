@@ -192,14 +192,15 @@ func (d *Daemon) repair(ctx context.Context, mem *store.Memory, st store.State, 
 		cancel()
 		switch {
 		case err == nil && ans.Status == wire.RepairApproved:
-			if !wire.ReceiverID.MatchString(ans.Rcv) || !wire.Capability.MatchString(ans.Cap) ||
+			devices, okDev := repairDevices(st.Devices, ans.Device)
+			if !okDev || !wire.ReceiverID.MatchString(ans.Rcv) || !wire.Capability.MatchString(ans.Cap) ||
 				!wire.Capability.MatchString(ans.Ticket) || ans.Fingerprint != confirm.Fingerprint(pub) {
 				d.log.Error("re-pair answer is not valid")
 				d.revoked("repair_invalid")
 				return
 			}
 			p := &store.Pairing{V: 1, Hub: hub, Issuer: st.Issuer, Name: st.Name, Rcv: ans.Rcv, Cap: ans.Cap,
-				Mode: wire.ModeMemory, Backends: d.prefixes(), Ticket: ans.Ticket, Devices: st.Devices}
+				Mode: wire.ModeMemory, Backends: d.prefixes(), Ticket: ans.Ticket, Devices: devices}
 			_ = p.SetKey(priv, false)
 			if err := mem.Save(p); err != nil {
 				d.log.Error("cannot keep the new ticket", "error", err.Error())

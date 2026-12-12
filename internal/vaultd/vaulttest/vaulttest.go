@@ -79,6 +79,7 @@ type Vault struct {
 	nonces    map[string]bool
 	wake      chan struct{}
 	limit     *bucket
+	repairDev string // the device key a re-pair answer names (SetRepairDevice)
 	// RepairAnswer decides a re-pair: "approved", "denied" or "pending" (default "approved").
 	RepairAnswer string
 
@@ -279,7 +280,7 @@ func (v *Vault) repair(w http.ResponseWriter, r *http.Request, body wire.Body, p
 	v.mu.Lock()
 	old := v.receivers[p.Old]
 	ok := old != nil && !old.Revoked && old.Ticket != "" && subtle.ConstantTimeCompare([]byte(old.Ticket), []byte(p.Ticket)) == 1
-	decision := v.RepairAnswer
+	decision, repairDev := v.RepairAnswer, v.repairDev
 	v.mu.Unlock()
 	if !ok {
 		answer(w, http.StatusForbidden, wire.ErrorAnswer{Error: wire.ErrDenied})
@@ -303,7 +304,7 @@ func (v *Vault) repair(w http.ResponseWriter, r *http.Request, body wire.Body, p
 		v.receivers[nr.ID] = nr
 		v.mu.Unlock()
 		answer(w, http.StatusOK, wire.RepairAnswer{Status: wire.RepairApproved, Rcv: nr.ID, Cap: c, Ticket: t,
-			Fingerprint: confirm.Fingerprint(pub)})
+			Fingerprint: confirm.Fingerprint(pub), Device: repairDev})
 	}
 }
 
@@ -486,4 +487,15 @@ func (v *Vault) LimitedCount() int {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.Limited
+}
+
+// SetRepairDevice makes approved re-pairs name dev as the phone that approved them (nil: no device, as a vault from
+// before the field).
+func (v *Vault) SetRepairDevice(dev *ecdsa.PrivateKey) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.repairDev = ""
+	if dev != nil {
+		v.repairDev = confirm.Encode(confirm.PublicKey(dev))
+	}
 }

@@ -306,3 +306,16 @@ func (d *Daemon) finishPair(pd *pending, client *api.Client, ans wire.PairWaitAn
 	d.log.Info("paired", "name", p.Name, "rcv", p.Rcv, "fingerprint", ans.Fingerprint, "device",
 		confirm.Fingerprint(dev))
 }
+
+// repairDevices is the pin after an approved re-pair: the phone that approved it when the answer names one, else
+// the pin as it was; false when the answer names something that is not a key.
+func repairDevices(old []string, device string) ([]string, bool) {
+	if device == "" {
+		return old, true
+	}
+	dev, err := confirm.DecodeKey(device)
+	if err != nil {
+		return nil, false
+	}
+	return []string{confirm.Encode(dev)}, true
+}

@@ -661,3 +661,34 @@ func TestPairStartIssuer(t *testing.T) {
 		}
 	}
 }
+
+// A re-pair approved on another phone pins that phone in place of the old one (the answer's device).
+func TestRepairPinsTheApprovingPhone(t *testing.T) {
+	dir := t.TempDir()
+	e := newEnv(t, store.NewMemory(dir), &recBackend{})
+	e.pair(t)
+	phone := vaulttest.NewDevice()
+	e.v.SetRepairDevice(phone)
+	d2 := daemon.New(testConfig(store.NewMemory(dir), io.Discard, &recBackend{}))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = d2.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitState(t, d2, daemon.StatePaired)
+	st, _, err := store.NewMemory(dir).Previous()
+	if err != nil || !slices.Equal(st.Devices, []string{confirm.Encode(confirm.PublicKey(phone))}) {
+		t.Fatalf("pin after the re-pair: %v %v", st.Devices, err)
+	}
+	nr := e.v.Only()
+	run := func(dev *ecdsa.PrivateKey, req string) vaulttest.Report {
+		k := login(t, &env{v: e.v, d: d2}, nr.ID, req)
+		e.v.Push(nr.ID, wire.Event{Type: wire.EventEnvelope, Req: req, Envelope: e.v.Seal(dev, k, site, "a", "b", target, exp())})
+		return report(t, e.v)
+	}
+	if rep := run(e.dev, "lr_AAAAAAAAAAAAAAAAAAAAAA"); rep.Detail != "device_changed" {
+		t.Fatalf("the old phone after the re-pair: %+v", rep)
+	}
+	if rep := run(phone, "lr_BBBBBBBBBBBBBBBBBBBBBB"); rep.Outcome != "done" {
+		t.Fatalf("the approving phone: %+v", rep)
+	}
+}
