@@ -1,7 +1,8 @@
 // Package paseotest is a fake of the Paseo daemon's agent MCP endpoint for vaultd's tests. It answers the browser
 // tools the Paseo backend calls, simulates the agent's tab and the tab vaultd opens with browser_new_tab (a login
 // page: forms in steps, what follows the last one), plays the page functions by their purpose (the probe's readings
-// can be scripted as a sequence before the first round and after each round), decrypts the uploaded drop file with
+// can be scripted as a sequence before the first round and after each round; the login opener's answers can be scripted
+// with Popup), decrypts the uploaded drop file with
 // the key of the armed function as the page would, and records every call so that tests can check that
 // no value ever travels in a tool argument and that nothing but a list, a reload and the close of the agent's login
 // tab (the hand-over after a login) touches the agent's tab. With Token set it authenticates every call as Paseo 0.21
@@ -18,7 +19,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -45,11 +45,27 @@ type Reading struct {
 	Fail                              bool // the call answers a Paseo error: no reading
 }
 
+// Popup scripts the login opener (open.js) in vaultd's tab. The zero value is a page whose login form is shown: every
+// call answers "ready".
+type Popup struct {
+	// Closed hides the login form behind a control: open.js with c:false answers "closed" (the snapshot shows a search
+	// box only and arm.js finds no fields) until a poll after the click answers "ready".
+	Closed bool
+	// Click is the answer to open.js with c:true: "clicked", "none" or "many" ("" is "clicked").
+	Click string
+	// Polls are the answers to open.js with c:false after the click, in order, the last repeating: "closed", "ready",
+	// "wrong_site", or "fail" (a Paseo error, as during a navigation). nil: "ready".
+	Polls []string
+	// WrongSite makes the first open.js call answer "wrong_site".
+	WrongSite bool
+}
+
 // Call is one recorded tool call.
 type Call struct {
 	Tool string
 	Args map[string]any
 	Raw  string
+	At   time.Time // when the fake took it
 }
 
 // Received is what the simulated page got from the drop file.
@@ -111,6 +127,8 @@ type Fake struct {
 	// TooMany answers every request 429 {"error":"Too many authentication attempts"} (Paseo's limiter of failed
 	// password attempts).
 	TooMany bool
+	// Popup scripts the login opener; the zero value: the login form is shown (open.js answers "ready").
+	Popup Popup
 
 	agentGone bool // the agent's tab was closed
 	idx       int
@@ -120,6 +138,8 @@ type Fake struct {
 	armed     map[string]any
 	dropLabel string
 	slots     map[string]map[string]any
+	popupOpen bool // the scripted pop-up opened (a poll after the click answered "ready")
+	polls     int  // open.js c:false calls after the click in vaultd's current tab
 
 	Calls        []Call
 	Auths        []string // the Authorization header of every request to /mcp/agents, refused ones included
@@ -136,6 +156,12 @@ type Fake struct {
 	ProbesBefore int
 	ProbesAfter  []int
 	ProbeMarks   []string // the mark each probe call was given
+	// The login opener in vaultd's current tab: open.js calls with c:false and with c:true, and every CFG it got.
+	OpenChecks int
+	OpenClicks int
+	OpenCfgs   []map[string]any
+	// ArmCfgs is the CFG of every arm.js call (its key k included: a test fake).
+	ArmCfgs []map[string]any
 }
 
 // New is a fake with a one-step login form on https://bank.example/login and a workspace in cwd.
@@ -237,7 +263,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, _ := json.Marshal(req.Params.Arguments)
 	f.mu.Lock()
-	f.Calls = append(f.Calls, Call{Tool: req.Params.Name, Args: req.Params.Arguments, Raw: string(raw)})
+	f.Calls = append(f.Calls, Call{Tool: req.Params.Name, Args: req.Params.Arguments, Raw: string(raw), At: time.Now()})
 	result, errCode := f.tool(req.Params.Name, req.Params.Arguments)
 	ctx := map[string]any{"agentId": f.Agent, "cwd": f.Cwd, "workspaceId": f.WorkspaceID}
 	f.mu.Unlock()
@@ -280,19 +306,61 @@ func (f *Fake) authenticate(header string) (int, string) {
 	return 0, ""
 }
 
-var cfgRe = regexp.MustCompile(`const CFG = (\{.*?\});`)
-
+// cfgOf decodes the JSON object that follows "const CFG = " (the word lists' regex sources may hold "};").
 func cfgOf(fn string) map[string]any {
-	m := cfgRe.FindStringSubmatch(fn)
-	if m == nil {
+	i := strings.Index(fn, "const CFG = ")
+	if i < 0 {
 		return nil
 	}
 	var cfg map[string]any
-	_ = json.Unmarshal([]byte(m[1]), &cfg)
+	_ = json.NewDecoder(strings.NewReader(fn[i+len("const CFG = "):])).Decode(&cfg)
 	return cfg
 }
 
+// Purpose is the text of a page function's first comment line: its opening phrase names it.
+func Purpose(fn string) string {
+	i := strings.Index(fn, "//")
+	if i < 0 {
+		return ""
+	}
+	line, _, _ := strings.Cut(fn[i+2:], "\n")
+	return strings.TrimSpace(line)
+}
+
+// opener answers open.js as Popup scripts it; "fail" is a Paseo error.
+func (f *Fake) opener(cfg map[string]any) string {
+	f.OpenCfgs = append(f.OpenCfgs, cfg)
+	if c, _ := cfg["c"].(bool); c {
+		f.OpenClicks++
+		if f.Popup.Click == "" {
+			return "clicked"
+		}
+		return f.Popup.Click
+	}
+	f.OpenChecks++
+	switch {
+	case f.Popup.WrongSite && f.OpenChecks == 1:
+		return "wrong_site"
+	case !f.Popup.Closed || f.popupOpen:
+		return "ready"
+	case f.OpenClicks == 0:
+		return "closed"
+	}
+	ans := "ready"
+	if len(f.Popup.Polls) > 0 {
+		ans = f.Popup.Polls[min(f.polls, len(f.Popup.Polls)-1)]
+	}
+	f.polls++
+	if ans == "ready" {
+		f.popupOpen = true
+	}
+	return ans
+}
+
 func (f *Fake) form() *Form {
+	if f.Popup.Closed && !f.popupOpen {
+		return &Form{} // the login form is behind a control: the page shows a search box
+	}
 	if f.idx < len(f.Forms) {
 		return &f.Forms[f.idx]
 	}
@@ -334,6 +402,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 		f.tabs[tid] = u
 		f.idx, f.armed, f.dropLabel = 0, nil, ""
 		f.sent, f.probePos, f.ProbesBefore, f.ProbesAfter, f.ProbeMarks = 0, 0, 0, nil, nil
+		f.popupOpen, f.polls, f.OpenChecks, f.OpenClicks, f.OpenCfgs = false, 0, 0, 0, nil
 		return map[string]any{"command": "new_tab", "browserId": tid, "workspaceId": f.WorkspaceID, "url": u}, ""
 	}
 	if id == f.Browser {
@@ -368,19 +437,26 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 			"format": "aria-yaml", "snapshot": f.snapshot(), "truncated": false}, ""
 	case "browser_evaluate":
 		fn, _ := args["function"].(string)
-		if (f.ClearFails || f.ClearFailOnce) && strings.Contains(fn, "Empties, in the page") {
+		if (f.ClearFails || f.ClearFailOnce) && strings.HasPrefix(Purpose(fn), "Empties, in the page") {
 			f.ClearFailOnce = false
 			return nil, "browser_timeout"
 		}
 		var res any
-		if strings.Contains(fn, "Classifies the page") {
+		switch p := Purpose(fn); {
+		case strings.HasPrefix(p, "vaultd's login opener"):
+			ans := f.opener(cfgOf(fn))
+			if ans == "fail" {
+				return nil, "browser_timeout"
+			}
+			res = ans
+		case strings.HasPrefix(p, "Classifies the page"):
 			r := f.nextReading(cfgOf(fn))
 			if r.Fail {
 				return nil, "browser_timeout"
 			}
 			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
 				"rs": r.Rs, "mv": r.Mv}
-		} else {
+		default:
 			res = f.evaluate(fn)
 		}
 		j, _ := json.Marshal(res)
@@ -416,6 +492,9 @@ func (f *Fake) snapshot() string {
 	var b strings.Builder
 	b.WriteString("- document:\n")
 	if fm := f.form(); fm != nil {
+		if f.Popup.Closed && !f.popupOpen {
+			b.WriteString("  - textbox \"Search\" [ref=@e6]\n")
+		}
 		if fm.Login {
 			b.WriteString("  - textbox \"Email\" [ref=@e1]\n")
 		}
@@ -441,7 +520,8 @@ func (f *Fake) snapshot() string {
 func (f *Fake) evaluate(fn string) any {
 	cfg := cfgOf(fn)
 	switch {
-	case strings.Contains(fn, "vaultd's fill function"):
+	case strings.HasPrefix(Purpose(fn), "vaultd's fill function"):
+		f.ArmCfgs = append(f.ArmCfgs, cfg)
 		if f.ArmAnswer != "" {
 			return f.ArmAnswer
 		}
@@ -460,7 +540,7 @@ func (f *Fake) evaluate(fn string) any {
 			return "armed_password"
 		}
 		return "armed"
-	case strings.Contains(fn, "Reads (and, once final"):
+	case strings.HasPrefix(Purpose(fn), "Reads (and, once final"):
 		s, _ := cfg["s"].(string)
 		v := f.slots[s]
 		if v == nil {
@@ -470,7 +550,7 @@ func (f *Fake) evaluate(fn string) any {
 			delete(f.slots, s)
 		}
 		return v
-	case strings.Contains(fn, "Empties, in the page"):
+	case strings.HasPrefix(Purpose(fn), "Empties, in the page"):
 		f.Cleared++
 		m, _ := cfg["m"].(string)
 		f.ClearMarks = append(f.ClearMarks, m)

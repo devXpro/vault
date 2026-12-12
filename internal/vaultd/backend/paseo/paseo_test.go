@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -39,10 +40,11 @@ func newBackend(t *testing.T, f *paseotest.Fake) *paseo.Backend {
 	return b
 }
 
-// shorten sets test timings: a probe every 10 ms, a watch of about 28 readings.
+// shorten sets test timings: a probe every 10 ms, a watch of about 28 readings, 200 ms for a pop-up to open.
 func shorten(b *paseo.Backend) {
 	b.PageWait, b.Watch, b.ResultWait, b.Step, b.UploadWait = 300*time.Millisecond, 300*time.Millisecond,
 		200*time.Millisecond, 5*time.Millisecond, 200*time.Millisecond
+	b.OpenWait = 200 * time.Millisecond
 }
 
 func fill(t *testing.T, b *paseo.Backend, target string) backend.FillResult {
@@ -1270,5 +1272,215 @@ func TestCredentialOnlyToItsPaseo(t *testing.T) {
 			}
 			noLeak(t, f)
 		})
+	}
+}
+
+// openerCalls are the indexes in f.Calls of the login opener's evaluations, and the index of the first arm.js call (-1
+// when none).
+func openerCalls(f *paseotest.Fake) (opener []int, firstArm int) {
+	f.Lock()
+	defer f.Unlock()
+	firstArm = -1
+	for i, c := range f.Calls {
+		fn, _ := c.Args["function"].(string)
+		switch p := paseotest.Purpose(fn); {
+		case c.Tool != "browser_evaluate":
+		case strings.HasPrefix(p, "vaultd's login opener"):
+			opener = append(opener, i)
+		case strings.HasPrefix(p, "vaultd's fill function") && firstArm < 0:
+			firstArm = i
+		}
+	}
+	return opener, firstArm
+}
+
+// embeddedWords is js/words.json as a JSON object.
+func embeddedWords(t *testing.T) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("js", "words.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w map[string]any
+	if err := json.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// The word lists are a JSON object of strings with every list the page functions read.
+func TestWordsFile(t *testing.T) {
+	w := embeddedWords(t)
+	for _, k := range []string{"_source", "triggerText", "triggerAttr", "stop", "loginField", "searchField"} {
+		if v, ok := w[k].(string); !ok || v == "" {
+			t.Fatalf("js/words.json: %s missing or not a string", k)
+		}
+	}
+	for k, v := range w {
+		if _, ok := v.(string); !ok {
+			t.Fatalf("js/words.json: %s is not a string", k)
+		}
+	}
+}
+
+// A page that shows its login form: the opener runs once with c:false, answers ready, nothing is clicked; open.js and
+// arm.js get the word lists as w, unchanged.
+func TestOpenerReady(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.Done, "")
+	if f.OpenChecks != 1 || f.OpenClicks != 0 {
+		t.Fatalf("opener: %d checks, %d clicks", f.OpenChecks, f.OpenClicks)
+	}
+	want := embeddedWords(t)
+	cfg := f.OpenCfgs[0]
+	if c, ok := cfg["c"].(bool); !ok || c {
+		t.Fatalf("c: %v", cfg["c"])
+	}
+	if o, _ := cfg["o"].([]any); len(o) != 1 || o[0] != origins[0] {
+		t.Fatalf("o: %v", cfg["o"])
+	}
+	if fmt.Sprint(cfg["w"]) != fmt.Sprint(want) {
+		t.Fatal("open.js did not get the word lists as they are")
+	}
+	if len(f.ArmCfgs) == 0 || fmt.Sprint(f.ArmCfgs[0]["w"]) != fmt.Sprint(want) {
+		t.Fatal("arm.js did not get the word lists as they are")
+	}
+	noLeak(t, f)
+}
+
+// The opener finds no login control, or several: no_login_form with its detail, one click attempt, nothing armed or
+// uploaded, vaultd's tab closed; and a page off the allowed origins is wrong_site.
+func TestOpenerNoForm(t *testing.T) {
+	cases := []struct {
+		name  string
+		popup paseotest.Popup
+		want  backend.Outcome
+		det   string
+		click int
+	}{
+		{"no trigger", paseotest.Popup{Closed: true, Click: "none"}, backend.NoLoginForm, "no_trigger", 1},
+		{"many triggers", paseotest.Popup{Closed: true, Click: "many"}, backend.NoLoginForm, "many_triggers", 1},
+		{"wrong site", paseotest.Popup{Closed: true, WrongSite: true}, backend.WrongSite, "page_origin", 0},
+		{"leaves the origins", paseotest.Popup{Closed: true, Polls: []string{"closed", "wrong_site"}},
+			backend.WrongSite, "page_origin", 1},
+		{"Paseo stops answering", paseotest.Popup{Closed: true, Polls: []string{"fail"}},
+			backend.BackendUnavailable, "opener", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.Popup = tc.popup
+			check(t, fill(t, newBackend(t, f), f.Target()), tc.want, tc.det)
+			if f.OpenClicks != tc.click || len(f.ArmCfgs) != 0 || len(f.Uploaded) != 0 || len(f.Got) != 0 {
+				t.Fatalf("clicks %d, armed %d, uploaded %d", f.OpenClicks, len(f.ArmCfgs), len(f.Uploaded))
+			}
+			if f.Closed != 1 || f.OpenTabs() != 0 || f.Cleared != 0 || !f.AgentTabOpen() {
+				t.Fatalf("tabs: closed %d open %d cleared %d", f.Closed, f.OpenTabs(), f.Cleared)
+			}
+			noLeak(t, f)
+		})
+	}
+}
+
+// A pop-up login: the opener clicks once, polls until the login field shows (a navigation's failed evaluation is no
+// reading), pauses 300-700 ms, then round 1 fills: done. The click is logged without labels or values.
+func TestOpenerClicked(t *testing.T) {
+	for _, polls := range [][]string{{"closed", "closed", "ready"}, {"fail", "closed", "ready"}} {
+		t.Run(strings.Join(polls, ","), func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.Popup = paseotest.Popup{Closed: true, Click: "clicked", Polls: polls}
+			var logs bytes.Buffer
+			b, err := paseo.New(f.Server.URL, slog.New(slog.NewTextHandler(&logs, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			shorten(b)
+			res := fill(t, b, f.Target())
+			check(t, res, backend.Done, "")
+			checkHandedOver(t, f, res)
+			if f.OpenClicks != 1 || f.OpenChecks != 4 {
+				t.Fatalf("opener: %d checks, %d clicks", f.OpenChecks, f.OpenClicks)
+			}
+			if len(f.Got) != 1 || f.Got[0].Login != markerLogin || f.Got[0].Password != markerPassword {
+				t.Fatal("the page did not get the values")
+			}
+			opener, firstArm := openerCalls(f)
+			last := opener[len(opener)-1]
+			if firstArm < last {
+				t.Fatal("arm.js ran before the pop-up opened")
+			}
+			f.Lock()
+			pause := f.Calls[last+1].At.Sub(f.Calls[last].At)
+			f.Unlock()
+			if pause < 300*time.Millisecond || pause > 1500*time.Millisecond {
+				t.Fatalf("pause after the pop-up opened: %v", pause)
+			}
+			if n := strings.Count(logs.String(), "opened the login pop-up"); n != 1 || !strings.Contains(logs.String(), "level=INFO") {
+				t.Fatalf("log: %q", logs.String())
+			}
+			noLeak(t, f)
+		})
+	}
+}
+
+// A click after which no login field shows: no_login_form/trigger_no_form once OpenWait passed, nothing uploaded.
+func TestOpenerNeverReady(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.Popup = paseotest.Popup{Closed: true, Polls: []string{"closed"}}
+	b := newBackend(t, f)
+	start := time.Now()
+	check(t, fill(t, b, f.Target()), backend.NoLoginForm, "trigger_no_form")
+	opener, firstArm := openerCalls(f)
+	f.Lock()
+	clickToEnd := time.Since(f.Calls[opener[1]].At)
+	f.Unlock()
+	if clickToEnd < b.OpenWait || time.Since(start) > b.PageWait+b.OpenWait+2*time.Second {
+		t.Fatalf("gave up %v after the click (OpenWait %v)", clickToEnd, b.OpenWait)
+	}
+	if f.OpenClicks != 1 || firstArm != -1 || len(f.Uploaded) != 0 || f.Closed != 1 || f.OpenTabs() != 0 {
+		t.Fatalf("clicks %d, arm %d, uploaded %d, closed %d", f.OpenClicks, firstArm, len(f.Uploaded), f.Closed)
+	}
+	noLeak(t, f)
+}
+
+// Round 2 never calls the opener: a two-step login behind a pop-up has one click and no opener call after round 1
+// was armed; a second fill of the same backend has its own single click.
+func TestOpenerOnlyBeforeRound1(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.Forms = []paseotest.Form{{Login: true}, {Password: true}}
+	f.Popup = paseotest.Popup{Closed: true}
+	b := newBackend(t, f)
+	check(t, fill(t, b, f.Target()), backend.Done, "")
+	if len(f.Got) != 2 || f.OpenClicks != 1 {
+		t.Fatalf("rounds %d, clicks %d", len(f.Got), f.OpenClicks)
+	}
+	opener, firstArm := openerCalls(f)
+	if firstArm < 0 || opener[len(opener)-1] > firstArm {
+		t.Fatal("the opener ran after round 1 was armed")
+	}
+	noLeak(t, f)
+
+	f.ReopenAgentTab()
+	f.Reset()
+	check(t, fill(t, b, f.Target()), backend.Done, "")
+	if f.OpenClicks != 1 {
+		t.Fatalf("the second fill clicked %d times", f.OpenClicks)
+	}
+}
+
+// The pause after the pop-up opened is a random 300-700 ms.
+func TestOpenPause(t *testing.T) {
+	lo, hi := time.Hour, time.Duration(0)
+	for range 2000 {
+		d := paseo.OpenPause()
+		lo, hi = min(lo, d), max(hi, d)
+	}
+	if lo < 300*time.Millisecond || hi > 700*time.Millisecond || hi-lo < 300*time.Millisecond {
+		t.Fatalf("pauses from %v to %v", lo, hi)
 	}
 }

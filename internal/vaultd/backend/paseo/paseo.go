@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -63,7 +64,32 @@ var (
 	probeJS string
 	//go:embed js/clear.js
 	clearJS string
+	//go:embed js/open.js
+	openJS string
+	//go:embed js/words.json
+	wordsJSON []byte
 )
+
+// words are the shared word lists (js/words.json): regex sources the page functions compile with the flags "iu",
+// passed as w in the CFG of open.js and arm.js. Read once; they marshal back to the same JSON object.
+var words = mustWords(wordsJSON)
+
+// wordKeys are the lists open.js and arm.js read.
+var wordKeys = []string{"triggerText", "triggerAttr", "stop", "loginField", "searchField"}
+
+// mustWords reads the embedded word lists: a JSON object of strings with every list of wordKeys non-empty.
+func mustWords(data []byte) map[string]string {
+	var w map[string]string
+	if err := json.Unmarshal(data, &w); err != nil {
+		panic("paseo: js/words.json: " + err.Error())
+	}
+	for _, k := range wordKeys {
+		if w[k] == "" {
+			panic("paseo: js/words.json: no " + k)
+		}
+	}
+	return w
+}
 
 // cfgSlot is where a page function's constants go.
 const cfgSlot = "__VAULTD_CFG__"
@@ -100,6 +126,8 @@ type Backend struct {
 	// it is loaded, and the watch starts 4 Steps (1 s) after a round.
 	Step       time.Duration
 	UploadWait time.Duration // the most the drop file may exist
+	// OpenWait is the most to wait for a login field after a click on the site's login control (ensureForm).
+	OpenWait time.Duration
 }
 
 // watchReserve is the time a watch leaves before the fill's deadline: for the clear, the hand-over and the report.
@@ -131,6 +159,7 @@ func New(base string, log *slog.Logger) (*Backend, error) {
 		ResultWait: 5 * time.Second,
 		Step:       250 * time.Millisecond,
 		UploadWait: 3 * time.Second,
+		OpenWait:   6 * time.Second,
 	}, nil
 }
 
@@ -411,6 +440,9 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 		return r
 	}
 	f.waitReady(ctx)
+	if r, ok := f.ensureForm(ctx); !ok {
+		return r
+	}
 
 	// 3-8, at most two rounds (a login step, then a password step), both in vaultd's tab, each followed by a watch.
 	// One attempt: a round is never repeated.
@@ -491,6 +523,92 @@ func (f *fill) waitReady(ctx context.Context) {
 	sleep(ctx, 2*f.b.Step)
 }
 
+// ensureForm runs before round 1 only (§9.6 step 2): when the page shows no field a fill can take, it has the login
+// opener click exactly one login control of the allowed site (a pop-up login), once per fill, and waits for the login
+// field. Nothing is uploaded and no value exists in the page while it runs. An opener that gives no answer leaves the
+// decision to round 1, as before v1.1.4.
+func (f *fill) ensureForm(ctx context.Context) (backend.FillResult, bool) {
+	ans, err := f.opener(ctx, false)
+	switch {
+	case err != nil:
+		if k := kindOf(err); k == "gone" || k == "unavailable" || k == "deadline" || k == "auth" {
+			return fail(err, "opener"), false
+		}
+		return backend.FillResult{}, true
+	case ans == "wrong_site":
+		return result(backend.WrongSite, "page_origin"), false
+	case ans != "closed":
+		return backend.FillResult{}, true // ready
+	}
+	// The one click of this fill. A click that errs may still have gone through (a link that navigates): wait.
+	ans, err = f.opener(ctx, true)
+	if err != nil {
+		if k := kindOf(err); k == "gone" || k == "deadline" || k == "auth" {
+			return fail(err, "opener"), false
+		}
+	}
+	switch ans {
+	case "none":
+		return result(backend.NoLoginForm, "no_trigger"), false
+	case "many":
+		return result(backend.NoLoginForm, "many_triggers"), false
+	case "wrong_site":
+		return result(backend.WrongSite, "page_origin"), false
+	case "clicked":
+		f.b.log.Info("paseo: opened the login pop-up")
+	}
+	until := time.Now().Add(f.b.OpenWait)
+	var lastErr error // the last poll's error; nil once a poll gave a reading
+	for {
+		if !sleep(ctx, f.b.Step) {
+			return result(backend.Timeout, "open_wait"), false
+		}
+		ans, err := f.opener(ctx, false)
+		switch {
+		case err != nil:
+			// A navigation (a login link, a reload) makes an evaluation fail: no reading, keep polling.
+			if k := kindOf(err); k == "gone" || k == "deadline" || k == "auth" {
+				return fail(err, "opener"), false
+			}
+			lastErr = err
+		case ans == "wrong_site":
+			return result(backend.WrongSite, "page_origin"), false
+		case ans == "ready":
+			// A short random pause, as a person's eye takes the pop-up in, before round 1.
+			sleep(ctx, openPause())
+			return backend.FillResult{}, true
+		default:
+			lastErr = nil
+		}
+		if time.Now().After(until) {
+			if lastErr != nil && kindOf(lastErr) == "unavailable" {
+				return fail(lastErr, "opener"), false // Paseo stopped answering, not the page
+			}
+			return result(backend.NoLoginForm, "trigger_no_form"), false
+		}
+	}
+}
+
+// opener runs open.js with c (may click) and returns its answer word.
+func (f *fill) opener(ctx context.Context, click bool) (string, error) {
+	raw, err := f.eval(ctx, openJS, map[string]any{"o": f.origins, "w": words, "c": click}, "")
+	if err != nil {
+		return "", err
+	}
+	var ans string
+	_ = json.Unmarshal(raw, &ans)
+	return ans, nil
+}
+
+// openPause is a random 300-700 ms (crypto/rand).
+func openPause() time.Duration {
+	n, err := rand.Int(rand.Reader, big.NewInt(401))
+	if err != nil {
+		return 500 * time.Millisecond
+	}
+	return 300*time.Millisecond + time.Duration(n.Int64())*time.Millisecond
+}
+
 // roundState is what the page function recorded: its state and detail code (its flags l and p are not read: the
 // round's type comes from the arm answer).
 type roundState struct {
@@ -536,6 +654,7 @@ func (f *fill) round(ctx context.Context, round int) (afterPassword bool, res ba
 		"s": "__vd" + randHex(8),
 		"l": "vault-drop-" + randHex(6),
 		"m": f.mark,
+		"w": words,
 	}
 	armed := false
 	for _, ref := range refs {
