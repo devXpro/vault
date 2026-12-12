@@ -1119,17 +1119,29 @@ credential is the file `<Paseo's home>/local-credential` (`$PASEO_HOME`, by defa
 of 43 base64url characters; Paseo writes a new one at every start of its daemon and deletes it when the daemon stops.
 `vaultd` (`--paseo-home`, §9.2):
 
-- reads it **before each fill**: `lstat` first, and only a regular file (not a link) owned by the user `vaultd` runs as,
-  of at most 128 bytes, opened without following a link and checked to be the same file; its content without
-  surrounding white space must match `^[A-Za-z0-9_-]{43}$`. Anything else is no credential;
+- uses it **only for the Paseo daemon that wrote it** (v1.1.2, SR5 M1, as Paseo's own CLI does): before each fill it
+  reads Paseo's pid file `<Paseo's home>/paseo.pid` (a regular file of the user, not a link, at most 4096 bytes, a JSON
+  object whose string `listen` is the address the running daemon holds; other keys are ignored, and a `uid`, when
+  there is one, must be the user's). `listen` and `vaultd`'s `--paseo` address are normalized as Paseo does
+  (`tcp://host:port` → `host:port`, a port alone → `localhost:<port>`, the hosts `127.0.0.1`, `::1` and `localhost` →
+  `localhost`; a Unix socket or a pipe never matches), and only when they are equal is the credential read. No pid
+  file (Paseo 0.21 writes it while it runs), a garbled one or another address: no credential. Another local account
+  that binds the loopback port Paseo does not hold so never gets it;
+- reads it **before each fill**: Paseo's home must be a directory of the user that neither group nor others may write;
+  `lstat` first, and only a regular file (not a link) owned by the user `vaultd` runs as, with **one link** (not a hard
+  link to another file), of at most 128 bytes, opened without following a link and checked to be the same file; its
+  content without surrounding white space must match `^[A-Za-z0-9_-]{43}$`. Anything else is no credential;
 - with a credential, sends `Authorization: Bearer <credential>` with every call of that fill, with `?callerAgentId=` as
   before: it still acts as the agent the target names, as an owner caller of Paseo. Without one, the calls go without
   the header, as Paseo 0.20 takes them;
 - keeps it only in that fill's client and drops it when the fill returns: it is read again for the next fill, so a
   Paseo restart between fills costs nothing. It is never logged, never in an error text, a detail code, a report or
-  the status, and sent only to the loopback address `vaultd` already requires.
+  the status, and sent only to the loopback address `vaultd` already requires, and only when Paseo's pid file names it.
 
-HTTP `401` or `403` from Paseo is an error of its own kind. A fill in which Paseo refused a call before any value could
+HTTP `401`, `403` or `429` (Paseo's limiter after too many failed password attempts, "Too many authentication
+attempts") from Paseo is a refusal, an error of its own kind. **After a refusal the fill sends no other request**: every
+later call of that fill, the clear and the close included, fails the same way at once, so a refused credential is not
+sent again and again (with a daemon password set, each would count as a failed attempt). A fill in which Paseo refused a call before any value could
 reach the page (before the drop file was uploaded) ends `backend_unavailable` with detail **`paseo_auth`**, whatever
 the step; a refused upload too. After the upload a refused call ends as its step makes Paseo's failures end
 (`backend_unavailable`/`paseo_auth` where a failed call is `backend_unavailable`, a `timeout` where the page may have
@@ -1353,7 +1365,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
 | `no_login_form` | no usable fields, or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
-| `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: no or a stale local credential), could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
+| `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: no or a stale local credential, or a pid file that names another address), could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved) | maybe | closed | `failed` |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values | no | closed | `failed` |
 
