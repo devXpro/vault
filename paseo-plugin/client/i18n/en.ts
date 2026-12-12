@@ -13,7 +13,7 @@ export const en = {
     buildLog: "Build log: {{path}}",
   },
   fail: {
-    no_checkout: "The plugin's files were not found. Reload the plugin.",
+    no_checkout: "the plugin's files were not found. Retry, or reload the plugin.",
     unsupported_arch: "this Mac's processor has no official Go download. Install Go, then retry.",
     go_download: "Go could not be downloaded. Check the internet connection.",
     go_checksum: "the Go download did not match its checksum.",
