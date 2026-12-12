@@ -10,8 +10,8 @@
     mkdir -p ~/Library/Logs/vaultd
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.vaultd.plist
 
-  Pair once: run `vaultd pair` with the hub's address and a name (the running agent pairs over its control socket).
-  Logs never hold a value, a capability, a ticket, a pairing code, a key or a page address.
+  Pair once: run `vaultd pair --hub URL` and scan its code in the Family Hub app (the running agent pairs over its socket).
+  Logs never hold a value, a capability, a ticket, a private key or a page address.
   Stop it with: launchctl bootout gui/$(id -u)/com.example.vaultd
 -->
 <plist version="1.0">
