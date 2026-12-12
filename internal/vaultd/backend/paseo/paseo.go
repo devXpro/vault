@@ -35,7 +35,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/devXpro/vault/internal/origin"
 	"github.com/devXpro/vault/internal/vaultd/backend"
@@ -173,9 +172,10 @@ func handsOver(o backend.Outcome) bool {
 // function fails twice, the tab may still hold a value: it is closed whatever the outcome, needs_code included,
 // nothing is handed over (res.Tab stays empty), and after done the agent's tab is reloaded.
 //
-// Before a hand-over it reads the tab's URL as the agent would list it (SR4 L2): a URL that carries the login or the
-// password (a page sent the form by GET with its own script) is never handed over; the tab is closed and the outcome
-// is no_login_form/form_method. A URL it cannot read is not handed over either (the outcome stands, as after a failed
+// Before a hand-over it reads the tab's URL as the agent would list it (SR4 L2): a URL that carries the password (a
+// page sent the form by GET with its own script) is never handed over; the tab is closed and the outcome is
+// no_login_form/form_method. The login is not compared: many sites put it in the URL of their next step (a
+// "check your e-mail" page) and show it on the page anyway. A URL it cannot read is not handed over either (the outcome stands, as after a failed
 // clear).
 func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 	if f.tab == "" {
@@ -221,8 +221,8 @@ func (f *fill) finish(ctx context.Context, res *backend.FillResult) {
 }
 
 // urlCarriesValue reads the URL of vaultd's tab from browser_list_tabs (what the agent sees) and tells whether it
-// holds the login (when it has 4 characters or more) or the password, as is or percent-encoded (query, path or form
-// encoding). ok is false when the URL could not be read. Nothing of the URL or the values is logged.
+// holds the password, as is or percent-encoded (query, path or form encoding). ok is false when the URL could not be
+// read. Nothing of the URL or the value is logged.
 func (f *fill) urlCarriesValue(ctx context.Context) (carries, ok bool) {
 	tr, err := f.c.call(ctx, "browser_list_tabs", map[string]any{})
 	if err != nil {
@@ -236,11 +236,7 @@ func (f *fill) urlCarriesValue(ctx context.Context) (carries, ok bool) {
 	}
 	for _, t := range lt.Tabs {
 		if t.BrowserID == f.tab {
-			login := f.fields.Login
-			if utf8.RuneCount(login) < 4 {
-				login = nil
-			}
-			return holds(t.URL, login) || holds(t.URL, f.fields.Password), true
+			return holds(t.URL, f.fields.Password), true
 		}
 	}
 	return false, false
@@ -578,6 +574,11 @@ func (f *fill) round(ctx context.Context, round int) (afterPassword bool, res ba
 		case "no_submit":
 			return false, result(backend.NoLoginForm, st.detail("no_submit")), false
 		case "error":
+			if st.D == "page_builtins" {
+				// A check right before the values pass through an await found a replaced builtin: as the arm answer
+				// "tampered".
+				return false, result(backend.BackendUnavailable, "page_builtins"), false
+			}
 			return false, result(backend.NoLoginForm, st.detail("page_error")), false
 		}
 		if time.Now().After(until) || !sleep(ctx, f.b.Step) {

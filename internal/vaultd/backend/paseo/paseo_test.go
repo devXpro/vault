@@ -205,6 +205,9 @@ func TestOutcomes(t *testing.T) {
 			nil, backend.NotAccepted, "value_reset"},
 		{"submit stays disabled", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "not_accepted", "button_disabled" },
 			nil, backend.NotAccepted, "button_disabled"},
+		{"builtins replaced before the values pass an await", func(f *paseotest.Fake) {
+			f.Refuse, f.RefuseCode = "error", "page_builtins"
+		}, nil, backend.BackendUnavailable, "page_builtins"},
 		{"login step, nothing asked", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{Login: true}} }, nil,
 			backend.LoginSent, ""},
 		{"login step, then a code", func(f *paseotest.Fake) {
@@ -787,11 +790,10 @@ func TestURLBackstop(t *testing.T) {
 		{"password lower-case hex", nil, login, "https://bank.example/login?p=" +
 			regexp.MustCompile(`%[0-9A-F]{2}`).ReplaceAllStringFunc(url.QueryEscape(password), strings.ToLower), false,
 			backend.NoLoginForm, "form_method", false},
-		{"login query-escaped", nil, login, "https://bank.example/home#u=" + url.QueryEscape(login), false,
-			backend.NoLoginForm, "form_method", false},
-		{"login raw after a login step", []paseotest.Form{{Login: true}}, login,
-			"https://bank.example/check-mail?email=" + login, false, backend.NoLoginForm, "form_method", false},
-		{"short login not compared", nil, "bob", "https://bank.example/home?bob=1", false, backend.Done, "", true},
+		{"login in the URL is handed over", nil, login, "https://bank.example/home#u=" + url.QueryEscape(login), false,
+			backend.Done, "", true},
+		{"login raw after a login step is handed over", []paseotest.Form{{Login: true}}, login,
+			"https://bank.example/check-mail?email=" + login, false, backend.LoginSent, "", true},
 		{"URL not read", nil, login, "https://bank.example/home", true, backend.Done, "", false},
 	}
 	for _, c := range cases {
