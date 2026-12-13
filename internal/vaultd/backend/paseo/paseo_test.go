@@ -1362,8 +1362,10 @@ func TestOpenerNoForm(t *testing.T) {
 		det   string
 		click int
 	}{
-		{"no trigger", paseotest.Popup{Closed: true, Click: "none"}, backend.NoLoginForm, "no_trigger", 1},
-		{"many triggers", paseotest.Popup{Closed: true, Click: "many"}, backend.NoLoginForm, "many_triggers", 1},
+		{"no trigger", paseotest.Popup{Closed: true, Click: "none", Polls: []string{"closed"}}, backend.NoLoginForm,
+			"no_trigger", 1},
+		{"many triggers", paseotest.Popup{Closed: true, Click: "many", Polls: []string{"closed"}}, backend.NoLoginForm,
+			"many_triggers", 1},
 		{"wrong site", paseotest.Popup{Closed: true, WrongSite: true}, backend.WrongSite, "page_origin", 0},
 		{"leaves the origins", paseotest.Popup{Closed: true, Polls: []string{"closed", "wrong_site"}},
 			backend.WrongSite, "page_origin", 1},
@@ -1429,25 +1431,55 @@ func TestOpenerClicked(t *testing.T) {
 	}
 }
 
-// A click after which no login field shows: no_login_form/trigger_no_form once OpenWait passed, nothing uploaded.
+// A click after which no login field shows: no_login_form/trigger_no_form once OpenWait passed, nothing uploaded. No
+// login control, or several (nothing clicked): the page is watched as long, then no_trigger / many_triggers.
 func TestOpenerNeverReady(t *testing.T) {
-	f := paseotest.New(t.TempDir())
-	defer f.Close()
-	f.Popup = paseotest.Popup{Closed: true, Polls: []string{"closed"}}
-	b := newBackend(t, f)
-	start := time.Now()
-	check(t, fill(t, b, f.Target()), backend.NoLoginForm, "trigger_no_form")
-	opener, firstArm := openerCalls(f)
-	f.Lock()
-	clickToEnd := time.Since(f.Calls[opener[1]].At)
-	f.Unlock()
-	if clickToEnd < b.OpenWait || time.Since(start) > b.PageWait+b.OpenWait+2*time.Second {
-		t.Fatalf("gave up %v after the click (OpenWait %v)", clickToEnd, b.OpenWait)
+	for _, tc := range []struct{ click, det string }{
+		{"clicked", "trigger_no_form"}, {"none", "no_trigger"}, {"many", "many_triggers"},
+	} {
+		t.Run(tc.click, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.Popup = paseotest.Popup{Closed: true, Click: tc.click, Polls: []string{"closed"}}
+			b := newBackend(t, f)
+			start := time.Now()
+			check(t, fill(t, b, f.Target()), backend.NoLoginForm, tc.det)
+			opener, firstArm := openerCalls(f)
+			f.Lock()
+			clickToEnd := time.Since(f.Calls[opener[1]].At)
+			f.Unlock()
+			if clickToEnd < b.OpenWait || time.Since(start) > b.PageWait+b.OpenWait+2*time.Second {
+				t.Fatalf("gave up %v after the c:true call (OpenWait %v)", clickToEnd, b.OpenWait)
+			}
+			if f.OpenClicks != 1 || firstArm != -1 || len(f.Uploaded) != 0 || f.Closed != 1 || f.OpenTabs() != 0 {
+				t.Fatalf("clicks %d, arm %d, uploaded %d, closed %d", f.OpenClicks, firstArm, len(f.Uploaded), f.Closed)
+			}
+			noLeak(t, f)
+		})
 	}
-	if f.OpenClicks != 1 || firstArm != -1 || len(f.Uploaded) != 0 || f.Closed != 1 || f.OpenTabs() != 0 {
-		t.Fatalf("clicks %d, arm %d, uploaded %d, closed %d", f.OpenClicks, firstArm, len(f.Uploaded), f.Closed)
+}
+
+// v1.1.5: a slow page whose form shows after the opener found no login control, or several (nothing clicked): the
+// watch after the c:true call sees it, round 1 fills: done, with that one c:true call only.
+func TestOpenerLateForm(t *testing.T) {
+	for _, click := range []string{"none", "many"} {
+		t.Run(click, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.NoTextbox = true
+			f.Popup = paseotest.Popup{Closed: true, Click: click, Polls: []string{"closed", "closed", "ready"}}
+			res := fill(t, newBackend(t, f), f.Target())
+			check(t, res, backend.Done, "")
+			checkHandedOver(t, f, res)
+			if f.OpenClicks != 1 || f.OpenChecks != 4 {
+				t.Fatalf("opener: %d checks, %d c:true calls", f.OpenChecks, f.OpenClicks)
+			}
+			if len(f.Got) != 1 || f.Got[0].Login != markerLogin || f.Got[0].Password != markerPassword {
+				t.Fatal("the page did not get the values")
+			}
+			noLeak(t, f)
+		})
 	}
-	noLeak(t, f)
 }
 
 // Round 2 never calls the opener: a two-step login behind a pop-up has one click and no opener call after round 1
@@ -1588,7 +1620,7 @@ func TestNoTextboxNoTrigger(t *testing.T) {
 	f := paseotest.New(t.TempDir())
 	defer f.Close()
 	f.NoTextbox = true
-	f.Popup = paseotest.Popup{Closed: true, Click: "none"}
+	f.Popup = paseotest.Popup{Closed: true, Click: "none", Polls: []string{"closed"}}
 	check(t, fill(t, newBackend(t, f), f.Target()), backend.NoLoginForm, "no_trigger")
 	if f.OpenClicks != 1 || len(f.ArmCfgs) != 0 || len(f.Uploaded) != 0 || len(f.Got) != 0 {
 		t.Fatalf("clicks %d, armed %d, uploaded %d", f.OpenClicks, len(f.ArmCfgs), len(f.Uploaded))

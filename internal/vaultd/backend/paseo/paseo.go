@@ -538,7 +538,8 @@ func (f *fill) waitReady(ctx context.Context) {
 
 // ensureForm runs before round 1 only (§9.6 step 2): when the page shows no field a fill can take, it has the login
 // opener click exactly one login control of the allowed site (a pop-up login), once per fill, and waits for the login
-// field. Nothing is uploaded and no value exists in the page while it runs. An opener that gives no answer leaves the
+// field; with no control or several it clicks nothing and still waits as long (a slow page may draw its form late).
+// Nothing is uploaded and no value exists in the page while it runs. An opener that gives no answer leaves the
 // decision to round 1, as before v1.1.4.
 func (f *fill) ensureForm(ctx context.Context) (backend.FillResult, bool) {
 	ans, err := f.opener(ctx, false)
@@ -560,11 +561,14 @@ func (f *fill) ensureForm(ctx context.Context) (backend.FillResult, bool) {
 			return fail(err, "opener"), false
 		}
 	}
+	// Nothing clicked (no login control, or several): a slow page may still be drawing its form, so it is watched for
+	// OpenWait as after a click, and only then ends with the opener's detail.
+	detail := "trigger_no_form"
 	switch ans {
 	case "none":
-		return result(backend.NoLoginForm, "no_trigger"), false
+		detail = "no_trigger"
 	case "many":
-		return result(backend.NoLoginForm, "many_triggers"), false
+		detail = "many_triggers"
 	case "wrong_site":
 		return result(backend.WrongSite, "page_origin"), false
 	case "clicked":
@@ -597,7 +601,7 @@ func (f *fill) ensureForm(ctx context.Context) (backend.FillResult, bool) {
 			if lastErr != nil && kindOf(lastErr) == "unavailable" {
 				return fail(lastErr, "opener"), false // Paseo stopped answering, not the page
 			}
-			return result(backend.NoLoginForm, "trigger_no_form"), false
+			return result(backend.NoLoginForm, detail), false
 		}
 	}
 }

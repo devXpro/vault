@@ -53,8 +53,9 @@ type Popup struct {
 	Closed bool
 	// Click is the answer to open.js with c:true: "clicked", "none" or "many" ("" is "clicked").
 	Click string
-	// Polls are the answers to open.js with c:false after the click, in order, the last repeating: "closed", "ready",
-	// "wrong_site", or "fail" (a Paseo error, as during a navigation). nil: "ready".
+	// Polls are the answers to open.js with c:false after the c:true call (whatever it answered: a page with no
+	// control may still draw its form late), in order, the last repeating: "closed", "ready", "wrong_site", or "fail"
+	// (a Paseo error, as during a navigation). nil: "ready".
 	Polls []string
 	// WrongSite makes the first open.js call answer "wrong_site".
 	WrongSite bool

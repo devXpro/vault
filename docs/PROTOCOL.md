@@ -1195,11 +1195,14 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
      and passkey logins); a link to another origin is never one. Candidates that contain one another are one group.
      **Exactly one group**: it clicks its innermost element with pointer events (`clicked`); none: `none` →
      `no_login_form`, detail `no_trigger`; several: `many` → `no_login_form`, detail `many_triggers` (nothing clicked).
-   - After `clicked` `vaultd` logs at INFO `opened the login pop-up` (no label, no value) and evaluates `open.js` with
-     `c: false` every 250 ms for at most 6 s (`OpenWait`) until `ready`; an evaluation that fails meanwhile (a login link
-     that navigates) is no reading; a page that leaves the allowed origins is `wrong_site`/`page_origin`; never ready
-     is `no_login_form`, detail `trigger_no_form` (or `backend_unavailable`, detail `opener`, when Paseo stopped
-     answering every poll). After `ready` it waits a random 300–700 ms (`crypto/rand`), then round 1 starts.
+     Since v1.1.5 `vaultd` ends with `no_trigger` or `many_triggers` only after the polls below found no login field
+     either (a slow page may draw its form late; nothing is clicked meanwhile); a field that shows goes on to round 1.
+   - After `clicked` `vaultd` logs at INFO `opened the login pop-up` (no label, no value); after `clicked`, `none` or
+     `many` it evaluates `open.js` with `c: false` every 250 ms for at most 6 s (`OpenWait`) until `ready`; an
+     evaluation that fails meanwhile (a login link that navigates) is no reading; a page that leaves the allowed origins
+     is `wrong_site`/`page_origin`; never ready is `no_login_form`, detail `trigger_no_form` (`no_trigger` or
+     `many_triggers` when nothing was clicked; or `backend_unavailable`, detail `opener`, when Paseo stopped answering
+     every poll). After `ready` it waits a random 300–700 ms (`crypto/rand`), then round 1 starts.
 
    No file is written or uploaded and no value exists in the page while the opener runs. An answer `vaultd` does not
    know, or an evaluation that fails with a page error at the first call, leaves the decision to round 1 (as before

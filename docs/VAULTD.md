@@ -153,8 +153,9 @@ fill can take. When it does not (the login form of a pop-up login site is behind
 looks for exactly one login control of the allowed site by its label and its code attributes (the word lists
 `js/words.json`, with stop words for log out, sign up, forgotten passwords and social logins), clicks it, once per
 fill, and `vaultd` waits up to 6 s for the login field, then 300–700 ms more before round 1. No control: the outcome is
-`no_login_form`/`no_trigger`; several: `no_login_form`/`many_triggers` (nothing clicked); a click after which no login
-field shows: `no_login_form`/`trigger_no_form`. A link to another origin is never clicked, and nothing is uploaded and no
+`no_login_form`/`no_trigger`; several: `no_login_form`/`many_triggers` (nothing clicked; since v1.1.5 only after 6 s
+in which no login field showed either, as a slow page may draw its form late); a click after which no login field
+shows: `no_login_form`/`trigger_no_form`. A link to another origin is never clicked, and nothing is uploaded and no
 value is in the page while this runs. The log says `opened the login pop-up` at INFO, without the control's label. Both
 `open.js` and `arm.js` treat a search field (`type=search`, a search role or form, a name or placeholder such as
 `q`, `search`, "Szukaj") as never a login field: it is never filled. Since v1.1.5 a page whose fields Paseo's snapshot
