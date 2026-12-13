@@ -1173,10 +1173,14 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    the agent opened keeps `opener` across a reload of the agent's own tab, which is why earlier versions' "fresh page"
    did not drop such traps). A new tab answered with the agent's own id, in another workspace, or refused
    (`browser_host_ambiguous` when several browser hosts are connected, `browser_denied`) is `backend_unavailable`,
-   detail `new_tab`: there is no fallback to the agent's tab. Wait for a text field on an allowed origin (snapshot, at
-   most 10 s; a tab that stays elsewhere is `wrong_site`, detail `page_origin`), then for the page to be loaded
-   (`probe.js` says the top document's `readyState` is `complete`; at most 10 s more, and it goes on without), then
-   500 ms of quiet: a page still hydrating may reset a field filled too early. Every later step works in this tab.
+   detail `new_tab`: there is no fallback to the agent's tab. Wait for the tab on an allowed origin (a snapshot every
+   500 ms, at most 10 s, `PageWait`; a tab on none of them when it passed is `wrong_site`, detail `page_origin`): it
+   goes on at once when the snapshot shows a text box, else once the page has been on an allowed origin for 3 s
+   (`PageGrace`, v1.1.5; counted from the first of the consecutive snapshots on one, a snapshot off the origins starts
+   it again), because Paseo's snapshot leaves out a field with opacity 0 and cuts a long page after about 1500 nodes,
+   while the login opener and `arm.js` look at the page itself. Then wait for the page to be loaded (`probe.js` says
+   the top document's `readyState` is `complete`; at most 10 s more, and it goes on without), then 500 ms of quiet: a
+   page still hydrating may reset a field filled too early. Every later step works in this tab.
 
    **The login opener (v1.1.4), before round 1 only.** Some sites log in through a pop-up: the login fields are not in
    the page until a click on a control ("Log in", "Zaloguj się"…), and in `vaultd`'s new tab the pop-up is closed.
@@ -1199,8 +1203,9 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
 
    No file is written or uploaded and no value exists in the page while the opener runs. An answer `vaultd` does not
    know, or an evaluation that fails with a page error at the first call, leaves the decision to round 1 (as before
-   v1.1.4). Paseo's own failures end as at the other steps, with detail `opener`. A pop-up page needs a text field
-   (its search box, say) for the snapshot wait above; a page with no text field at all still ends `no_textbox`.
+   v1.1.4). Paseo's own failures end as at the other steps, with detail `opener`. Since v1.1.5 the opener runs whether
+   or not the snapshot shows a text field (before, a pop-up page needed one, its search box say, for the snapshot wait
+   above, and a page without one ended `no_textbox`).
 
    **The field rule (v1.1.4, the same in `open.js` and `arm.js`).** A *search field* is a visible text-like input of
    `type=search`, or with `role=search`, or inside an element with `role=search` or a form whose own attributes match
@@ -1212,18 +1217,23 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    (a one-field step such as a bank's customer number); else none.
 3. **Find the fields.** `browser_snapshot` is used only to find element refs (the first text boxes; a file input has role
    `textbox` too). Snapshot lines are parsed strictly (`- <role> "<json name>" [… ref=@eN]`), so page text cannot pose
-   as an element. None → `no_login_form`.
-4. **Arm.** `browser_evaluate` with `ref` = that field and the function `arm.js` into which `vaultd` writes the allowed
-   origins, a fresh 256-bit AES-GCM key (base64), the round (`1` or `2`), a random slot name, a random label
-   `vault-drop-<hex>` (so a page cannot plant a decoy input) and a random mark attribute `data-vd-<hex>` (one per
-   fill). The function, in the field's document: checks `document.location.origin` and `top.location.origin` (refuses
-   when the top is unreadable) against the origins → else returns `wrong_site`; takes the builtins it will use
+   as an element. None (a field with opacity 0, fields past the snapshot's cut): since v1.1.5 `arm.js` is evaluated
+   once without a `ref` and works on the top document, where it finds the fields itself (before, `no_login_form`,
+   detail `no_textbox`).
+4. **Arm.** `browser_evaluate` with `ref` = that field (or without one, step 3) and the function `arm.js` into which
+   `vaultd` writes the allowed origins, a fresh 256-bit AES-GCM key (base64), the round (`1` or `2`), a random slot
+   name, a random label `vault-drop-<hex>` (so a page cannot plant a decoy input) and a random mark attribute
+   `data-vd-<hex>` (one per fill). The function, in the field's document (the top document without a `ref`): checks
+   `document.location.origin` and `top.location.origin` (refuses when the top is unreadable) against the origins →
+   else returns `wrong_site`; takes the builtins it will use
    (`crypto.subtle.importKey`/`decrypt`, `JSON.parse`, `TextDecoder`, `atob`, `URL`, `Event`, `KeyboardEvent`,
    `InputEvent`, `FocusEvent`, `dispatchEvent`, `addEventListener`, `setTimeout`, the input value setter and getter,
    the form and button `action`/`method` getters, `requestSubmit`, `click`, `focus`, `blur`, `removeAttribute`,
    `getAttributeNames`) before any value exists and refuses with `tampered` (`backend_unavailable`, detail
    `page_builtins`) when one of them is not native code; adds an off-screen file input (a 2 px box, opacity 1: elements with opacity 0 or no box get
-   no ref in Paseo's snapshots) with that label; registers a one-shot `change` handler; returns **the round's type**:
+   no ref in Paseo's snapshots) with that label, as the first child of the body (v1.1.5: Paseo's snapshot is cut after
+   about 1500 nodes, so an input appended at the end of a long page would get no ref); registers a one-shot `change`
+   handler; returns **the round's type**:
    `armed_password` when a password field it can fill (visible, enabled, not read-only) is shown at that moment (a
    password round: it fills the password, and the login too in round 1 or when the login field is empty), else `armed`
    (a login-only round). `vaultd` takes the round's type from this answer only, never from a reading of the page or
@@ -1362,9 +1372,11 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
      agent's own login tab, never closed in that case, is where it starts again);
    - after every other outcome: `browser_close_tab` closes `vaultd`'s tab and the agent's tab is left as it was.
 
-Timings (`paseo.Backend`, tests shorten them): `PageWait` 10 s, `Watch` 15 s, `ResultWait` 5 s, `Step` 250 ms (the
-probe every 2 Steps, the quiet before round 1 2 Steps, the watch's start 4 Steps, the login opener's polls 1 Step), `UploadWait` 3 s, `OpenWait` 6 s (v1.1.4: the most to wait
-for a login field after the opener's click); `MaxFill` 45 s.
+Timings (`paseo.Backend`, tests shorten them): `PageWait` 10 s, `PageGrace` 3 s (v1.1.5: how long a page on an
+allowed origin whose snapshot shows no text box is given before the fill goes on, step 2), `Watch` 15 s, `ResultWait`
+5 s, `Step` 250 ms (the probe every 2 Steps, the quiet before round 1 2 Steps, the watch's start 4 Steps, the login
+opener's polls 1 Step), `UploadWait` 3 s, `OpenWait` 6 s (v1.1.4: the most to wait for a login field after the
+opener's click); `MaxFill` 45 s.
 
 `vaultd` reaches only a loopback address. When Paseo is not running, or its tools answer errors, the outcome is
 `backend_unavailable`, with no fallback. A Paseo 0.21 daemon password does not stop `vaultd`: Paseo checks the local
@@ -1402,7 +1414,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1) | no | closed | `login_rejected` |
 | `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), the submit control stayed disabled (`button_disabled`), the click hit a show-password toggle (`wrong_control`), or the browser found the form invalid (`form_invalid`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
-| `no_login_form` | no usable fields (`no_textbox`, `no_fields`), or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed); the login opener (§9.6 step 2, v1.1.4) found no login control (`no_trigger`), several (`many_triggers`), or clicked one and no login field showed within 6 s (`trigger_no_form`) | no, or by the page's own GET | closed | `no_login_form` |
+| `no_login_form` | no usable fields (`no_fields`; `no_textbox`, no text box in Paseo's snapshot, is sent only by a `vaultd` before v1.1.5), or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed); the login opener (§9.6 step 2, v1.1.4) found no login control (`no_trigger`), several (`many_triggers`), or clicked one and no login field showed within 6 s (`trigger_no_form`) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
 | `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: no or a stale local credential, or a pid file that names another address), could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved) | maybe | closed | `failed` |

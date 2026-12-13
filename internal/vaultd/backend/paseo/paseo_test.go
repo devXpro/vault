@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,11 +41,13 @@ func newBackend(t *testing.T, f *paseotest.Fake) *paseo.Backend {
 	return b
 }
 
-// shorten sets test timings: a probe every 10 ms, a watch of about 28 readings, 200 ms for a pop-up to open.
+// shorten sets test timings: a probe every 10 ms, a watch of about 28 readings, 200 ms for a pop-up to open, 100 ms
+// of grace for a page whose snapshot shows no text box.
 func shorten(b *paseo.Backend) {
 	b.PageWait, b.Watch, b.ResultWait, b.Step, b.UploadWait = 300*time.Millisecond, 300*time.Millisecond,
 		200*time.Millisecond, 5*time.Millisecond, 200*time.Millisecond
 	b.OpenWait = 200 * time.Millisecond
+	b.PageGrace = 100 * time.Millisecond
 }
 
 func fill(t *testing.T, b *paseo.Backend, target string) backend.FillResult {
@@ -190,7 +193,7 @@ func TestOutcomes(t *testing.T) {
 		{"form sends by GET", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "no_submit", "form_method" },
 			nil, backend.NoLoginForm, "form_method"},
 		{"no text field", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{}} }, nil,
-			backend.NoLoginForm, "no_textbox"},
+			backend.NoLoginForm, "no_fields"},
 		{"top is cross-origin", func(f *paseotest.Fake) { f.ArmAnswer = "wrong_site" }, nil,
 			backend.WrongSite, "arm"},
 		{"cannot send", func(f *paseotest.Fake) { f.Forms = []paseotest.Form{{Login: true, Password: true, NoSubmit: true}} },
@@ -369,7 +372,7 @@ func TestEarlyFailureClosesTab(t *testing.T) {
 	f := paseotest.New(t.TempDir())
 	defer f.Close()
 	f.Forms = []paseotest.Form{{}}
-	check(t, fill(t, newBackend(t, f), f.Target()), backend.NoLoginForm, "no_textbox")
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.NoLoginForm, "no_fields")
 	if f.Cleared != 0 || f.OpenTabs() != 0 || f.Closed != 1 || f.AgentReloads != 0 {
 		t.Fatalf("cleared %d open %d closed %d reloads %d", f.Cleared, f.OpenTabs(), f.Closed, f.AgentReloads)
 	}
@@ -528,7 +531,7 @@ func TestWatch(t *testing.T) {
 		{"login step, still loading at the end", twoSteps, [][]paseotest.Reading{{r("pw", "loading")}, nil},
 			backend.Done, "", 2, 2, true},
 		{"login step, no second form after all", loginStep, [][]paseotest.Reading{{r("pw")}},
-			backend.NoLoginForm, "no_textbox", 2, 1, false},
+			backend.NoLoginForm, "no_fields", 2, 1, false},
 		{"password still asked, form kept", nil, [][]paseotest.Reading{{r("pw", "kept")}},
 			backend.Rejected, "", -10, 1, false},
 		{"password asked again", nil, [][]paseotest.Reading{{r("pw")}}, backend.Rejected, "asked_again", 2, 1, false},
@@ -1483,4 +1486,179 @@ func TestOpenPause(t *testing.T) {
 	if lo < 300*time.Millisecond || hi > 700*time.Millisecond || hi-lo < 300*time.Millisecond {
 		t.Fatalf("pauses from %v to %v", lo, hi)
 	}
+}
+
+// pageWaited is how long waitPage took, from vaultd's first snapshot to the first probe (waitReady follows waitPage at
+// once), and how many snapshots it read.
+func pageWaited(t *testing.T, f *paseotest.Fake) (time.Duration, int) {
+	t.Helper()
+	f.Lock()
+	defer f.Unlock()
+	var first, probe time.Time
+	snaps := 0
+	for _, c := range f.Calls {
+		fn, _ := c.Args["function"].(string)
+		if c.Tool == "browser_evaluate" && strings.HasPrefix(paseotest.Purpose(fn), "Classifies the page") && snaps > 0 {
+			probe = c.At
+			break
+		}
+		if c.Tool == "browser_snapshot" {
+			if snaps == 0 {
+				first = c.At
+			}
+			snaps++
+		}
+	}
+	if probe.IsZero() {
+		t.Fatal("no probe after a snapshot")
+	}
+	return probe.Sub(first), snaps
+}
+
+// v1.1.5, a long pop-up login page: Paseo's snapshot shows no text box (the search box has opacity 0, the pop-up's
+// fields are past the snapshot's cut). waitPage goes on PageGrace after the page reached the allowed origin, well
+// before PageWait; the opener clicks the one login control once, and round 1 evaluates arm.js once without a ref (on
+// the top document): done, and nothing ends no_textbox.
+func TestNoTextboxPopup(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.NoTextbox = true
+	f.Popup = paseotest.Popup{Closed: true, Click: "clicked"}
+	var logs bytes.Buffer
+	b, err := paseo.New(f.Server.URL, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shorten(b)
+	b.PageGrace, b.PageWait = 200*time.Millisecond, 2*time.Second
+	res := fill(t, b, f.Target())
+	check(t, res, backend.Done, "")
+	checkHandedOver(t, f, res)
+	if waited, snaps := pageWaited(t, f); waited < b.PageGrace || waited >= b.PageWait || snaps < 2 {
+		t.Fatalf("waitPage went on after %v and %d snapshots (PageGrace %v, PageWait %v)", waited, snaps,
+			b.PageGrace, b.PageWait)
+	}
+	if f.OpenClicks != 1 || !slices.Equal(f.ArmRefs, []string{""}) {
+		t.Fatalf("clicks %d, arm refs %q", f.OpenClicks, f.ArmRefs)
+	}
+	if len(f.Got) != 1 || f.Got[0].Login != markerLogin || f.Got[0].Password != markerPassword {
+		t.Fatal("the page did not get the values")
+	}
+	if strings.Contains(logs.String(), "no_textbox") {
+		t.Fatalf("log: %q", logs.String())
+	}
+	noLeak(t, f)
+}
+
+// v1.1.5: the login form is shown (open.js answers ready) but the snapshot has no text box: round 1 evaluates arm.js
+// without a ref, and so does round 2 of a two-step form; the login-only round's file still carries no password.
+func TestNoTextboxFormShown(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		forms []paseotest.Form
+		refs  []string
+		got   []paseotest.Received
+	}{
+		{"one step", []paseotest.Form{{Login: true, Password: true}}, []string{""},
+			[]paseotest.Received{{Login: markerLogin, Password: markerPassword}}},
+		{"two steps", []paseotest.Form{{Login: true}, {Password: true}}, []string{"", ""},
+			[]paseotest.Received{{Login: markerLogin}, {Login: markerLogin, Password: markerPassword}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.NoTextbox, f.Forms = true, tc.forms
+			res := fill(t, newBackend(t, f), f.Target())
+			check(t, res, backend.Done, "")
+			checkHandedOver(t, f, res)
+			if f.OpenClicks != 0 || !slices.Equal(f.ArmRefs, tc.refs) {
+				t.Fatalf("clicks %d, arm refs %q", f.OpenClicks, f.ArmRefs)
+			}
+			if !slices.Equal(f.Got, tc.got) {
+				t.Fatalf("%d rounds did not get what they fill", len(f.Got))
+			}
+			noLeak(t, f)
+		})
+	}
+}
+
+// v1.1.5: no text box in the snapshot and no login control on the page: the opener's no_trigger (never no_textbox),
+// nothing armed or uploaded, vaultd's tab closed.
+func TestNoTextboxNoTrigger(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.NoTextbox = true
+	f.Popup = paseotest.Popup{Closed: true, Click: "none"}
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.NoLoginForm, "no_trigger")
+	if f.OpenClicks != 1 || len(f.ArmCfgs) != 0 || len(f.Uploaded) != 0 || len(f.Got) != 0 {
+		t.Fatalf("clicks %d, armed %d, uploaded %d", f.OpenClicks, len(f.ArmCfgs), len(f.Uploaded))
+	}
+	if f.Closed != 1 || f.OpenTabs() != 0 || f.Cleared != 0 || !f.AgentTabOpen() {
+		t.Fatalf("tabs: closed %d open %d cleared %d", f.Closed, f.OpenTabs(), f.Cleared)
+	}
+	noLeak(t, f)
+}
+
+// v1.1.5: no text box and a page that never reaches an allowed origin: the grace counts only on one, so the fill ends
+// wrong_site/page_origin once PageWait passed, before the opener ever runs.
+func TestNoTextboxOffOrigin(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.NoTextbox, f.LandOn = true, "https://evil.example/login"
+	b := newBackend(t, f)
+	start := time.Now()
+	check(t, fill(t, b, f.Target()), backend.WrongSite, "page_origin")
+	if el := time.Since(start); el < b.PageWait {
+		t.Fatalf("gave up after %v (PageWait %v)", el, b.PageWait)
+	}
+	if f.ProbesBefore != 0 || f.OpenChecks != 0 || len(f.ArmCfgs) != 0 || len(f.Uploaded) != 0 {
+		t.Fatalf("went on: probes %d, opener %d, armed %d", f.ProbesBefore, f.OpenChecks, len(f.ArmCfgs))
+	}
+	if f.Closed != 1 || f.OpenTabs() != 0 || f.Cleared != 0 || !f.AgentTabOpen() {
+		t.Fatalf("tabs: closed %d open %d cleared %d", f.Closed, f.OpenTabs(), f.Cleared)
+	}
+	noLeak(t, f)
+}
+
+// With a text box in the snapshot nothing changes in v1.1.5: waitPage goes on at its first snapshot, well before
+// PageGrace, and arm.js gets the text boxes' refs (a two-step form: the login field's, then the password field's).
+func TestTextboxNoGrace(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.Forms = []paseotest.Form{{Login: true}, {Password: true}}
+	b := newBackend(t, f)
+	b.PageGrace, b.PageWait = 2*time.Second, 5*time.Second
+	check(t, fill(t, b, f.Target()), backend.Done, "")
+	if waited, snaps := pageWaited(t, f); snaps != 1 || waited >= b.PageGrace/4 {
+		t.Fatalf("waitPage went on after %v and %d snapshots", waited, snaps)
+	}
+	if !slices.Equal(f.ArmRefs, []string{"@e1", "@e2"}) {
+		t.Fatalf("arm refs %q", f.ArmRefs)
+	}
+	noLeak(t, f)
+}
+
+// v1.1.5: a wrong password on the long pop-up page, which logs in by XHR and changes nothing visible: the readings stay
+// {o, pw, lg, kept, rs} to the end of the watch, and the password round ends rejected; vaultd's tab is emptied and
+// closed, nothing handed over.
+func TestNoTextboxPopupRejected(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.NoTextbox = true
+	f.Popup = paseotest.Popup{Closed: true}
+	f.Script = [][]paseotest.Reading{{r("pw", "lg", "kept")}}
+	res := fill(t, newBackend(t, f), f.Target())
+	check(t, res, backend.Rejected, "")
+	if len(f.Got) != 1 || f.Got[0].Password != markerPassword || !slices.Equal(f.ArmRefs, []string{""}) {
+		t.Fatalf("rounds %d, arm refs %q", len(f.Got), f.ArmRefs)
+	}
+	if len(f.ProbesAfter) != 1 || f.ProbesAfter[0] < 10 {
+		t.Fatalf("the watch ended after %v probes", f.ProbesAfter)
+	}
+	if res.Tab != "" || f.Cleared != 1 || f.Closed != 1 || f.OpenTabs() != 0 || f.AgentCloses != 0 ||
+		!f.AgentTabOpen() {
+		t.Fatalf("tab %q cleared %d closed %d open %d agent closes %d", res.Tab, f.Cleared, f.Closed, f.OpenTabs(),
+			f.AgentCloses)
+	}
+	noLeak(t, f)
 }

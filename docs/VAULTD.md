@@ -131,6 +131,7 @@ functions' text, snapshots, Paseo's error texts and Paseo's local credential are
 ## Fills (the Paseo backend)
 
 A fill has 45 s from the envelope ([PROTOCOL.md](PROTOCOL.md) §9.6): at most 10 s for the login page in `vaultd`'s tab
+(it goes on at once when Paseo's snapshot shows a text box, else 3 s after the page reached an allowed origin, v1.1.5)
 and 10 s more for it to finish loading, 500 ms of quiet, then the login opener (v1.1.4), then a round (the page function fills like a password
 manager, checks that the values took and clicks the form's submit control; up to 5 s for its result), then a watch of
 the page from outside of at most 15 s (a probe every 500 ms, an early end when two readings agree), then maybe the
@@ -156,7 +157,10 @@ fill, and `vaultd` waits up to 6 s for the login field, then 300–700 ms more b
 field shows: `no_login_form`/`trigger_no_form`. A link to another origin is never clicked, and nothing is uploaded and no
 value is in the page while this runs. The log says `opened the login pop-up` at INFO, without the control's label. Both
 `open.js` and `arm.js` treat a search field (`type=search`, a search role or form, a name or placeholder such as
-`q`, `search`, "Szukaj") as never a login field: it is never filled.
+`q`, `search`, "Szukaj") as never a login field: it is never filled. Since v1.1.5 a page whose fields Paseo's snapshot
+does not show (a field with opacity 0, a pop-up appended past the snapshot's cut after about 1500 nodes) is filled all
+the same: `arm.js` then runs without an element, on the top document, and inserts its drop input as the first child of
+the body, where the snapshot still shows it.
 
 **Paseo 0.21 and its local credential (v1.1.2).** Paseo 0.21 answers `401` to every call of its agent endpoint that does
 not authenticate; until 0.20.3 a local process could act as an agent by naming it. Before each fill `vaultd` reads
@@ -210,6 +214,10 @@ password back. Those two run in Playwright's Chromium in the new headless mode w
 `TestOpenerReady`, `TestOpenerNoForm`, `TestOpenerClicked`, `TestOpenerNeverReady`, `TestOpenerOnlyBeforeRound1` and
 `TestOpenPause` cover the login opener with the fake's `Popup` script (by default `open.js` answers `ready`): one click
 attempt per fill at most, none in round 2, nothing uploaded when no login field shows, the word lists passed unchanged.
+`TestNoTextboxPopup`, `TestNoTextboxFormShown`, `TestNoTextboxNoTrigger`, `TestNoTextboxOffOrigin`,
+`TestNoTextboxPopupRejected` and `TestTextboxNoGrace` cover a page whose snapshot shows no text box (the fake's
+`NoTextbox`; `ArmRefs` records the ref of every `arm.js` call): the grace, the arm without a ref, and no change when a
+text box shows.
 `TestNoLeak` runs whole logins with a marker password and looks for it in the logs, every body sent to vault, every
 Paseo tool argument, the status and every file left behind.
 `calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's

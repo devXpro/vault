@@ -2,7 +2,7 @@
 // tools the Paseo backend calls, simulates the agent's tab and the tab vaultd opens with browser_new_tab (a login
 // page: forms in steps, what follows the last one), plays the page functions by their purpose (the probe's readings
 // can be scripted as a sequence before the first round and after each round; the login opener's answers can be scripted
-// with Popup), decrypts the uploaded drop file with
+// with Popup; NoTextbox leaves the page's text boxes out of the snapshot), decrypts the uploaded drop file with
 // the key of the armed function as the page would, and records every call so that tests can check that
 // no value ever travels in a tool argument and that nothing but a list, a reload and the close of the agent's login
 // tab (the hand-over after a login) touches the agent's tab. With Token set it authenticates every call as Paseo 0.21
@@ -129,6 +129,10 @@ type Fake struct {
 	TooMany bool
 	// Popup scripts the login opener; the zero value: the login form is shown (open.js answers "ready").
 	Popup Popup
+	// NoTextbox leaves the page's text boxes out of the snapshot of vaultd's tab (the search box of a closed pop-up and
+	// the login and password fields: a field with opacity 0, fields past the snapshot's cut); the page still has them
+	// for the opener and arm.js, and the drop input still shows once armed.
+	NoTextbox bool
 
 	agentGone bool // the agent's tab was closed
 	idx       int
@@ -162,6 +166,8 @@ type Fake struct {
 	OpenCfgs   []map[string]any
 	// ArmCfgs is the CFG of every arm.js call (its key k included: a test fake).
 	ArmCfgs []map[string]any
+	// ArmRefs is the ref of every arm.js call ("" for a call without one: arm.js on the top document).
+	ArmRefs []string
 }
 
 // New is a fake with a one-step login form on https://bank.example/login and a workspace in cwd.
@@ -457,7 +463,8 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
 				"rs": r.Rs, "mv": r.Mv}
 		default:
-			res = f.evaluate(fn)
+			ref, _ := args["ref"].(string)
+			res = f.evaluate(fn, ref)
 		}
 		j, _ := json.Marshal(res)
 		return map[string]any{"command": "evaluate", "browserId": id, "resultJson": string(j),
@@ -491,37 +498,44 @@ func (f *Fake) listTabs() []map[string]any {
 func (f *Fake) snapshot() string {
 	var b strings.Builder
 	b.WriteString("- document:\n")
+	if f.dropLabel != "" {
+		// arm.js inserts its drop input as the first child of the body: a snapshot cut on a long page still shows it.
+		fmt.Fprintf(&b, "  - textbox %q [ref=@e9]\n", f.dropLabel)
+	}
+	textbox := func(name, ref string) {
+		if !f.NoTextbox {
+			fmt.Fprintf(&b, "  - textbox %q [ref=%s]\n", name, ref)
+		}
+	}
 	if fm := f.form(); fm != nil {
 		if f.Popup.Closed && !f.popupOpen {
-			b.WriteString("  - textbox \"Search\" [ref=@e6]\n")
+			textbox("Search", "@e6")
 		}
 		if fm.Login {
-			b.WriteString("  - textbox \"Email\" [ref=@e1]\n")
+			textbox("Email", "@e1")
 		}
 		if fm.Password {
-			b.WriteString("  - textbox \"Password\" [ref=@e2]\n")
+			textbox("Password", "@e2")
 		}
 		b.WriteString("  - button \"Sign in\" [ref=@e3]\n")
 	} else {
 		b.WriteString("  - heading \"Welcome\" [ref=@e4]\n")
 		if f.After.Password {
-			b.WriteString("  - textbox \"Password\" [ref=@e2]\n")
+			textbox("Password", "@e2")
 		}
 		if f.After.OTP {
-			b.WriteString("  - textbox \"Code\" [ref=@e5]\n")
+			textbox("Code", "@e5")
 		}
-	}
-	if f.dropLabel != "" {
-		fmt.Fprintf(&b, "  - textbox %q [ref=@e9]\n", f.dropLabel)
 	}
 	return b.String()
 }
 
-func (f *Fake) evaluate(fn string) any {
+func (f *Fake) evaluate(fn, ref string) any {
 	cfg := cfgOf(fn)
 	switch {
 	case strings.HasPrefix(Purpose(fn), "vaultd's fill function"):
 		f.ArmCfgs = append(f.ArmCfgs, cfg)
+		f.ArmRefs = append(f.ArmRefs, ref)
 		if f.ArmAnswer != "" {
 			return f.ArmAnswer
 		}
