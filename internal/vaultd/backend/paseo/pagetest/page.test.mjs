@@ -289,6 +289,16 @@ const pages = {
     <button type="submit">Szukaj</button></form></header><form action="/submit" method="post">
     <input name="login" autocomplete="username webauthn" placeholder="login lub e-mail">
     <input name="password" type="password"><button type="submit">zaloguj się</button></form>`),
+  // v1.1.5, a long pop-up login page (the real one had about 2000 elements). Its only text field, the header search
+  // box, has opacity 0 (Paseo's snapshot leaves such elements out); a catalogue of 2100 elements follows; the one
+  // login control appends a pop-up with the login form at the end of the body, past the ~1500 nodes Paseo's snapshot
+  // shows. The page's script takes the form's submit over and sends it by XHR: a wrong password changes nothing
+  // visible (the pop-up stays open, its fields keep their values, no error text, no aria-invalid); the right one sets a
+  // cookie and reloads the page into a logged-in view (no pop-up, no login control, a "Log out" link).
+  '/long-popup': (u, req) => (/(?:^|;\s*)logged_in=1(?:;|$)/.test(req.headers.cookie || '') ?
+    page(`<header>${HIDDEN_SEARCH}<a href="#" id="logout">Log out</a></header><main>${CATALOGUE}</main>`) :
+    page(`<header>${HIDDEN_SEARCH}<div id="auth" class="login">Log in</div></header><main>${CATALOGUE}</main>
+    <script>${WATCH}${LONG_POPUP}</script>`)),
 };
 
 // v1.1.4 pages: a pop-up login site's header search form, filler text, and a watcher that records every event on the search box
@@ -308,6 +318,33 @@ const WATCH = `(() => { const s = document.querySelector('input[name=story]');
 const OPENS = (id) => `document.getElementById('${id}').addEventListener('click', () => setTimeout(() => {
   document.getElementById('modal').innerHTML = '<form method="post" action="/submit"><input name="u">' +
     '<input name="p" type="password"><button type="submit">Sign in</button></form>'; }, 300));`;
+// v1.1.5 pages: a header search form whose only field has opacity 0, a catalogue of 700 items (2100 elements), and the
+// script of '/long-popup': a click on the login control appends the pop-up at the end of the body 200 ms later; its
+// submit goes out by XHR (form-urlencoded) to /long-popup/auth, and the page keeps each answer's ok in sessionStorage.
+const HIDDEN_SEARCH = '<form id="sf" action="/search" method="get"><input name="story" style="opacity:0"' +
+  ' placeholder="What are you looking for?"><button type="submit">Search</button></form>';
+const CATALOGUE = Array.from({ length: 700 }, (_, i) =>
+  `<div class="item"><a href="#">Title ${i + 1}</a><span>${1990 + (i % 35)}</span></div>`).join('');
+const LONG_POPUP = `document.getElementById('auth').addEventListener('click', () => setTimeout(() => {
+  document.body.insertAdjacentHTML('beforeend', '<div id="popup" style="position:fixed;top:60px;left:30%;' +
+    'background:#fff;padding:16px"><form id="lf" method="post"><input name="login_name">' +
+    '<input name="login_password" type="password"><button type="submit">Log in</button></form></div>');
+  const f = document.getElementById('lf');
+  f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const x = new XMLHttpRequest();
+    x.open('POST', '/long-popup/auth');
+    x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    x.onload = () => {
+      const ok = JSON.parse(x.responseText).ok === true;
+      const a = JSON.parse(sessionStorage.getItem('answers') || '[]');
+      a.push(ok);
+      sessionStorage.setItem('answers', JSON.stringify(a));
+      if (ok) { document.cookie = 'logged_in=1; path=/long-popup'; location.reload(); }
+    };
+    x.send(new URLSearchParams(new FormData(f)).toString());
+  });
+}, 200));`;
 
 // A show-password toggle (#eye) that flips the password field's type at once.
 const TOGGLE = `document.getElementById('eye').addEventListener('click', () => {
@@ -345,7 +382,7 @@ const site = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   if (pages[u.pathname] && req.method === 'GET') {
     res.setHeader('Content-Type', 'text/html; charset=utf-8'); // the v1.1.4 pages carry Cyrillic and Polish
-    res.end(pages[u.pathname](u));
+    res.end(pages[u.pathname](u, req));
     return;
   }
   if (u.pathname === '/submit' || u.pathname === '/api/login' || (u.pathname === '/' && req.method === 'POST')) {
@@ -358,6 +395,14 @@ const site = http.createServer(async (req, res) => {
     const b = await body(req);
     got.site.push(b);
     res.end(new URLSearchParams(b).get('password') === PASSWORD ? 'ok' : 'no');
+    return;
+  }
+  if (u.pathname === '/long-popup/auth' && req.method === 'POST') {
+    const b = await body(req);
+    got.site.push(b);
+    const f = new URLSearchParams(b);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: f.get('login_password') === PASSWORD }));
     return;
   }
   if (u.pathname === '/slow-submit') {
@@ -420,15 +465,16 @@ after(async () => {
 const rand = (n) => crypto.randomBytes(n).toString('hex');
 const run = (p, src, cfg, selector) => p.evaluate(([s, c, sel]) => {
   const fn = (0, eval)(s.replace('__VAULTD_CFG__', c));
-  return sel === undefined ? fn() : fn(document.querySelector(sel));
+  return sel === undefined || sel === null ? fn() : fn(document.querySelector(sel));
 }, [src, JSON.stringify(cfg), selector]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// One round of a fill: arm on the field matched by selector, upload the encrypted drop file (the login, and the
-// password only when the arm answer says a password round, as vaultd writes it; dropPassword overrides the password
-// sent), wait for the slot to leave "armed"/"received" (the page function may wait ~2.2 s for the page and a disabled
-// button). between(p) runs after the arm and before the upload (a misled agent evaluating in vaultd's tab). Returns
-// the arm answer, the slot and whether the drop file held a password.
+// One round of a fill: arm on the field matched by selector (null: with no element, on the top document, as vaultd
+// arms when Paseo's snapshot shows no text box), upload the encrypted drop file (the login, and the password only
+// when the arm answer says a password round, as vaultd writes it; dropPassword overrides the password sent), wait for
+// the slot to leave "armed"/"received" (the page function may wait ~2.2 s for the page and a disabled button).
+// between(p, label) runs after the arm and before the upload (a misled agent evaluating in vaultd's tab; label is the
+// drop input's). Returns the arm answer, the slot and whether the drop file held a password.
 async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', between, dropPassword }) {
   const key = crypto.randomBytes(32);
   const cfg = { o: [SITE], k: key.toString('base64'), r, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
@@ -437,7 +483,7 @@ async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', 
   let slot = null;
   let dropHadPassword = false;
   if (armed === 'armed' || armed === 'armed_password') {
-    if (between) await between(p);
+    if (between) await between(p, cfg.l);
     const pass = dropPassword !== undefined ? dropPassword : (armed === 'armed_password' ? creds.p : '');
     dropHadPassword = pass !== '';
     const iv = crypto.randomBytes(12);
@@ -1369,4 +1415,102 @@ test('v1.1.4 parity: the opener and arm.js agree on every older fake page', asyn
     await parity(own, path);
     await own.close();
   }
+});
+
+// v1.1.5: a long pop-up login page whose fields Paseo's snapshot does not show (an opacity-0 search box, a pop-up past
+// the snapshot's cut at ~1500 nodes): vaultd arms with no element, and arm.js inserts its drop input first in the body.
+// between() of a round: the drop input is the body's first element child after the arm; on the long page (long true)
+// the page has more than 1500 elements and the pop-up's fields come after the first 1500 in document order.
+const dropFirst = (long) => async (p, label) => {
+  const x = await p.evaluate((l) => {
+    const all = Array.from(document.querySelectorAll('*'));
+    const f = document.body.firstElementChild;
+    return { first: !!f && f.type === 'file' && f.getAttribute('aria-label') === l, elements: all.length,
+      fields: ['login_name', 'login_password'].map((n) => all.indexOf(document.querySelector(`input[name=${n}]`))) };
+  }, label);
+  assert.ok(x.first, 'the drop input is the body\'s first element child');
+  if (long) {
+    assert.ok(x.elements > 1500, `${x.elements} elements`);
+    assert.ok(x.fields.every((i) => i > 1500), `the pop-up's fields at ${x.fields}: past the snapshot's cut`);
+  }
+};
+const REJECTED = { ...NOTHING_ASKED, pw: true, lg: true, kept: true }; // o, pw, lg, kept, rs: vaultd's rejected
+
+test('v1.1.5: a long pop-up page, wrong password: armed with no element, the drop input first, rejected, cleared', async () => {
+  const wrong = 'FAKE-wrong-FXV-0004';
+  const own = await ctx.newPage();
+  await own.goto(`${SITE}/long-popup`);
+  assert.equal(await own.evaluate(() => getComputedStyle(document.querySelector('input[name=story]')).opacity), '0',
+    'the only text field has opacity 0');
+  await parity(own, 'long pop-up, closed');
+  assert.equal(await opener(own, false), 'closed');
+  assert.equal(await opener(own, true), 'clicked');
+  assert.deepEqual(await session(own, 'clicks'), ['auth'], 'one click, on the login control');
+  assert.equal(await openerUntilReady(own), 'ready');
+  const before = got.site.length;
+  const mark = newMark();
+  const r = await vaultdRound(own, { mark, selector: null, creds: { u: LOGIN, p: wrong }, between: dropFirst(true) });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  for (let i = 0; i < 40 && (await session(own, 'answers')).length === 0; i++) await sleep(50);
+  assert.deepEqual(await session(own, 'answers'), [false], 'the site said no, by XHR (no navigation)');
+  assert.equal(got.site.length, before + 1);
+  const sent = new URLSearchParams(got.site.at(-1));
+  assert.equal(sent.get('login_name'), LOGIN);
+  assert.equal(sent.get('login_password'), wrong);
+  await sleep(700); // settle
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(await probe(own, mark), REJECTED, 'no err, otp or mv: vaultd\'s watch ends rejected');
+    await sleep(500);
+  }
+  assert.deepEqual(await values(own), [LOGIN, wrong], 'nothing visible changed: the pop-up keeps its values');
+  assert.equal(await own.locator('[aria-invalid], [role=alert]').count(), 0, 'no error shown');
+  assert.ok(await clearPage(own, mark) >= 2);
+  assert.deepEqual(await values(own), [], 'clear.js emptied both fields');
+  assert.deepEqual(await own.evaluate(() => Array.from(document.querySelectorAll('input'))
+    .map((i) => i.getAttribute('value')).filter((v) => v)), [], 'no value attribute holds a value');
+  const h = await html(own);
+  assert.ok(!h.includes(LOGIN) && !h.includes(wrong));
+  assert.deepEqual(await session(own, 'search'), [], 'no event ever reached the search box');
+  assert.deepEqual(await session(own, 'searchAtSubmit'), [''], 'the search box was empty when the login went out');
+  assert.equal(await own.inputValue('input[name=story]'), '');
+  await parity(own, 'long pop-up, open');
+  await own.close();
+});
+
+test('v1.1.5: a long pop-up page, right password: the XHR login reloads into the logged-in view, done', async () => {
+  const profile = await browser.newContext(); // a profile of its own: the login cookie never reaches the other tabs
+  const own = await profile.newPage();
+  await own.goto(`${SITE}/long-popup`);
+  assert.equal(await opener(own, false), 'closed');
+  assert.equal(await opener(own, true), 'clicked');
+  assert.equal(await openerUntilReady(own), 'ready');
+  const before = got.site.length;
+  const mark = newMark();
+  const r = await vaultdRound(own, { mark, selector: null, between: dropFirst(true) });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  assert.deepEqual(await probeUntil(own, mark, (x) => x.mv && x.rs), { ...NOTHING_ASKED, mv: true },
+    'a new document that asks nothing: vaultd\'s done');
+  assert.equal(got.site.length, before + 1);
+  const sent = new URLSearchParams(got.site.at(-1));
+  assert.equal(sent.get('login_name'), LOGIN);
+  assert.equal(sent.get('login_password'), PASSWORD);
+  assert.equal(await own.textContent('#logout'), 'Log out', 'the logged-in view');
+  assert.equal(await own.locator('#auth, #popup, input[type=password]').count(), 0, 'no login control, no pop-up');
+  await clearPage(own, mark);
+  assert.deepEqual(await values(own), []);
+  await profile.close();
+});
+
+test('v1.1.5: on an ordinary login page too the drop input is the body\'s first element child, and the fill works', async () => {
+  const own = await tab('/login');
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]', between: dropFirst(false) });
+  assert.equal(r.armed, 'armed_password');
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await own.close();
 });
