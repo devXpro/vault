@@ -6,7 +6,7 @@ id: vault
 name: Vault
 description: >-
   Lets your assistants log in to websites after you approve on your iPhone. They never see the login or the password.
-version: "1.1.4"
+version: "1.1.5"
 http:
   port: 8080
   health: /healthz

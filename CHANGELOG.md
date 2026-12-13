@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-13
+
+The module does not change (updating it is optional); update the Paseo plugin to 1.1.5 (it rebuilds `vaultd`: macOS
+asks once more for the Keychain item, click Always Allow).
+
+- **`vaultd` no longer needs a text box in Paseo's snapshot before it looks for a login pop-up.** Paseo's snapshot
+  leaves out fields with opacity 0 and is cut after about 1500 nodes, so on a long page it could show no text box at
+  all although the page had a login control: the fill ended `no_login_form` with detail `no_textbox` before the login
+  opener ran. Now, once its tab is on an allowed origin, `vaultd` waits at most 3 s for a text box and then lets the
+  login opener and the fill function decide from the page itself; when the snapshot shows no text box, the fill
+  function runs in the top document. `no_textbox` is no longer sent.
+- **The drop input comes first in the page.** The hidden file input that takes the encrypted values is now the body's
+  first element, so a snapshot cut on a long page still shows it and the upload reaches it.
+- **A slow page gets its time.** When the login opener finds no login control, or several, `vaultd` clicks nothing
+  but still watches the page for up to 6 s for a login field before it ends `no_login_form` (`no_trigger`,
+  `many_triggers`): a page that draws its form late is filled.
+- **Paseo plugin 1.1.5:** rebuilds this `vaultd`; no behaviour change of its own.
+
 ## [1.1.4] - 2026-12-13
 
 The module does not change (updating it is optional); update the Paseo plugin to 1.1.4 (it rebuilds `vaultd`: macOS
