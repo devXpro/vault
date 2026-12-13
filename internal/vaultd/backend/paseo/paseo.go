@@ -117,8 +117,11 @@ type Backend struct {
 	Home string
 
 	// Timings; New sets the protocol's, tests shorten them.
-	PageWait time.Duration // the most to wait for a login field in vaultd's tab, and then for the page to be loaded
-	Watch    time.Duration // the most to watch the page after a round (cut watchReserve before the deadline)
+	PageWait time.Duration // the most to wait for vaultd's tab on an allowed origin, and then for the page to be loaded
+	// PageGrace is how long a page on an allowed origin whose snapshot shows no text box is given before the fill goes
+	// on without one: Paseo's snapshot leaves out a field with opacity 0 and cuts a long page after ~1500 nodes.
+	PageGrace time.Duration
+	Watch     time.Duration // the most to watch the page after a round (cut watchReserve before the deadline)
 	// ResultWait is the most to wait for a round's slot to say what the page function did (it may take ~2.5 s: the
 	// value check and a disabled submit control).
 	ResultWait time.Duration
@@ -155,6 +158,7 @@ func New(base string, log *slog.Logger) (*Backend, error) {
 		},
 		log:        log,
 		PageWait:   10 * time.Second,
+		PageGrace:  3 * time.Second,
 		Watch:      15 * time.Second,
 		ResultWait: 5 * time.Second,
 		Step:       250 * time.Millisecond,
@@ -483,23 +487,32 @@ func (f *fill) open(ctx context.Context, pageURL, workspace string) (backend.Fil
 	return backend.FillResult{}, true
 }
 
-// waitPage waits for a text field in vaultd's tab on an allowed origin.
+// waitPage waits for vaultd's tab on an allowed origin. It goes on at once when the snapshot shows a text box, else
+// once the page has been on an allowed origin for PageGrace, counted from the first of the consecutive snapshots on
+// one: a field with opacity 0 or a pop-up past the snapshot's cut never shows there, and ensureForm and arm.js decide
+// from the page itself. When PageWait passed it goes on if the page is on an allowed origin, else it is wrong_site.
 func (f *fill) waitPage(ctx context.Context) (backend.FillResult, bool) {
 	until := time.Now().Add(f.b.PageWait)
+	var since time.Time // the first of the consecutive snapshots on an allowed origin; zero while off them
 	for {
 		s, err := f.snapshot(ctx)
 		if err != nil {
 			return fail(err, "snapshot"), false
 		}
-		on := origin.Allowed(s.URL, f.origins)
-		if on && len(textboxRefs(s.Snapshot)) > 0 {
+		now, on := time.Now(), origin.Allowed(s.URL, f.origins)
+		switch {
+		case on && len(textboxRefs(s.Snapshot)) > 0:
 			return backend.FillResult{}, true
+		case !on:
+			since = time.Time{} // a snapshot off the origins starts the grace again
+		case since.IsZero():
+			since = now
 		}
-		if time.Now().After(until) {
-			if !on {
-				return result(backend.WrongSite, "page_origin"), false
-			}
-			return result(backend.NoLoginForm, "no_textbox"), false
+		switch {
+		case on && (now.Sub(since) >= f.b.PageGrace || now.After(until)):
+			return backend.FillResult{}, true
+		case now.After(until):
+			return result(backend.WrongSite, "page_origin"), false
 		}
 		if !sleep(ctx, f.b.Step*2) {
 			return result(backend.Timeout, "page_wait"), false
@@ -637,7 +650,9 @@ func (f *fill) round(ctx context.Context, round int) (afterPassword bool, res ba
 	}
 	refs := textboxRefs(s.Snapshot)
 	if len(refs) == 0 {
-		return false, result(backend.NoLoginForm, "no_textbox"), false
+		// No text box in the snapshot (a field with opacity 0, fields past its cut): arm.js runs once without a ref, on
+		// the top document, and finds the fields itself.
+		refs = []string{""}
 	}
 	if len(refs) > 3 {
 		refs = refs[:3]
