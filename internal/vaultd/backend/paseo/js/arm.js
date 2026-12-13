@@ -408,7 +408,9 @@
   inp.tabIndex = -1;
   // Off-screen but with a box and no opacity 0: Paseo's snapshot gives refs only to such elements.
   inp.style.cssText = 'position:fixed;left:-10000px;top:0;width:2px;height:2px;';
-  (doc.body || doc.documentElement).appendChild(inp);
+  // First in the body: Paseo's snapshot is cut after ~1500 nodes, so an element at the end of a long page gets no ref.
+  const host = doc.body || doc.documentElement;
+  host.insertBefore(inp, host.firstChild);
   A(B.listen, inp, ['change', async () => {
     const file = inp.files && inp.files[0];
     inp.remove();
