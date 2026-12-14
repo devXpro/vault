@@ -3,7 +3,8 @@
   // the word lists of js/words.json (w) and whether it may click (c). It never sees or handles a login value: it runs
   // before vaultd uploads anything, reads no field's value and writes none. It answers one word:
   //   wrong_site  the top page is not on an allowed origin;
-  //   ready       a visible fillable password field, or a login field by the field rule below (shared with arm.js);
+  //   ready       a visible fillable password field, or a login field by the field rule below (shared with arm.js),
+  //               in the top document or else in a same-origin frame (depth <= 3);
   //   closed      not ready, and c is false;
   //   clicked     not ready, c is true, and exactly one login control was found and clicked (a pop-up login);
   //   none / many not ready, c is true, and no login control / more than one was found (nothing clicked).
@@ -13,12 +14,14 @@
   // a[href]'s path, search and hash, as words), and whose label and attributes match no stop word (stop: log out, sign
   // up, forgot password, social providers, passkeys...). Never a candidate: a div/span/li with a longer text (a page
   // wrapper), anything inside or holding a link to another origin or a submit control of a form that posts to another
-  // origin, an element that holds two separate candidate controls (a menu around two login links). Candidates that
-  // hold one another are one control; the innermost element is clicked with pointer events, as arm.js clicks a button.
+  // origin, an element that holds two separate candidate controls (a menu around two login links), an element that
+  // holds an iframe (the wrapper of an embedded login widget). Controls are looked for in the top document only.
+  // Candidates that hold one another are one control; the innermost element is clicked with pointer events, as arm.js
+  // clicks a button.
   'use strict';
   const CFG = __VAULTD_CFG__;
-  const doc = document;
-  const win = doc.defaultView;
+  let doc = document;
+  let win = doc.defaultView;
   const listed = (o) => {
     for (let i = 0; i < CFG.o.length; i++) if (CFG.o[i] === o) return true;
     return false;
@@ -51,12 +54,20 @@
   const words = (s) => String(s || '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const reads = (rx, list) => list.some((s) => s !== '' && rx.test(s));
-  // Shown on the page (a control that is disabled for now counts: the fill waits for it).
+  // Shown on the page (a control that is disabled for now counts: the fill waits for it). An ancestor below the body
+  // whose overflow is not visible and whose box has no width or height clips it to nothing (a step not opened yet).
   const shown = (f) => {
     if (!f) return false;
     const st = win.getComputedStyle(f);
     if (st.visibility === 'hidden' || st.display === 'none') return false;
-    return f.getClientRects().length > 0;
+    if (f.getClientRects().length === 0) return false;
+    for (let a = f.parentElement; a && a !== doc.body; a = a.parentElement) {
+      const s = win.getComputedStyle(a);
+      if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+      const r = a.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return false;
+    }
+    return true;
   };
   const visible = (f) => !!f && !f.disabled && !f.readOnly && shown(f);
   const textLike = (f) => {
@@ -108,8 +119,28 @@
     const sole = all.filter((f) => f.form && all.filter((g) => g.form === f.form).length === 1 && hasSubmit(f.form));
     return sole.length === 1 ? sole[0] : null;
   };
+  // The form document: the top one when the rule finds a field there, else the first same-origin frame in tree order
+  // (depth <= 3; an unreadable frame and the frames inside it skipped) where it finds one, else the top one. The rule
+  // reads doc and win: this points them at the form document and its window.
+  const toFormDoc = (root) => {
+    const seek = (w, depth) => {
+      let d = null;
+      try { d = w.document; } catch (e) { d = null; }
+      if (!d) return false; // another origin: neither it nor the frames inside it are searched
+      doc = d;
+      win = w;
+      if (findPassword() || findLogin(null)) return true;
+      for (let i = 0; depth < 3 && i < w.frames.length; i++) if (seek(w.frames[i], depth + 1)) return true;
+      return false;
+    };
+    if (!seek(root, 0)) {
+      doc = root.document;
+      win = root;
+    }
+  };
   // ---- END shared field rule ----
 
+  toFormDoc(window);
   if (!allowed()) return 'wrong_site';
   if (findPassword() || findLogin(null)) return 'ready';
   if (CFG.c !== true) return 'closed';
@@ -162,6 +193,7 @@
     if (!byText && !reads(RX.triggerAttr, attrs)) return false;
     if (reads(RX.stop, labels) || reads(RX.stop, attrs)) return false;
     if (leaves(e) || qsa(e, 'a[href], button, input').some(leaves)) return false;
+    if (qsa(e, 'iframe').length > 0) return false;
     let n = e.parentElement;
     for (; n; n = n.parentElement) if (leaves(n)) return false;
     return shown(e);
