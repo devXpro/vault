@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [1.1.6] - 2026-12-14
+
+The module does not change (updating it is optional); update the Paseo plugin to 1.1.6 (it rebuilds `vaultd`: macOS
+asks once more for the Keychain item, click Always Allow).
+
+- **`vaultd` fills a sign-in widget in a same-origin frame.** When the top document has no login field, the login
+  opener and the fill function look into frames of the same origin (depth 3 at most) and fill there; the drop input
+  still goes into the top document, where Paseo's snapshot shows it. A frame of another origin, and anything inside it,
+  is never entered: a cross-origin login frame still ends `no_login_form`. The opener no longer clicks an element that
+  holds an iframe (the widget's wrapper looked like a login control).
+- **A later step's password field kept in the page is not filled early.** A field clipped to nothing by a collapsed
+  `overflow: hidden` wrapper is not visible, for the fill and for the watch: a two-step widget gets the login first,
+  then the password once the site opens that step.
+- **"Continue" next to "Sign in with Passkey" is the button.** In a form or widget without a submit control, a button
+  labelled as a stop word (a passkey login, sign up) no longer counts as the only button.
+- **A login form the snapshot does not show is still found.** When none of the snapshot's text boxes arms (a search
+  box at the top, the form in a frame), each round runs the fill function once more without an element.
+- **Paseo plugin 1.1.6:** rebuilds this `vaultd`; no behaviour change of its own.
+
 ## [1.1.5] - 2026-12-13
 
 The module does not change (updating it is optional); update the Paseo plugin to 1.1.5 (it rebuilds `vaultd`: macOS
