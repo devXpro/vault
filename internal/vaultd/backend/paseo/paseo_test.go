@@ -1694,3 +1694,81 @@ func TestNoTextboxPopupRejected(t *testing.T) {
 	}
 	noLeak(t, f)
 }
+
+// v1.1.6, a sign-in widget in a same-origin frame: the snapshot's text boxes are not the login form's (Paseo shows no
+// element inside an iframe), so arm.js answers no_fields on every ref. Each round then runs arm.js once more without a
+// ref, which finds the form in the frame: done, and a two-step form falls back in both rounds.
+func TestArmFallbackWithoutRef(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		forms []paseotest.Form
+		refs  []string
+		got   []paseotest.Received
+	}{
+		{"one step", []paseotest.Form{{Login: true, Password: true}}, []string{"@e1", "@e2", ""},
+			[]paseotest.Received{{Login: markerLogin, Password: markerPassword}}},
+		{"two steps", []paseotest.Form{{Login: true}, {Password: true}}, []string{"@e1", "", "@e2", ""},
+			[]paseotest.Received{{Login: markerLogin}, {Login: markerLogin, Password: markerPassword}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := paseotest.New(t.TempDir())
+			defer f.Close()
+			f.ArmOnlyWithoutRef, f.Forms = true, tc.forms
+			res := fill(t, newBackend(t, f), f.Target())
+			check(t, res, backend.Done, "")
+			checkHandedOver(t, f, res)
+			if !slices.Equal(f.ArmRefs, tc.refs) {
+				t.Fatalf("arm refs %q", f.ArmRefs)
+			}
+			if !slices.Equal(f.Got, tc.got) {
+				t.Fatalf("%d rounds did not get what they fill", len(f.Got))
+			}
+			noLeak(t, f)
+		})
+	}
+}
+
+// v1.1.6: neither the snapshot's text boxes nor the call without a ref arm: no_login_form/no_fields after exactly one
+// call without a ref; nothing uploaded, vaultd's tab closed, the agent's kept.
+func TestArmFallbackNoFields(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.ArmAnswer = "no_fields"
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.NoLoginForm, "no_fields")
+	if !slices.Equal(f.ArmRefs, []string{"@e1", "@e2", ""}) {
+		t.Fatalf("arm refs %q", f.ArmRefs)
+	}
+	if len(f.Uploaded) != 0 || len(f.Got) != 0 {
+		t.Fatalf("uploaded %d, got %d", len(f.Uploaded), len(f.Got))
+	}
+	if f.Closed != 1 || f.OpenTabs() != 0 || !f.AgentTabOpen() {
+		t.Fatalf("tabs: closed %d open %d", f.Closed, f.OpenTabs())
+	}
+	noLeak(t, f)
+}
+
+// v1.1.6: wrong_site from arm.js on a text box's ref ends the round at once: no other ref, no call without one.
+func TestArmFallbackNotAfterWrongSite(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.ArmAnswer = "wrong_site"
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.WrongSite, "arm")
+	if !slices.Equal(f.ArmRefs, []string{"@e1"}) || len(f.Uploaded) != 0 {
+		t.Fatalf("arm refs %q, uploaded %d", f.ArmRefs, len(f.Uploaded))
+	}
+	noLeak(t, f)
+}
+
+// v1.1.6 regression: with no text box in the snapshot the call without a ref is the only try, never made twice, also
+// when the page arms only without a ref (two rounds: exactly one call each).
+func TestArmFallbackNoTextboxOnce(t *testing.T) {
+	f := paseotest.New(t.TempDir())
+	defer f.Close()
+	f.NoTextbox, f.ArmOnlyWithoutRef = true, true
+	f.Forms = []paseotest.Form{{Login: true}, {Password: true}}
+	check(t, fill(t, newBackend(t, f), f.Target()), backend.Done, "")
+	if !slices.Equal(f.ArmRefs, []string{"", ""}) || len(f.Got) != 2 {
+		t.Fatalf("arm refs %q, rounds %d", f.ArmRefs, len(f.Got))
+	}
+	noLeak(t, f)
+}

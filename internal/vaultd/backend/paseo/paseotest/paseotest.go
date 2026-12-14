@@ -134,6 +134,9 @@ type Fake struct {
 	// the login and password fields: a field with opacity 0, fields past the snapshot's cut); the page still has them
 	// for the opener and arm.js, and the drop input still shows once armed.
 	NoTextbox bool
+	// ArmOnlyWithoutRef makes arm.js answer "no_fields" for every text box ref and arm only when called without one
+	// (the snapshot's text box is a search box at the top, the login form is in a same-origin frame).
+	ArmOnlyWithoutRef bool
 
 	agentGone bool // the agent's tab was closed
 	idx       int
@@ -541,7 +544,7 @@ func (f *Fake) evaluate(fn, ref string) any {
 			return f.ArmAnswer
 		}
 		fm := f.form()
-		if fm == nil || !fm.Login && !fm.Password {
+		if fm == nil || !fm.Login && !fm.Password || f.ArmOnlyWithoutRef && ref != "" {
 			return "no_fields"
 		}
 		f.armed = cfg
