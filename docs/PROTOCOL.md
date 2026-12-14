@@ -1223,7 +1223,8 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    body whose overflow is not `visible` with a box clipped to nothing (width or height under 1 px: a later step's
    password field kept in the DOM inside a collapsed wrapper). **Same-origin frames (v1.1.6):** the opener and `arm.js`
    without a `ref` run the rule on the top document, and when it finds no field there, on the first same-origin frame
-   document where it does (tree order, depth ≤ 3, both origins allowed); nothing found → the top document.
+   document where it does (tree order, depth ≤ 3, both origins allowed; a frame of another origin is never entered, nor
+   the frames inside it); nothing found → the top document.
 3. **Find the fields.** `browser_snapshot` is used only to find element refs (the first text boxes; a file input has role
    `textbox` too). Snapshot lines are parsed strictly (`- <role> "<json name>" [… ref=@eN]`), so page text cannot pose
    as an element. None (a field with opacity 0, fields past the snapshot's cut): since v1.1.5 `arm.js` is evaluated
