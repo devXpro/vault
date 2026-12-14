@@ -15,6 +15,10 @@
   // password, and the login too in round 1 or when the login field is empty), "armed" for a login-only round, which
   // never fills a password field (one that appears meanwhile is left alone); its drop file carries no password.
   //
+  // The form document is el's; without el, the top document when the field rule finds a field there, else the first
+  // same-origin frame (depth <= 3) where it does. The drop input always goes first in the top document's body (Paseo's
+  // snapshot shows nothing inside a frame); the builtins and the checks below come from the form document's window.
+  //
   // Each field is filled by imitating a Cmd+V paste the way a password manager pastes a value: pointer MouseEvents into
   // the field, focus, the Meta/v key chord, the whole value through the native setter, a paste ClipboardEvent and an
   // "insertFromPaste" input event, change, blur, with short random pauses between (a real bank bounced the old inline
@@ -23,8 +27,116 @@
   // page through the native setter and the paste/input events, as any real paste does (docs/THREATS.md 4.2).
   'use strict';
   const CFG = __VAULTD_CFG__;
-  const doc = el && el.ownerDocument ? el.ownerDocument : document;
-  const win = doc.defaultView;
+  let doc = el && el.ownerDocument ? el.ownerDocument : document;
+  let win = doc.defaultView;
+  // ---- BEGIN shared field rule (identical in arm.js and open.js; docs/PROTOCOL.md §9.6) ----
+  // The word lists (CFG.w, js/words.json) are regex sources compiled with flags "iu"; a missing one never matches.
+  // Field texts are compared as words: camelCase split, lower case, every run of non-letters/digits one space.
+  // A search field (type=search, role=search, inside role=search or a form whose own attributes read as search, or
+  // whose name/id/placeholder/aria-label reads as search) is never a login field and never filled.
+  // findLogin(pw), among visible, enabled, writable, text-like fields that are not search fields:
+  //   1. autocomplete "username", then type=email;
+  //   2. with a visible password field pw: the last such field before it in pw's form;
+  //   3. without one: a field whose name/id/placeholder/aria-label/label text reads as a login (loginField), or whose
+  //      autocomplete names email/tel, or type=tel;
+  //   4. without one and none of the above: the only such field of a form with a visible submit control; else none.
+  const RX = {};
+  ['triggerText', 'triggerAttr', 'stop', 'loginField', 'searchField'].forEach((k) => {
+    const src = CFG.w && typeof CFG.w[k] === 'string' ? CFG.w[k] : '(?!)';
+    RX[k] = new RegExp(src, 'iu');
+  });
+  const getA = (e, n) => win.Element.prototype.getAttribute.call(e, n);
+  const qsa = (e, s) => Array.from(win.Element.prototype.querySelectorAll.call(e, s));
+  const words = (s) => String(s || '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const reads = (rx, list) => list.some((s) => s !== '' && rx.test(s));
+  // Shown on the page (a control that is disabled for now counts: the fill waits for it). An ancestor below the body
+  // whose overflow is not visible and whose box has no width or height clips it to nothing (a step not opened yet).
+  const shown = (f) => {
+    if (!f) return false;
+    const st = win.getComputedStyle(f);
+    if (st.visibility === 'hidden' || st.display === 'none') return false;
+    if (f.getClientRects().length === 0) return false;
+    for (let a = f.parentElement; a && a !== doc.body; a = a.parentElement) {
+      const s = win.getComputedStyle(a);
+      if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+      const r = a.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return false;
+    }
+    return true;
+  };
+  const visible = (f) => !!f && !f.disabled && !f.readOnly && shown(f);
+  const textLike = (f) => {
+    const t = (getA(f, 'type') || 'text').toLowerCase();
+    return t === 'text' || t === 'email' || t === 'tel' || t === '';
+  };
+  const ownWords = (f) => ['name', 'id', 'placeholder', 'aria-label'].map((n) => words(getA(f, n)));
+  const formWords = (form) => {
+    const out = ['id', 'class', 'name', 'role', 'action'].map((n) => words(getA(form, n)));
+    (win.Element.prototype.getAttributeNames.call(form) || []).forEach((n) => {
+      if (n.startsWith('data-')) out.push(words(getA(form, n)));
+    });
+    return out;
+  };
+  const isSearch = (f) => {
+    if ((getA(f, 'type') || '').toLowerCase() === 'search') return true;
+    if ((getA(f, 'role') || '').toLowerCase() === 'search' || f.closest('[role="search"]')) return true;
+    if (f.form && reads(RX.searchField, formWords(f.form))) return true;
+    return reads(RX.searchField, ownWords(f));
+  };
+  const labelWords = (f) => {
+    const out = ownWords(f);
+    Array.from(f.labels || []).forEach((l) => out.push(words(l.textContent)));
+    (getA(f, 'aria-labelledby') || '').split(/\s+/).forEach((id) => {
+      const l = id ? doc.getElementById(id) : null;
+      if (l) out.push(words(l.textContent));
+    });
+    return out;
+  };
+  const tokens = (f) => (getA(f, 'autocomplete') || '').toLowerCase().split(/\s+/);
+  const hasSubmit = (form) => qsa(form,
+    'button[type="submit"], input[type="submit"], input[type="image"], button:not([type])').some(shown);
+  const findPassword = () =>
+    Array.from(doc.querySelectorAll('input[type="password"]')).find(visible) || null;
+  const findLogin = (pw) => {
+    const all = Array.from(doc.querySelectorAll('input')).filter((f) => visible(f) && textLike(f) && !isSearch(f));
+    const byAuto = all.find((f) => tokens(f).includes('username'));
+    if (byAuto) return byAuto;
+    const byType = all.find((f) => (getA(f, 'type') || '').toLowerCase() === 'email');
+    if (byType) return byType;
+    if (pw) {
+      const before = all.filter((f) => f.form === pw.form &&
+        (f.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
+      return before.length ? before[before.length - 1] : null;
+    }
+    const byWords = all.find((f) => (getA(f, 'type') || '').toLowerCase() === 'tel' ||
+      tokens(f).some((t) => t === 'email' || t.startsWith('tel')) || reads(RX.loginField, labelWords(f)));
+    if (byWords) return byWords;
+    const sole = all.filter((f) => f.form && all.filter((g) => g.form === f.form).length === 1 && hasSubmit(f.form));
+    return sole.length === 1 ? sole[0] : null;
+  };
+  // The form document: the top one when the rule finds a field there, else the first same-origin frame in tree order
+  // (depth <= 3, a frame whose document is unreadable skipped) where it finds one, else the top one. The rule reads
+  // doc and win: this points them at the form document and its window.
+  const toFormDoc = (root) => {
+    const seek = (w, depth) => {
+      let d = null;
+      try { d = w.document; } catch (e) { d = null; }
+      if (d) {
+        doc = d;
+        win = w;
+        if (findPassword() || findLogin(null)) return true;
+      }
+      for (let i = 0; depth < 3 && i < w.frames.length; i++) if (seek(w.frames[i], depth + 1)) return true;
+      return false;
+    };
+    if (!seek(root, 0)) {
+      doc = root.document;
+      win = root;
+    }
+  };
+  // ---- END shared field rule ----
+  if (!el) toFormDoc(window);
   const A = win.Reflect.apply;
   const gopd = win.Object.getOwnPropertyDescriptor;
   const fnText = win.Function.prototype.toString;
@@ -169,85 +281,6 @@
   const getV = (f) => A(B.getValue, f, []);
   const setV = (f, v) => A(B.setValue, f, [v]);
   const attr = (f, name) => A(B.hasAttr, f, [name]);
-  // ---- BEGIN shared field rule (identical in arm.js and open.js; docs/PROTOCOL.md §9.6) ----
-  // The word lists (CFG.w, js/words.json) are regex sources compiled with flags "iu"; a missing one never matches.
-  // Field texts are compared as words: camelCase split, lower case, every run of non-letters/digits one space.
-  // A search field (type=search, role=search, inside role=search or a form whose own attributes read as search, or
-  // whose name/id/placeholder/aria-label reads as search) is never a login field and never filled.
-  // findLogin(pw), among visible, enabled, writable, text-like fields that are not search fields:
-  //   1. autocomplete "username", then type=email;
-  //   2. with a visible password field pw: the last such field before it in pw's form;
-  //   3. without one: a field whose name/id/placeholder/aria-label/label text reads as a login (loginField), or whose
-  //      autocomplete names email/tel, or type=tel;
-  //   4. without one and none of the above: the only such field of a form with a visible submit control; else none.
-  const RX = {};
-  ['triggerText', 'triggerAttr', 'stop', 'loginField', 'searchField'].forEach((k) => {
-    const src = CFG.w && typeof CFG.w[k] === 'string' ? CFG.w[k] : '(?!)';
-    RX[k] = new RegExp(src, 'iu');
-  });
-  const getA = (e, n) => win.Element.prototype.getAttribute.call(e, n);
-  const qsa = (e, s) => Array.from(win.Element.prototype.querySelectorAll.call(e, s));
-  const words = (s) => String(s || '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const reads = (rx, list) => list.some((s) => s !== '' && rx.test(s));
-  // Shown on the page (a control that is disabled for now counts: the fill waits for it).
-  const shown = (f) => {
-    if (!f) return false;
-    const st = win.getComputedStyle(f);
-    if (st.visibility === 'hidden' || st.display === 'none') return false;
-    return f.getClientRects().length > 0;
-  };
-  const visible = (f) => !!f && !f.disabled && !f.readOnly && shown(f);
-  const textLike = (f) => {
-    const t = (getA(f, 'type') || 'text').toLowerCase();
-    return t === 'text' || t === 'email' || t === 'tel' || t === '';
-  };
-  const ownWords = (f) => ['name', 'id', 'placeholder', 'aria-label'].map((n) => words(getA(f, n)));
-  const formWords = (form) => {
-    const out = ['id', 'class', 'name', 'role', 'action'].map((n) => words(getA(form, n)));
-    (win.Element.prototype.getAttributeNames.call(form) || []).forEach((n) => {
-      if (n.startsWith('data-')) out.push(words(getA(form, n)));
-    });
-    return out;
-  };
-  const isSearch = (f) => {
-    if ((getA(f, 'type') || '').toLowerCase() === 'search') return true;
-    if ((getA(f, 'role') || '').toLowerCase() === 'search' || f.closest('[role="search"]')) return true;
-    if (f.form && reads(RX.searchField, formWords(f.form))) return true;
-    return reads(RX.searchField, ownWords(f));
-  };
-  const labelWords = (f) => {
-    const out = ownWords(f);
-    Array.from(f.labels || []).forEach((l) => out.push(words(l.textContent)));
-    (getA(f, 'aria-labelledby') || '').split(/\s+/).forEach((id) => {
-      const l = id ? doc.getElementById(id) : null;
-      if (l) out.push(words(l.textContent));
-    });
-    return out;
-  };
-  const tokens = (f) => (getA(f, 'autocomplete') || '').toLowerCase().split(/\s+/);
-  const hasSubmit = (form) => qsa(form,
-    'button[type="submit"], input[type="submit"], input[type="image"], button:not([type])').some(shown);
-  const findPassword = () =>
-    Array.from(doc.querySelectorAll('input[type="password"]')).find(visible) || null;
-  const findLogin = (pw) => {
-    const all = Array.from(doc.querySelectorAll('input')).filter((f) => visible(f) && textLike(f) && !isSearch(f));
-    const byAuto = all.find((f) => tokens(f).includes('username'));
-    if (byAuto) return byAuto;
-    const byType = all.find((f) => (getA(f, 'type') || '').toLowerCase() === 'email');
-    if (byType) return byType;
-    if (pw) {
-      const before = all.filter((f) => f.form === pw.form &&
-        (f.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
-      return before.length ? before[before.length - 1] : null;
-    }
-    const byWords = all.find((f) => (getA(f, 'type') || '').toLowerCase() === 'tel' ||
-      tokens(f).some((t) => t === 'email' || t.startsWith('tel')) || reads(RX.loginField, labelWords(f)));
-    if (byWords) return byWords;
-    const sole = all.filter((f) => f.form && all.filter((g) => g.form === f.form).length === 1 && hasSubmit(f.form));
-    return sole.length === 1 ? sole[0] : null;
-  };
-  // ---- END shared field rule ----
   const enabled = (b) => !b.disabled && (b.getAttribute('aria-disabled') || '').toLowerCase() !== 'true';
   const isPassword = (f) => (f.getAttribute('type') || '').toLowerCase() === 'password';
   // A control that belongs to a filled field rather than to the form, so that clicking it sends nothing (a
@@ -274,16 +307,19 @@
   //   3. a form with neither: no control (the form is sent with requestSubmit);
   //   4. no form: within the nearest 5 ancestors, the nearest shown submit control; else the nearest ancestor with
   //      exactly one shown button; adornments never count.
+  // In 2 and 4's second search, a button whose own label (text, aria-label) reads as a stop word (sign up, passkey...)
+  // never counts.
   const pick = (list) => list.find((b) => shown(b) && enabled(b)) || list.find(shown) || null;
   const submitter = (f, fields) => {
     const ok = (b) => !adornment(b, fields);
+    const go = (b) => ok(b) && !reads(RX.stop, [words(b.textContent), words(b.getAttribute('aria-label'))]);
     if (f.form) {
       const subs = Array.from(f.form.querySelectorAll(
         'button[type="submit"], input[type="submit"], input[type="image"], button:not([type])'));
       const b = pick(subs.filter(ok)) || pick(subs);
       if (b) return { form: f.form, button: b, kind: 1 };
       const btns = Array.from(f.form.querySelectorAll(
-        'button:not([type="reset"]), input[type="button"], [role="button"]')).filter((x) => shown(x) && ok(x));
+        'button:not([type="reset"]), input[type="button"], [role="button"]')).filter((x) => shown(x) && go(x));
       if (btns.length === 1) return { form: f.form, button: btns[0], kind: 2 };
       return { form: f.form, button: null, kind: 3 };
     }
@@ -294,7 +330,7 @@
     }
     n = f.parentElement;
     for (let i = 0; n && i < 5; i++, n = n.parentElement) {
-      const btns = Array.from(n.querySelectorAll('button')).filter((b) => shown(b) && ok(b));
+      const btns = Array.from(n.querySelectorAll('button')).filter((b) => shown(b) && go(b));
       if (btns.length === 1) return { form: null, button: btns[0], kind: 4 };
       if (btns.length > 1) break;
     }
@@ -402,14 +438,15 @@
   if (!pw0 && !login0) return 'no_fields';
   const pwRound = !!pw0;
 
-  const inp = doc.createElement('input');
+  const topDoc = win.top.document; // readable: allowed() required a same-origin top
+  const inp = topDoc.createElement('input');
   inp.type = 'file';
   A(B.setAttr, inp, ['aria-label', CFG.l]);
   inp.tabIndex = -1;
   // Off-screen but with a box and no opacity 0: Paseo's snapshot gives refs only to such elements.
   inp.style.cssText = 'position:fixed;left:-10000px;top:0;width:2px;height:2px;';
   // First in the body: Paseo's snapshot is cut after ~1500 nodes, so an element at the end of a long page gets no ref.
-  const host = doc.body || doc.documentElement;
+  const host = topDoc.body || topDoc.documentElement;
   host.insertBefore(inp, host.firstChild);
   A(B.listen, inp, ['change', async () => {
     const file = inp.files && inp.files[0];

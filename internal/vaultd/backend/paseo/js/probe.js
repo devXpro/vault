@@ -20,11 +20,20 @@
       out.mv = typeof at !== 'string' || at !== window.location.href;
     } catch (e) { out.mv = false; }
   }
+  // As the field rule's shown(): an ancestor below the body whose overflow is not visible and whose box has no width or
+  // height clips the field to nothing (a step not opened yet).
   const visible = (w, f) => {
     if (!f || f.disabled) return false;
     const st = w.getComputedStyle(f);
     if (st.visibility === 'hidden' || st.display === 'none') return false;
-    return f.getClientRects().length > 0;
+    if (f.getClientRects().length === 0) return false;
+    for (let a = f.parentElement; a && a !== w.document.body; a = a.parentElement) {
+      const s = w.getComputedStyle(a);
+      if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+      const r = a.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return false;
+    }
+    return true;
   };
   const scan = (w, depth) => {
     let doc;
