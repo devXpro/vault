@@ -653,14 +653,13 @@ func (f *fill) round(ctx context.Context, round int) (afterPassword bool, res ba
 		return false, result(backend.WrongSite, "page_origin"), false
 	}
 	refs := textboxRefs(s.Snapshot)
-	if len(refs) == 0 {
-		// No text box in the snapshot (a field with opacity 0, fields past its cut): arm.js runs once without a ref, on
-		// the top document, and finds the fields itself.
-		refs = []string{""}
-	}
 	if len(refs) > 3 {
 		refs = refs[:3]
 	}
+	// Last, arm.js runs once without a ref and finds the form itself (the top document first, then same-origin
+	// frames): the only try when the snapshot shows no text box (a field with opacity 0, fields past its cut), the
+	// fallback when none of the text boxes armed (a search box at the top, the login form in a frame).
+	refs = append(refs, "")
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return false, result(backend.BackendUnavailable, "rand"), false
