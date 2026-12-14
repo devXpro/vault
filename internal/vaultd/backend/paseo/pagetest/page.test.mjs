@@ -299,6 +299,33 @@ const pages = {
     page(`<header>${HIDDEN_SEARCH}<a href="#" id="logout">Log out</a></header><main>${CATALOGUE}</main>`) :
     page(`<header>${HIDDEN_SEARCH}<div id="auth" class="login">Log in</div></header><main>${CATALOGUE}</main>
     <script>${WATCH}${LONG_POPUP}</script>`)),
+  // v1.1.6, a widget login: the top page has no field of its own; the sign-in widget lives in a same-origin frame
+  // ('/widget/signin'), held by a wrapper whose id reads as a login control. With ?empty=1 the frame shows no field.
+  '/widget': (u) => page(`<header><nav>${WIDGET_LINKS(['Store', 'Products', 'Support', 'About'])}</nav></header>
+    <main><h1>Your account</h1><div id="auth-container"><iframe src="/widget/signin${u.search}" title="Sign in"
+    style="width:480px;height:360px;border:0"></iframe></div></main>
+    <footer><p>Copyright Example Inc.</p>${WIDGET_LINKS(['Privacy Policy', 'Terms of Use', 'Sales and Refunds',
+      'Legal', 'Site Map', 'Contact', 'Careers', 'News', 'Investors', 'Events', 'Accessibility', 'Help'])}</footer>`),
+  '/widget/signin': (u) => page(u.searchParams.get('empty') ? '<div class="widget"><p>Loading</p></div>' :
+    `<div class="widget"><h2>Sign in</h2><div class="fields"><input id="account_name" autocomplete="username webauthn">
+    <div class="password" aria-hidden="true"><div class="cell" style="height:0;overflow:hidden"><input id="password"
+    type="password" autocomplete="current-password" tabindex="-1"></div></div></div>
+    <div class="buttons"><button id="sign-in">Continue</button><button id="passkey">Sign in with Passkey</button></div>
+    </div><script>${WIDGET_SCRIPT}</script>`),
+  // v1.1.6: a top-level login whose password field sits in a zero-height overflow-hidden wrapper (?open=1: opened).
+  '/clipped': (u) => page(`<form action="/submit" method="post"><input name="u" autocomplete="username">
+    <div style="${u.searchParams.get('open') ? '' : 'height:0;'}overflow:hidden"><input name="p" type="password"></div>
+    <button type="submit">Next</button></form>`),
+  // v1.1.6: a form without a submit control whose only buttons are "Next" (logs in with fetch) and "Sign up"; clicks
+  // on buttons are logged in sessionStorage.
+  '/next-signup': () => page(`<div id="app"><form id="f"><input name="u" autocomplete="username">
+    <button type="button" id="next">Next</button><button type="button" id="signup">Sign up</button></form></div><script>
+    document.addEventListener('click', (e) => { if (e.target.tagName !== 'BUTTON') return;
+      const a = JSON.parse(sessionStorage.getItem('clicks') || '[]');
+      a.push(e.target.id); sessionStorage.setItem('clicks', JSON.stringify(a)); }, true);
+    document.getElementById('next').addEventListener('click', async () => { const f = document.getElementById('f');
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      f.style.display = 'none'; });</script>`),
 };
 
 // v1.1.4 pages: a pop-up login site's header search form, filler text, and a watcher that records every event on the search box
@@ -346,6 +373,49 @@ const LONG_POPUP = `document.getElementById('auth').addEventListener('click', ()
   });
 }, 200));`;
 
+// v1.1.6 pages: a widget login's links, and the script of its frame ('/widget/signin', no <form>). Every click on a
+// button is logged in sessionStorage ("widget", shared with the top page). "Continue" with an account posts it
+// (form-urlencoded) to /widget/api/account, then opens the password step (the wrapper gets its height, aria-hidden
+// goes), relabels itself "Sign In" and hides the passkey button. "Sign In" posts the account and the password to
+// /widget/api/signin: a wrong password is emptied, both fields get aria-invalid and an alert shows; the right one
+// replaces the frame's content with a code step of six one-digit boxes. The passkey button must never be clicked.
+const WIDGET_LINKS = (names) => `<ul>${names.map((n) => `<li><a href="#">${n}</a></li>`).join('')}</ul>`;
+const WIDGET_SCRIPT = `
+  const log = (v) => { const a = JSON.parse(sessionStorage.getItem('widget') || '[]'); a.push(v);
+    sessionStorage.setItem('widget', JSON.stringify(a)); };
+  const account = document.getElementById('account_name');
+  const password = document.getElementById('password');
+  const go = document.getElementById('sign-in');
+  const passkey = document.getElementById('passkey');
+  const post = (path, o) => fetch(path, { method: 'POST', body: new URLSearchParams(o) });
+  let step = 1;
+  passkey.addEventListener('click', () => log('passkey'));
+  go.addEventListener('click', async () => {
+    log(go.textContent);
+    if (step === 1) {
+      if (!account.value) return;
+      await post('/widget/api/account', { account: account.value });
+      const box = document.querySelector('.password');
+      box.removeAttribute('aria-hidden');
+      box.firstElementChild.style.height = 'auto';
+      go.textContent = 'Sign In';
+      passkey.style.display = 'none';
+      step = 2;
+      return;
+    }
+    const r = await post('/widget/api/signin', { account: account.value, password: password.value });
+    if ((await r.text()) === 'ok') {
+      document.body.innerHTML = '<p>Enter the verification code</p><div id="code">' +
+        '<input type="tel" maxlength="1" inputmode="numeric">'.repeat(6) + '</div>';
+      return;
+    }
+    password.value = '';
+    account.setAttribute('aria-invalid', 'true');
+    password.setAttribute('aria-invalid', 'true');
+    document.querySelector('.widget').insertAdjacentHTML('beforeend',
+      '<p role="alert">Check the account information you entered and try again.</p>');
+  });`;
+
 // A show-password toggle (#eye) that flips the password field's type at once.
 const TOGGLE = `document.getElementById('eye').addEventListener('click', () => {
   const p = document.querySelector('input[name=p]'); p.type = p.type === 'password' ? 'text' : 'password'; });`;
@@ -391,7 +461,8 @@ const site = http.createServer(async (req, res) => {
     res.end(page('<p>Welcome</p>'));
     return;
   }
-  if (u.pathname === '/api/bank/login' || u.pathname === '/api/bank/password') {
+  if (u.pathname === '/api/bank/login' || u.pathname === '/api/bank/password' ||
+    (u.pathname.startsWith('/widget/api/') && req.method === 'POST')) {
     const b = await body(req);
     got.site.push(b);
     res.end(new URLSearchParams(b).get('password') === PASSWORD ? 'ok' : 'no');
@@ -1229,10 +1300,12 @@ async function openerUntilReady(p, ms = 3000) {
   return last;
 }
 // The opener's readiness and arm.js's field rule agree: "ready" iff arm finds a field (it answers no_fields otherwise).
-async function parity(p, where) {
+// arm.js runs on selector's element (null: with no element, as vaultd arms when it has no ref; it may then pick a
+// same-origin frame, as the opener does).
+async function parity(p, where, selector = 'body') {
   const ready = (await opener(p, false)) === 'ready';
   const armed = await run(p, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r: 1,
-    s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, 'body');
+    s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, selector);
   assert.equal(ready, armed !== 'no_fields', `${where}: opener ready=${ready}, arm ${armed}`);
 }
 
@@ -1512,5 +1585,113 @@ test('v1.1.5: on an ordinary login page too the drop input is the body\'s first 
   await own.waitForURL('**/submit');
   assert.equal(got.site.length, before + 1);
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await own.close();
+});
+
+// v1.1.6: a widget login (a sign-in widget in a same-origin frame): the top page has no field; the frame has no
+// <form>, a password field clipped to nothing until its step opens, and two buttons ("Continue", a passkey button).
+const widgetFrame = (p) => p.frame({ url: /\/widget\/signin/ });
+const widgetClicks = (p) => session(p, 'widget');
+// The arm's between(): the drop input is the TOP body's first element child, and the probe sees no password field.
+const widgetBetween = (mark) => async (p, label) => {
+  await dropFirst(false)(p, label);
+  assert.equal((await probe(p, mark)).pw, false, 'the password step is not open: no visible password field');
+};
+// Round 1 (no element): the account only; the site gets it and opens the password step.
+async function widgetRound1(own, mark, creds) {
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark, selector: null, creds, between: widgetBetween(mark) });
+  assert.equal(r.armed, 'armed', 'login only: the clipped password field is not visible');
+  assert.equal(r.dropHadPassword, false);
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: false, d: '' });
+  for (let i = 0; i < 40 && got.site.length === before; i++) await sleep(50);
+  assert.equal(got.site.length, before + 1);
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(got.site.at(-1))), { account: creds.u },
+    'the site got the account and no password');
+  const p = await probeUntil(own, mark, (x) => x.pw);
+  assert.deepEqual(p, { ...NOTHING_ASKED, pw: true, lg: true, kept: true }, 'the password step opened');
+  assert.deepEqual(await widgetClicks(own), ['Continue']);
+}
+
+test('v1.1.6: a widget login: the opener says ready on the frame\'s field; an empty frame: none, the wrapper never clicked', async () => {
+  const own = await tab('/widget');
+  assert.equal(await own.locator('input').count(), 0, 'the top page has no field of its own');
+  assert.equal(await opener(own, false), 'ready');
+  assert.equal(await opener(own, true), 'ready', 'nothing to click');
+  await parity(own, 'widget, account step', null);
+  assert.deepEqual(await widgetClicks(own), []);
+  await own.close();
+  const empty = await tab('/widget?empty=1');
+  assert.equal(await opener(empty, false), 'closed');
+  assert.equal(await opener(empty, true), 'none', 'the wrapper holding the iframe is no login control');
+  await parity(empty, 'widget, empty frame', null);
+  await empty.close();
+});
+
+test('v1.1.6: a widget login, wrong password: round 1 the account, round 2 the password, rejected, cleared', async () => {
+  const wrong = 'FAKE-wrong-FXV-0006';
+  const creds = { u: LOGIN, p: wrong };
+  const own = await tab('/widget');
+  const mark = newMark();
+  await widgetRound1(own, mark, creds);
+  await parity(own, 'widget, password step', null);
+  const before = got.site.length;
+  const r2 = await vaultdRound(own, { mark, r: 2, selector: null, creds });
+  assert.equal(r2.armed, 'armed_password');
+  assert.deepEqual(r2.slot, { s: 'submitted', l: false, p: true, d: '' }, 'the account is not filled again');
+  for (let i = 0; i < 40 && got.site.length === before; i++) await sleep(50);
+  assert.equal(got.site.length, before + 1);
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(got.site.at(-1))), { account: LOGIN, password: wrong });
+  const p = await probeUntil(own, mark, (x) => x.err);
+  assert.deepEqual(p, { ...REJECTED, err: true }, 'o, pw, lg, err, kept: vaultd\'s rejected/password_error');
+  assert.deepEqual(await widgetClicks(own), ['Continue', 'Sign In'], 'the passkey button was never clicked');
+  assert.ok(await clearPage(own, mark) >= 1);
+  assert.deepEqual(await values(own), [], 'clear.js emptied both frame fields');
+  const frame = widgetFrame(own);
+  assert.deepEqual(await frame.evaluate(() => Array.from(document.querySelectorAll('input'))
+    .map((i) => i.getAttribute('value')).filter((v) => v !== null)), [], 'no value attribute');
+  const h = await frame.content();
+  assert.ok(!h.includes(LOGIN) && !h.includes(wrong));
+  await own.close();
+});
+
+test('v1.1.6: a widget login, right password: the code step in the frame reads otp', async () => {
+  const own = await tab('/widget');
+  const mark = newMark();
+  await widgetRound1(own, mark, CREDS);
+  const r2 = await vaultdRound(own, { mark, r: 2, selector: null });
+  assert.equal(r2.armed, 'armed_password');
+  assert.deepEqual(r2.slot, { s: 'submitted', l: false, p: true, d: '' });
+  const p = await probeUntil(own, mark, (x) => x.otp);
+  assert.deepEqual(p, { ...NOTHING_ASKED, otp: true }, 'a code step: vaultd\'s needs_code');
+  assert.equal(new URLSearchParams(got.site.at(-1)).get('password'), PASSWORD);
+  assert.deepEqual(await widgetClicks(own), ['Continue', 'Sign In']);
+  await clearPage(own, mark);
+  assert.deepEqual(await values(own), []);
+  await own.close();
+});
+
+test('v1.1.6: a password field clipped to nothing by an overflow-hidden wrapper is not visible (no frame needed)', async () => {
+  const arm = (p) => run(p, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r: 1,
+    s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, 'input[name=u]');
+  for (const [where, want] of [['/clipped', 'armed'], ['/clipped?open=1', 'armed_password']]) {
+    const own = await tab(where);
+    await parity(own, where);
+    assert.equal(await arm(own), want, where);
+    await own.close();
+  }
+});
+
+test('v1.1.6: a form without a submit control, buttons "Next" and "Sign up": the fill clicks "Next"', async () => {
+  const own = await tab('/next-signup');
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(r.armed, 'armed');
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: false, d: '' });
+  assert.deepEqual(await session(own, 'clicks'), ['next']);
+  for (let i = 0; i < 40 && got.site.length === before; i++) await sleep(50);
+  assert.equal(got.site.length, before + 1);
+  assert.equal(new URLSearchParams(got.site.at(-1)).get('u'), LOGIN);
+  assert.equal(new URL(own.url()).pathname, '/next-signup', 'no native submission');
   await own.close();
 });
