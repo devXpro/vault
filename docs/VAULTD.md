@@ -163,6 +163,14 @@ does not show (a field with opacity 0, a pop-up appended past the snapshot's cut
 the same: `arm.js` then runs without an element, on the top document, and inserts its drop input as the first child of
 the body, where the snapshot still shows it.
 
+**Sign-in widgets in a same-origin frame (v1.1.6).** When the top document has no login field, `open.js` and `arm.js`
+look into same-origin frames (depth ≤ 3) and fill there; the drop input still goes into the top document's body. When
+none of the snapshot's text boxes arms (a search box at the top, the form in a frame), each round runs `arm.js` once
+more without an element. A field clipped to nothing by a collapsed `overflow: hidden` wrapper (a later step's password
+field kept in the DOM) is not visible, for the fill and the watch alike; a button labelled as a stop word ("Sign in with
+Passkey") never counts as the form's only button, and the opener never clicks an element holding an iframe. A login
+form in a cross-origin frame is still out of reach: `no_login_form`.
+
 **Paseo 0.21 and its local credential (v1.1.2).** Paseo 0.21 answers `401` to every call of its agent endpoint that does
 not authenticate; until 0.20.3 a local process could act as an agent by naming it. Before each fill `vaultd` reads
 Paseo's local credential, `<--paseo-home>/local-credential` (a regular file of this user, not a link, with one link, at

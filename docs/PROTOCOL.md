@@ -1192,7 +1192,8 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
      `div`/`span`/`li` elements for those whose own label (text, `aria-label`, `title`, `value`; at most 40 characters)
      matches `triggerText` or whose code attributes (`id`, `class`, `name`, `data-*`, `aria-controls`, a link's path
      and query) match `triggerAttr`, and which match `stop` in neither (log out, sign up, forgotten password, social
-     and passkey logins); a link to another origin is never one. Candidates that contain one another are one group.
+     and passkey logins); a link to another origin is never one, nor (v1.1.6) an element holding an `iframe` (the
+     wrapper of an embedded sign-in widget). Candidates that contain one another are one group.
      **Exactly one group**: it clicks its innermost element with pointer events (`clicked`); none: `none` →
      `no_login_form`, detail `no_trigger`; several: `many` → `no_login_form`, detail `many_triggers` (nothing clicked).
      Since v1.1.5 `vaultd` ends with `no_trigger` or `many_triggers` only after the polls below found no login field
@@ -1218,15 +1219,25 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    in the same form; without one, a field whose name, id, placeholder, `aria-label` or label text matches `loginField`
    (or `autocomplete` `email`/`tel`, or `type=tel`), else the only such field of a form with a visible submit control
    (a one-field step such as a bank's customer number); else none.
+   *Visible* (v1.1.6, also for `probe.js`): a computed style that shows it, a client rect, and no ancestor below the
+   body whose overflow is not `visible` with a box clipped to nothing (width or height under 1 px: a later step's
+   password field kept in the DOM inside a collapsed wrapper). **Same-origin frames (v1.1.6):** the opener and `arm.js`
+   without a `ref` run the rule on the top document, and when it finds no field there, on the first same-origin frame
+   document where it does (tree order, depth ≤ 3, both origins allowed); nothing found → the top document.
 3. **Find the fields.** `browser_snapshot` is used only to find element refs (the first text boxes; a file input has role
    `textbox` too). Snapshot lines are parsed strictly (`- <role> "<json name>" [… ref=@eN]`), so page text cannot pose
    as an element. None (a field with opacity 0, fields past the snapshot's cut): since v1.1.5 `arm.js` is evaluated
    once without a `ref` and works on the top document, where it finds the fields itself (before, `no_login_form`,
-   detail `no_textbox`).
+   detail `no_textbox`). With text boxes, `arm.js` gets at most the first 3 refs in turn; since v1.1.6, when none arms
+   (each answers `no_fields` or fails without ending the fill), it is evaluated once more without a `ref` (a search box
+   at the top, the login form in a same-origin frame that the snapshot does not show) before the round ends
+   `no_login_form`/`no_fields`. `wrong_site` and `tampered` end the round at once; never more than one call without a
+   `ref` per round.
 4. **Arm.** `browser_evaluate` with `ref` = that field (or without one, step 3) and the function `arm.js` into which
    `vaultd` writes the allowed origins, a fresh 256-bit AES-GCM key (base64), the round (`1` or `2`), a random slot
    name, a random label `vault-drop-<hex>` (so a page cannot plant a decoy input) and a random mark attribute
-   `data-vd-<hex>` (one per fill). The function, in the field's document (the top document without a `ref`): checks
+   `data-vd-<hex>` (one per fill). The function, in the field's document (without a `ref`, the form document of the
+   field rule's frame search, step 2): checks
    `document.location.origin` and `top.location.origin` (refuses when the top is unreadable) against the origins →
    else returns `wrong_site`; takes the builtins it will use
    (`crypto.subtle.importKey`/`decrypt`, `JSON.parse`, `TextDecoder`, `atob`, `URL`, `Event`, `KeyboardEvent`,
@@ -1235,7 +1246,8 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    `getAttributeNames`) before any value exists and refuses with `tampered` (`backend_unavailable`, detail
    `page_builtins`) when one of them is not native code; adds an off-screen file input (a 2 px box, opacity 1: elements with opacity 0 or no box get
    no ref in Paseo's snapshots) with that label, as the first child of the body (v1.1.5: Paseo's snapshot is cut after
-   about 1500 nodes, so an input appended at the end of a long page would get no ref); registers a one-shot `change`
+   about 1500 nodes, so an input appended at the end of a long page would get no ref), always the TOP document's body
+   (v1.1.6: Paseo's snapshot shows no element inside an iframe); registers a one-shot `change`
    handler; returns **the round's type**:
    `armed_password` when a password field it can fill (visible, enabled, not read-only) is shown at that moment (a
    password round: it fills the password, and the login too in round 1 or when the login field is empty), else `armed`
@@ -1277,7 +1289,9 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    no form, the nearest ancestor's submit control (all 5 levels are searched for one first), else its single visible
    button. In the last two rules a control inside the field's own wrapper (its parent element, when that is not the
    form or the body and holds no other shown input) or inside a `label` holding it, one with `aria-pressed`, or one whose `aria-controls` names the field never counts (a show-password
-   toggle; SR4 M1), and a form whose only button is such a control is sent with `requestSubmit()`. Clicking a
+   toggle; SR4 M1), and a form whose only button is such a control is sent with `requestSubmit()`. In the "single
+   visible button" rules a button whose own text or `aria-label` matches `stop` (a passkey login, sign up) is not
+   counted (v1.1.6), so "Continue" next to "Sign in with Passkey" is the single button. Clicking a
    `type=button` (inside a form or not) hands the submission to the page's own script: where it sends the values cannot
    be checked (a page that calls the native `form.submit()` of a GET form puts them in the URL; step 9's URL check
    catches that before a hand-over). It waits until the control is enabled (not `disabled`, `aria-disabled` not
@@ -1385,8 +1399,8 @@ opener's click); `MaxFill` 45 s.
 `backend_unavailable`, with no fallback. A Paseo 0.21 daemon password does not stop `vaultd`: Paseo checks the local
 credential first, and it makes `vaultd` an owner caller either way (THREATS 4.19).
 
-Cross-origin login iframes are invisible to the Paseo browser: they end as `no_login_form` (stage 4's server browser
-covers them).
+Same-origin login frames are filled since v1.1.6 (steps 2–4). Cross-origin login iframes stay out of reach (the page
+functions cannot read them): they end as `no_login_form` (stage 4's server browser covers them).
 
 #### The browser-module backend (server, stage 4: interface only)
 
