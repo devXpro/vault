@@ -315,6 +315,15 @@ const pages = {
     type="password" autocomplete="current-password" tabindex="-1"></div></div></div>
     <div class="buttons"><button id="sign-in">Continue</button><button id="passkey">Sign in with Passkey</button></div>
     </div><script>${WIDGET_SCRIPT}</script>`),
+  // v1.1.7: a code step entered box by box, as a real sign-in widget draws it: six type=tel boxes with no maxlength,
+  // no inputmode and autocomplete off, each in its own wrapper (?flat=1: the boxes side by side in one row).
+  '/code-boxes': (u) => page(`<p>Enter the verification code sent to your devices.</p><div class="code">${
+    (u.searchParams.get('flat') ? '<input type="tel" autocomplete="off" class="digit">' :
+      '<div class="cell"><input type="tel" autocomplete="off" class="digit"></div>').repeat(6)}</div>`),
+  // v1.1.7: an ordinary contact form with two phone fields (type=tel) and other text fields: no code step.
+  '/contact': () => page(`<form><div class="row"><input name="name"><input name="email" type="email">
+    <input name="phone" type="tel"><input name="fax" type="tel"><input name="city"></div>
+    <button type="submit">Send</button></form>`),
   // v1.1.6: a top-level login whose password field sits in a zero-height overflow-hidden wrapper (?open=1: opened).
   '/clipped': (u) => page(`<form action="/submit" method="post"><input name="u" autocomplete="username">
     <div style="${u.searchParams.get('open') ? '' : 'height:0;'}overflow:hidden"><input name="p" type="password"></div>
@@ -1714,4 +1723,16 @@ test('v1.1.6: the site\'s widget inside another origin\'s frame is never searche
     s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, null);
   assert.equal(armed, 'no_fields', 'a same-origin frame inside another origin\'s frame is out of reach');
   await own.close();
+});
+
+test('v1.1.7: a code entered box by box (type=tel, no maxlength, no inputmode) reads otp; a contact form does not', async () => {
+  for (const where of ['/code-boxes', '/code-boxes?flat=1']) {
+    const own = await tab(where);
+    const r = await probe(own, newMark());
+    assert.deepEqual([r.otp, r.pw, r.lg], [true, false, false], where);
+    await own.close();
+  }
+  const contact = await tab('/contact');
+  assert.equal((await probe(contact, newMark())).otp, false, 'two phone fields among other fields are no code');
+  await contact.close();
 });

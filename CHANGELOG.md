@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-14
+
+The module does not change (updating it is optional); update the Paseo plugin to 1.1.7 (it rebuilds `vaultd`: macOS
+asks once more for the Keychain item, click Always Allow).
+
+- **A code entered box by box is a code step.** A row of 4 to 8 digit boxes (`type=tel` or `number`, numeric, or one
+  character each) now reads as a one-time-code field even when the boxes carry no `maxlength` or `autocomplete`, as a
+  real sign-in widget draws its two-factor step: the fill ends `needs_code` at once instead of `done` after the whole
+  watch. Two phone fields among other fields are still no code.
+- **Paseo plugin 1.1.7:** rebuilds this `vaultd`; no behaviour change of its own.
+
 ## [1.1.6] - 2026-12-14
 
 The module does not change (updating it is optional); update the Paseo plugin to 1.1.6 (it rebuilds `vaultd`: macOS

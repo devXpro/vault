@@ -2,7 +2,8 @@
   // Classifies the page after a fill, in the page and its same-origin frames. Booleans only:
   //   o    the top page is on an allowed origin;
   //   pw   a password field is visible;
-  //   otp  a one-time-code field is visible (a field vaultd filled never counts: a numeric login looks like one);
+  //   otp  a one-time-code field is visible (a field vaultd filled never counts: a numeric login looks like one),
+  //        or a row of 4-8 digit boxes (a code entered box by box);
   //   lg   a field vaultd filled (the mark CFG.m) that is not a password field is still visible;
   //   err  a field vaultd filled is visible and marked invalid (aria-invalid="true");
   //   kept a field vaultd filled is still in a document, visible or not;
@@ -52,6 +53,21 @@
         ml > 0 && ml <= 8;
     });
     if (otp.length > 0) out.otp = true;
+    // A code entered box by box: an element (a box's parent or grandparent) whose visible inputs are 4 to 8 unmarked
+    // digit boxes (type tel or number, inputmode numeric, or maxlength 1), even without maxlength or autocomplete.
+    const box = (f) => {
+      if (CFG.m && f.hasAttribute(CFG.m)) return false;
+      const t = (f.getAttribute('type') || 'text').toLowerCase();
+      const im = (f.getAttribute('inputmode') || '').toLowerCase();
+      return t === 'tel' || t === 'number' || ((t === 'text' || t === '') &&
+        (im === 'numeric' || f.getAttribute('maxlength') === '1'));
+    };
+    inputs.filter(box).forEach((f) => {
+      for (let a = f.parentElement, i = 0; a && i < 2 && !out.otp; a = a.parentElement, i++) {
+        const own = inputs.filter((g) => a.contains(g));
+        if (own.length >= 4 && own.length <= 8 && own.every(box)) out.otp = true;
+      }
+    });
     if (CFG.m) {
       const marked = Array.from(doc.querySelectorAll('input[' + CFG.m + ']'));
       if (marked.length > 0) out.kept = true;

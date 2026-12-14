@@ -1330,8 +1330,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    case; the slot's flags `l` and `p` are not read.
 8. **The watch.** `probe.js` reads the page from outside, booleans only, in the page and its same-origin frames,
    because snapshots do not show input types: `o` (the top origin is allowed), `pw` (a visible password field), `otp`
-   (a one-time-code field: `autocomplete=one-time-code`, or a single short numeric input; a field `vaultd` filled
-   never counts, so a numeric customer number is not a code field), `lg` (a visible marked input that is not a password
+   (a one-time-code field: `autocomplete=one-time-code`, or a single short numeric input, or since v1.1.7 a row of 4–8
+   digit boxes — an element, a box's parent or grandparent, whose visible inputs are all `tel`/`number`/numeric/
+   `maxlength=1` — even without `maxlength`; a field `vaultd` filled never counts, so a numeric customer number is not
+   a code field), `lg` (a visible marked input that is not a password
    field: the login `vaultd` filled is still shown, or a password field a toggle turned into text), `err` (a visible
    marked input with `aria-invalid="true"`), `kept` (a marked input is still in a document, visible or not), `rs` (the
    top document's `readyState` is `complete`), `mv` (the top page moved since the submission: the property step 6
