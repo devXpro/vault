@@ -306,6 +306,9 @@ const pages = {
     style="width:480px;height:360px;border:0"></iframe></div></main>
     <footer><p>Copyright Example Inc.</p>${WIDGET_LINKS(['Privacy Policy', 'Terms of Use', 'Sales and Refunds',
       'Legal', 'Site Map', 'Contact', 'Careers', 'News', 'Investors', 'Events', 'Accessibility', 'Help'])}</footer>`),
+  // v1.1.6: the site's widget reached only through a frame of another origin (it holds the site's frame).
+  '/widget-nested': () => page(`<iframe src="${ATTACKER}/wrap-widget" title="Partner" style="width:520px;height:400px">
+    </iframe>`),
   '/widget/signin': (u) => page(u.searchParams.get('empty') ? '<div class="widget"><p>Loading</p></div>' :
     `<div class="widget"><h2>Sign in</h2><div class="fields"><input id="account_name" autocomplete="username webauthn">
     <div class="password" aria-hidden="true"><div class="cell" style="height:0;overflow:hidden"><input id="password"
@@ -496,6 +499,11 @@ const attacker = http.createServer(async (req, res) => {
   res.setHeader('Content-Type', 'text/html');
   if (req.url === '/hook-includes') {
     res.end(HOOK_INCLUDES());
+    return;
+  }
+  if (req.url === '/wrap-widget') {
+    // v1.1.6: another origin's frame that holds the site's own sign-in widget.
+    res.end(page(`<iframe src="${SITE}/widget/signin" title="Sign in" style="width:480px;height:360px"></iframe>`));
     return;
   }
   got.attacker.push(req.url + (await body(req)));
@@ -1693,5 +1701,17 @@ test('v1.1.6: a form without a submit control, buttons "Next" and "Sign up": the
   assert.equal(got.site.length, before + 1);
   assert.equal(new URLSearchParams(got.site.at(-1)).get('u'), LOGIN);
   assert.equal(new URL(own.url()).pathname, '/next-signup', 'no native submission');
+  await own.close();
+});
+
+test('v1.1.6: the site\'s widget inside another origin\'s frame is never searched: closed, none, no_fields', async () => {
+  const own = await tab('/widget-nested');
+  for (let i = 0; i < 40 && !own.frames().some((f) => /\/widget\/signin/.test(f.url())); i++) await sleep(50);
+  assert.ok(own.frames().some((f) => /\/widget\/signin/.test(f.url())), 'the nested widget loaded');
+  assert.equal(await opener(own, false), 'closed');
+  assert.equal(await opener(own, true), 'none');
+  const armed = await run(own, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r: 1,
+    s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, null);
+  assert.equal(armed, 'no_fields', 'a same-origin frame inside another origin\'s frame is out of reach');
   await own.close();
 });

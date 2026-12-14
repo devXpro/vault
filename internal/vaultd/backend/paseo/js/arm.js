@@ -116,17 +116,16 @@
     return sole.length === 1 ? sole[0] : null;
   };
   // The form document: the top one when the rule finds a field there, else the first same-origin frame in tree order
-  // (depth <= 3, a frame whose document is unreadable skipped) where it finds one, else the top one. The rule reads
-  // doc and win: this points them at the form document and its window.
+  // (depth <= 3; an unreadable frame and the frames inside it skipped) where it finds one, else the top one. The rule
+  // reads doc and win: this points them at the form document and its window.
   const toFormDoc = (root) => {
     const seek = (w, depth) => {
       let d = null;
       try { d = w.document; } catch (e) { d = null; }
-      if (d) {
-        doc = d;
-        win = w;
-        if (findPassword() || findLogin(null)) return true;
-      }
+      if (!d) return false; // another origin: neither it nor the frames inside it are searched
+      doc = d;
+      win = w;
+      if (findPassword() || findLogin(null)) return true;
       for (let i = 0; depth < 3 && i < w.frames.length; i++) if (seek(w.frames[i], depth + 1)) return true;
       return false;
     };
