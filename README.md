@@ -35,8 +35,8 @@ gives a stable Developer ID signature). [docs/THREATS.md](docs/THREATS.md) §1 a
    first time it may ask to install Apple's Command Line Tools (**Install**), and macOS asks once whether `vaultd` may
    use its Keychain item (**Always Allow**; again after each update).
 3. **Pair, once.** Settings, Plugins, Vault: type the hub's address and press **Connect**. The screen shows a QR code
-   and a code. On the iPhone: **Vault**, **Pair**, scan the QR (or type the code), Face ID. The phone checks the Mac's
-   key against what it scanned; the Mac names itself after its computer name. Nothing else to confirm, ever.
+   and a code. On the iPhone: **Vault**, **Connect a computer**, scan the QR (or type the code), Face ID. The phone
+   checks the Mac's key against what it scanned; the Mac names itself after its computer name. Nothing else to confirm, ever.
 4. **Add a login** on the iPhone: **Vault**, **Add** (AutoFill fills the login and the password from your password
    manager).
 5. **Use it.** An agent opens the site's login page in its Paseo tab, gets its target with `vault_target`, and calls

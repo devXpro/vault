@@ -50,6 +50,8 @@ const (
 	TabMaxFacts         = 20   // a BlockFacts block's Facts
 	TabMaxFactLabel     = 60   // TabFact.Label
 	TabMaxFactValue     = 200  // TabFact.Value
+	TabMaxMonogram      = 2    // TabLead.Monogram, graphemes
+	TabMaxLeadKey       = 128  // TabLead.Key
 )
 
 // Tab is the manifest's tab: its label and its icon.
@@ -66,10 +68,13 @@ type Tab struct {
 type TabIcon struct {
 	SFSymbol string `json:"sf_symbol"`
 	Lucide   string `json:"lucide"`
+	// Status marks a status symbol (done, failed, ...): as a TabLead it is drawn bare, filled, in its tone, with no
+	// tile. Every other icon is an object or a verb, drawn on the neutral tile.
+	Status bool `json:"status,omitempty"`
 }
 
-// TabIcons are the icons a tab may name. The web app and the iPhone app each map every name, and their tests check
-// their maps against this one (docs/snippets/tab-icons.json, written from it).
+// TabIcons are the icons a tab, an action and a TabLead may name. The web app and the iPhone app each map every name,
+// and their tests check their maps against this one (docs/snippets/tab-icons.json, written from it).
 var TabIcons = map[string]TabIcon{
 	"airplane":   {SFSymbol: "airplane", Lucide: "Plane"},
 	"alarm":      {SFSymbol: "alarm", Lucide: "AlarmClock"},
@@ -106,6 +111,30 @@ var TabIcons = map[string]TabIcon{
 	"school":     {SFSymbol: "graduationcap", Lucide: "GraduationCap"},
 	"star":       {SFSymbol: "star", Lucide: "Star"},
 	"wallet":     {SFSymbol: "wallet.bifold", Lucide: "Wallet"},
+
+	// Status symbols.
+	"done":      {SFSymbol: "checkmark.circle.fill", Lucide: "CircleCheck", Status: true},
+	"failed":    {SFSymbol: "xmark.circle.fill", Lucide: "CircleX", Status: true},
+	"skipped":   {SFSymbol: "minus.circle.fill", Lucide: "CircleMinus", Status: true},
+	"attention": {SFSymbol: "exclamationmark.triangle.fill", Lucide: "TriangleAlert", Status: true},
+	"waiting":   {SFSymbol: "hourglass.circle.fill", Lucide: "Hourglass", Status: true},
+
+	// Objects and verbs, e.g. for leads and action icons.
+	"laptop":     {SFSymbol: "laptopcomputer", Lucide: "Laptop"},
+	"server":     {SFSymbol: "server.rack", Lucide: "Server"},
+	"link":       {SFSymbol: "link", Lucide: "Link"},
+	"key":        {SFSymbol: "key", Lucide: "KeyRound"},
+	"faceid":     {SFSymbol: "faceid", Lucide: "ScanFace"},
+	"pencil":     {SFSymbol: "pencil", Lucide: "Pencil"},
+	"trash":      {SFSymbol: "trash", Lucide: "Trash2"},
+	"eye":        {SFSymbol: "eye", Lucide: "Eye"},
+	"checkmark":  {SFSymbol: "checkmark", Lucide: "Check"},
+	"pause":      {SFSymbol: "pause", Lucide: "Pause"},
+	"play":       {SFSymbol: "play", Lucide: "Play"},
+	"pin":        {SFSymbol: "pin", Lucide: "Pin"},
+	"qrcode":     {SFSymbol: "qrcode.viewfinder", Lucide: "ScanQrCode"},
+	"reset":      {SFSymbol: "arrow.counterclockwise", Lucide: "RotateCcw"},
+	"disconnect": {SFSymbol: "xmark.circle", Lucide: "CircleX"},
 }
 
 // Tones of a TabBadge.
@@ -146,6 +175,10 @@ type TabSection struct {
 	Title  string   `json:"title,omitempty"`
 	Footer string   `json:"footer,omitempty"`
 	Rows   []TabRow `json:"rows"`
+	// Preview, 0..TabMaxRows, asks the apps to draw only the first Preview rows and then a "Show all (N)" row that
+	// opens the section's own page (all rows, with a local search), when the section has more than Preview+1 rows.
+	// 0: every row, as before.
+	Preview int `json:"preview,omitempty"`
 }
 
 // TabRow is one row of a section.
@@ -155,6 +188,7 @@ type TabRow struct {
 	Subtitle string    `json:"subtitle,omitempty"` // a second line, e.g. "every day at 9:00"
 	Detail   string    `json:"detail,omitempty"`   // short trailing text, e.g. "in 2 h"
 	Emoji    string    `json:"emoji,omitempty"`    // one emoji (one grapheme) before the title
+	Lead     *TabLead  `json:"lead,omitempty"`     // a symbol or monogram drawn instead of Emoji (old apps: Emoji)
 	Badge    *TabBadge `json:"badge,omitempty"`
 	// People are the people the row is about, at most TabMaxPeople, ids unique within the row; the apps draw them as
 	// chips at the trailing edge of the row.
@@ -166,6 +200,21 @@ type TabRow struct {
 	URL string `json:"url,omitempty"`
 	// Actions are what the person can do with the row (swipe and menu in the app, a menu on the web).
 	Actions []TabAction `json:"actions,omitempty"`
+	// Tap names one of Actions: a tap on the row runs it (its form opens, or its Confirm is asked first). Not with
+	// Page or URL. A row whose lead has tone ToneAccent and that has Tap is an action row: its title is drawn in the
+	// accent colour.
+	Tap string `json:"tap,omitempty"`
+}
+
+// TabLead is drawn in a row's (and a page's) leading slot, in place of an emoji: a TabIcons symbol in a tone, or a
+// monogram. Exactly one of Symbol and Monogram.
+type TabLead struct {
+	Symbol   string `json:"symbol,omitempty"`   // a TabIcons name; a TabIcon with Status is drawn bare, else on a tile
+	Tone     string `json:"tone,omitempty"`     // a Tone*; empty: neutral
+	Monogram string `json:"monogram,omitempty"` // 1..TabMaxMonogram graphemes, letters or digits; the apps upper-case it
+	// Key is the monogram's colour key, at most TabMaxLeadKey characters: the colour is
+	// PeoplePalette[PersonColorIndex(Key)]. Empty: the row's id (on a page, the page's row).
+	Key string `json:"key,omitempty"`
 }
 
 // TabBadge is a short label in a tone, after the title.
@@ -213,6 +262,11 @@ type TabActionRequest struct {
 type TabActionResult struct {
 	Document *TabDocument `json:"document,omitempty"`
 	Toast    string       `json:"toast,omitempty"`
+	// Confirm is the id (^[A-Za-z0-9._:-]{1,128}$) of a KindConfirm outbox item this action or form submission just
+	// wrote for the same account and person. The hub passes it on to its apps only once it holds that open
+	// confirmation for this module and person (it waits a few seconds for the outbox), else it drops it; the iPhone app
+	// then opens the confirmation in place instead of showing Toast. Keep Toast for apps that predate it.
+	Confirm string `json:"confirm,omitempty"`
 }
 
 // TabPerson is a person a row (or a page) is about, e.g. whom a reminder is for.
@@ -221,12 +275,17 @@ type TabPerson struct {
 	Name    string `json:"name"`              // 1..TabMaxPersonName characters, e.g. "Alice" or the viewer's own word "You"
 	Initial string `json:"initial,omitempty"` // one grapheme; empty: the first grapheme of Name, upper-cased
 	Me      bool   `json:"me,omitempty"`      // the viewer: the apps may order it first
+	// Color is set by the hub, never by the module (a module's value is dropped): the PeoplePalette index of the
+	// person in the family's order (FamilyColorIndex). Absent for a person who is not in the family; the apps then use
+	// PersonColorIndex(ID).
+	Color *int `json:"color,omitempty"`
 }
 
 // TabPage is the answer of GET /hub/v1/tab/page: one row's own screen.
 type TabPage struct {
 	Version  int         `json:"version"`            // TabDocumentVersion
 	Emoji    string      `json:"emoji,omitempty"`    // shown on a tile left of the title
+	Lead     *TabLead    `json:"lead,omitempty"`     // as TabRow.Lead: drawn on the page's header tile instead of Emoji
 	Title    string      `json:"title"`              // at most TabMaxText characters
 	Subtitle string      `json:"subtitle,omitempty"` // under the title; at most TabMaxSubtitle
 	Badge    *TabBadge   `json:"badge,omitempty"`    // before the subtitle

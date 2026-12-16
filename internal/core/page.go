@@ -37,7 +37,7 @@ func (s *Service) TabPage(ctx context.Context, c Caller, section, row string) (c
 // top, Delete at the bottom, and what the list has no room for. A login that needs a short name says so instead of
 // offering what would be refused.
 func (st *State) loginPage(rec *Record, now time.Time, lang string) contract.TabPage {
-	p := contract.TabPage{Version: contract.TabDocumentVersion, Title: rec.Alias,
+	p := contract.TabPage{Version: contract.TabDocumentVersion, Title: rec.Alias, Lead: monogram(rec),
 		Edit: &contract.TabAction{ID: actEdit, Title: tr(lang, "act.edit"), Form: formEdit}}
 	if len(rec.Origins) > 0 {
 		p.Subtitle = origin.Host(rec.Origins[0])
@@ -46,12 +46,13 @@ func (st *State) loginPage(rec *Record, now time.Time, lang string) contract.Tab
 		p.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
 		p.Blocks = append(p.Blocks, contract.TabBlock{Type: contract.BlockText, Text: tr(lang, "page.needs_name")})
 	} else {
-		p.Actions = append(p.Actions, contract.TabAction{ID: actShow, Title: tr(lang, "act.show")})
+		p.Actions = append(p.Actions, contract.TabAction{ID: actShow, Title: tr(lang, "act.show"), Icon: iconShow})
 		if rec.ID != st.Recent {
-			p.Actions = append(p.Actions, contract.TabAction{ID: actUseNext, Title: tr(lang, "act.use_next")})
+			p.Actions = append(p.Actions, contract.TabAction{ID: actUseNext, Title: tr(lang, "act.use_next"),
+				Icon: iconUseNext})
 		}
 	}
-	p.Actions = append(p.Actions, contract.TabAction{ID: actDelete, Title: tr(lang, "act.delete_login"),
+	p.Actions = append(p.Actions, contract.TabAction{ID: actDelete, Title: tr(lang, "act.delete_login"), Icon: iconDelete,
 		Style: contract.ActionDestructive, Confirm: tr(lang, "tab.delete_q")})
 
 	last := tr(lang, "page.not_used")
@@ -82,7 +83,8 @@ func (st *State) loginPage(rec *Record, now time.Time, lang string) contract.Tab
 // receiverPage is a live receiver's page: its state, when it was connected, what it works through and its last
 // login; Forget login choices, and Disconnect at the bottom. No key fingerprint: the confirmations carry it.
 func (s *Service) receiverPage(st *State, rc *Receiver, now time.Time, lang string) contract.TabPage {
-	p := contract.TabPage{Version: contract.TabDocumentVersion, Title: rc.Name}
+	p := contract.TabPage{Version: contract.TabDocumentVersion, Title: rc.Name,
+		Lead: &contract.TabLead{Symbol: receiverIcon(rc)}}
 	p.Subtitle, p.Badge = s.receiverState(rc, now, lang)
 	facts := []contract.TabFact{{Label: tr(lang, "page.connected"), Value: date(now, rc.Created, lang)}}
 	if b := backendNames(rc.Backends); b != "" {
@@ -98,8 +100,8 @@ func (s *Service) receiverPage(st *State, rc *Receiver, now time.Time, lang stri
 	}
 	p.Blocks = []contract.TabBlock{{Type: contract.BlockFacts, Facts: facts}}
 	p.Actions = []contract.TabAction{
-		{ID: actForget, Title: tr(lang, "act.forget"), Confirm: tr(lang, "tab.forget_q", rc.Name)},
-		{ID: actRevoke, Title: tr(lang, "act.revoke"), Style: contract.ActionDestructive,
+		{ID: actForget, Title: tr(lang, "act.forget"), Icon: iconForget, Confirm: tr(lang, "tab.forget_q", rc.Name)},
+		{ID: actRevoke, Title: tr(lang, "act.revoke"), Icon: iconRevoke, Style: contract.ActionDestructive,
 			Confirm: tr(lang, "tab.revoke_q", rc.Name)}}
 	return p
 }

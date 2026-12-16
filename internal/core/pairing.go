@@ -492,7 +492,9 @@ func (s *Service) pairForm(ctx context.Context, c Caller, req contract.FormReque
 		rc.Pair = open
 		st.Receivers = append(st.Receivers, rc)
 		st.Outbox = append(st.Outbox, item)
-		res = contract.TabActionResult{Document: s.document(st, now, lang), Toast: tr(lang, "toast.pair_confirm")}
+		// The app turns the form's own sheet into this confirmation at once; an old app shows the toast.
+		res = contract.TabActionResult{Document: s.document(st, now, lang), Toast: tr(lang, "toast.pair_confirm"),
+			Confirm: item.ID}
 		return nil
 	})
 	if err != nil {

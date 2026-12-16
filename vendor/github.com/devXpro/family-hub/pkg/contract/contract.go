@@ -219,6 +219,9 @@ type SetupField struct {
 	// Options (FieldChoice and FieldPeople of a module form only) are the static options, at most FormMaxOptions. A
 	// FieldChoice needs them unless the module sends them per opening (FormState.Options), which replace these.
 	Options []FieldOption `yaml:"options,omitempty" json:"options,omitempty"`
+	// Help is an optional line of plain text the apps draw under the input (and use as its accessibility hint):
+	// language code -> 1..FormMaxHelp characters, with an "en" entry when present.
+	Help map[string]string `yaml:"help,omitempty" json:"help,omitempty"`
 }
 
 // FieldOption is one option of a FieldChoice or FieldPeople field of the manifest.

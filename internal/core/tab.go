@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/devXpro/family-hub/pkg/contract"
 
 	"github.com/devXpro/vault/internal/origin"
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // Section, row and action ids of the screen (PROTOCOL §5).
@@ -36,9 +38,24 @@ const (
 	actPick    = "pick"
 	actDecline = "decline"
 
-	recentShown = 20               // merged activity rows
-	activityAge = 24 * time.Hour   // the activity shows the requests of the last day
-	mergeGap    = 60 * time.Minute // a request merges with the next newer one of its kind within this
+	recentShown     = 20               // merged activity rows
+	activityAge     = 24 * time.Hour   // the activity shows the requests of the last day
+	mergeGap        = 60 * time.Minute // a request merges with the next newer one of its kind within this
+	loginsPreview   = 4                // the logins the list shows before "Show all"
+	activityPreview = 3                // the activity rows the list shows before "Show all"
+)
+
+// Icons of the actions (contract.TabIcons), in menus, swipes and page buttons.
+const (
+	iconAdd     = "plus"
+	iconPair    = "link"
+	iconShow    = "faceid"
+	iconUseNext = "pin"
+	iconEdit    = "pencil"
+	iconDelete  = "trash"
+	iconForget  = "reset"
+	iconRevoke  = "disconnect"
+	iconPick    = "checkmark"
 )
 
 // Tab is the person's screen (GET /hub/v1/tab).
@@ -66,7 +83,7 @@ func (s *Service) Tab(ctx context.Context, c Caller) (contract.TabDocument, erro
 func (s *Service) document(st *State, now time.Time, lang string) *contract.TabDocument {
 	doc := &contract.TabDocument{Version: contract.TabDocumentVersion, Title: tr(lang, "tab.title"), RefreshAfter: 300,
 		Sections: []contract.TabSection{},
-		Actions:  []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Icon: "plus", Form: formAdd}},
+		Actions:  []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Icon: iconAdd, Form: formAdd}},
 		Empty:    &contract.TabEmpty{Title: tr(lang, "tab.empty.title"), Text: tr(lang, "tab.empty.text")}}
 	urgent := false
 	rows := 0
@@ -89,10 +106,12 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 			Footer: tr(lang, "tab.pick_footer", r.Code, in(now, r.Deadline, lang))}
 		for _, rec := range st.candidates(r) {
 			row := st.loginRow(rec, lang)
-			row.Actions = []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use")}}
+			row.Actions = []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use"), Icon: iconPick}}
+			row.Tap = actPick // a tap picks it: the approval opens on the phone
 			sec.Rows = append(sec.Rows, row)
 		}
 		sec.Rows = append(sec.Rows, contract.TabRow{ID: rowNone, Title: tr(lang, "tab.none"),
+			Lead: &contract.TabLead{Symbol: "skipped"}, Tap: actDecline,
 			Actions: []contract.TabAction{{ID: actDecline, Title: tr(lang, "act.decline"), Style: contract.ActionDestructive}}})
 		addSection(sec)
 	}
@@ -101,6 +120,7 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 		if rc.Revoked == 0 && rc.Repair != nil && rc.Repair.State == repairPending {
 			urgent = true
 			repairs.Rows = append(repairs.Rows, contract.TabRow{ID: "repair:" + rc.ID,
+				Lead:     &contract.TabLead{Symbol: "laptop", Tone: contract.ToneWarning},
 				Title:    tr(lang, "tab.repair_title", rc.Name),
 				Subtitle: tr(lang, "tab.repair_sub", rc.Repair.Code)})
 		}
@@ -111,7 +131,7 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 	receivers := s.receiversSection(st, now, lang)
 	requests := st.activitySection(now, lang)
 
-	logins := contract.TabSection{ID: secLogins, Title: tr(lang, "tab.logins")}
+	logins := contract.TabSection{ID: secLogins, Title: tr(lang, "tab.logins"), Preview: loginsPreview}
 	room := contract.TabMaxRows - rows - len(receivers.Rows) - len(requests.Rows)
 	sorted := st.recordsByUse()
 	for _, rec := range sorted[:min(len(sorted), max(0, room))] {
@@ -125,8 +145,9 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 	}
 	if len(sorted) == 0 {
 		logins.Rows = append(logins.Rows, contract.TabRow{ID: rowFirst, Title: tr(lang, "tab.first_login"),
-			Subtitle: tr(lang, "tab.first_login_sub"),
-			Actions:  []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Icon: "plus", Form: formAdd}}})
+			Subtitle: tr(lang, "tab.first_login_sub"), Lead: &contract.TabLead{Symbol: iconAdd, Tone: contract.ToneAccent},
+			Tap:     actAdd,
+			Actions: []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Icon: iconAdd, Form: formAdd}}})
 	}
 	addSection(receivers)
 	addSection(logins)
@@ -153,16 +174,19 @@ func (s *Service) receiversSection(st *State, now time.Time, lang string) contra
 			continue // the phone asks the person to pair it: it shows once approved
 		case rc.Revoked == 0:
 			live++
-			row := contract.TabRow{ID: rc.ID, Title: rc.Name, Page: true}
+			row := contract.TabRow{ID: rc.ID, Title: rc.Name, Page: true, Lead: &contract.TabLead{Symbol: receiverIcon(rc)}}
 			row.Subtitle, row.Badge = s.receiverState(rc, now, lang)
 			sec.Rows = append(sec.Rows, row)
 		case rc.Why == whyTripwire && t-rc.Revoked < int64(tripwireShown/time.Second):
 			sec.Rows = append(sec.Rows, contract.TabRow{ID: rc.ID, Title: rc.Name, Subtitle: tr(lang, "tab.tripwire"),
+				Lead:  &contract.TabLead{Symbol: receiverIcon(rc), Tone: contract.ToneDanger},
 				Badge: &contract.TabBadge{Text: tr(lang, "tab.revoked"), Tone: contract.ToneDanger}})
 		}
 	}
+	// The call to action: a tap opens the pair form; its accent lead draws the title in the accent colour.
 	pair := contract.TabRow{ID: rowPair, Title: tr(lang, "act.pair"),
-		Actions: []contract.TabAction{{ID: actPair, Title: tr(lang, "act.pair"), Form: formPair}}}
+		Lead: &contract.TabLead{Symbol: iconPair, Tone: contract.ToneAccent}, Tap: actPair,
+		Actions: []contract.TabAction{{ID: actPair, Title: tr(lang, "act.pair"), Icon: iconPair, Form: formPair}}}
 	if live == 0 {
 		pair.Subtitle = tr(lang, "tab.pair_sub")
 	}
@@ -190,10 +214,11 @@ func (s *Service) receiverState(rc *Receiver, now time.Time, lang string) (strin
 	return sub, &contract.TabBadge{Text: tr(lang, "tab.offline"), Tone: contract.ToneNeutral}
 }
 
-// loginRow is a login's row, in the list and among a pick's candidates: the alias, then "place · hint", and only the
-// badge that says it needs a short name.
+// loginRow is a login's row, in the list and among a pick's candidates: its monogram, the alias, then "place · hint",
+// and only the badge that says it needs a short name.
 func (st *State) loginRow(rec *Record, lang string) contract.TabRow {
-	row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: cut(loginSubtitle(rec), contract.TabMaxSubtitle)}
+	row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: cut(loginSubtitle(rec), contract.TabMaxSubtitle),
+		Lead: monogram(rec)}
 	if st.needsName(rec) {
 		row.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
 	}
@@ -203,17 +228,62 @@ func (st *State) loginRow(rec *Record, lang string) contract.TabRow {
 // loginActions are a login row's actions (swipe and menu): Use next unless it is next already, Show, Edit and
 // Delete; a login that needs a short name has Edit and Delete only, nothing that would be refused.
 func (st *State) loginActions(rec *Record, lang string) []contract.TabAction {
-	edit := contract.TabAction{ID: actEdit, Title: tr(lang, "act.edit"), Form: formEdit}
-	del := contract.TabAction{ID: actDelete, Title: tr(lang, "act.delete"), Style: contract.ActionDestructive,
-		Confirm: tr(lang, "tab.delete_q")}
+	edit := contract.TabAction{ID: actEdit, Title: tr(lang, "act.edit"), Icon: iconEdit, Form: formEdit}
+	del := contract.TabAction{ID: actDelete, Title: tr(lang, "act.delete"), Icon: iconDelete,
+		Style: contract.ActionDestructive, Confirm: tr(lang, "tab.delete_q")}
 	if st.needsName(rec) {
 		return []contract.TabAction{edit, del}
 	}
 	var acts []contract.TabAction
 	if rec.ID != st.Recent {
-		acts = append(acts, contract.TabAction{ID: actUseNext, Title: tr(lang, "act.use_next")})
+		acts = append(acts, contract.TabAction{ID: actUseNext, Title: tr(lang, "act.use_next"), Icon: iconUseNext})
 	}
-	return append(acts, contract.TabAction{ID: actShow, Title: tr(lang, "act.show")}, edit, del)
+	return append(acts, contract.TabAction{ID: actShow, Title: tr(lang, "act.show"), Icon: iconShow}, edit, del)
+}
+
+// monogram is a login's lead: the first letter of its alias, in the colour of the registrable domain of its first
+// origin, so that two logins of one site share it.
+func monogram(rec *Record) *contract.TabLead {
+	for _, r := range rec.Alias {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			l := &contract.TabLead{Monogram: strings.ToUpper(string(r))}
+			if len(rec.Origins) > 0 {
+				l.Key = cut(origin.Registrable(rec.Origins[0]), contract.TabMaxLeadKey)
+			}
+			return l
+		}
+	}
+	return nil
+}
+
+// receiverIcon is a receiver's symbol: a server for one that keeps its keys in memory, else a laptop.
+func receiverIcon(rc *Receiver) string {
+	if rc.Mode == wire.ModeMemory {
+		return "server"
+	}
+	return "laptop"
+}
+
+// statusLeads is the symbol and tone of each status word of the activity: done in green, what needs the person or
+// the assistant in yellow, a refused credential or a failure in red, nothing happened in grey.
+var statusLeads = map[string]contract.TabLead{
+	"status.waiting":          {Symbol: "waiting", Tone: contract.ToneAccent},
+	"status.filling":          {Symbol: "waiting", Tone: contract.ToneAccent},
+	"status.done":             {Symbol: "done", Tone: contract.ToneSuccess},
+	"status.done_left":        {Symbol: "done", Tone: contract.ToneSuccess},
+	"status.needs_code":       {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.login_sent":       {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.wrong_site":       {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.no_login_form":    {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.target_gone":      {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.receiver_offline": {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.no_device":        {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.rejected":         {Symbol: "failed", Tone: contract.ToneDanger},
+	"status.login_rejected":   {Symbol: "failed", Tone: contract.ToneDanger},
+	"status.not_accepted":     {Symbol: "failed", Tone: contract.ToneDanger},
+	"status.failed":           {Symbol: "failed", Tone: contract.ToneDanger},
+	"status.denied":           {Symbol: "skipped", Tone: contract.ToneNeutral},
+	"status.expired":          {Symbol: "skipped", Tone: contract.ToneNeutral},
 }
 
 // place is where a login is used, for its row: the first origin's host without a leading "www.", and " +N" for the
@@ -336,7 +406,8 @@ func (r *Request) asker(lang string) string {
 // activitySection is the activity of the last day: what happened, to which login, for whom and when. No raw failure
 // code shows here.
 func (st *State) activitySection(now time.Time, lang string) contract.TabSection {
-	sec := contract.TabSection{ID: secRequests, Title: tr(lang, "tab.recent"), Footer: tr(lang, "tab.recent_footer")}
+	sec := contract.TabSection{ID: secRequests, Title: tr(lang, "tab.recent"), Footer: tr(lang, "tab.recent_footer"),
+		Preview: activityPreview}
 	live := 0
 	for _, rc := range st.Receivers {
 		if rc.Revoked == 0 && !rc.pairing() {
@@ -358,7 +429,11 @@ func (st *State) activitySection(now time.Time, lang string) contract.TabSection
 		if rc := st.receiver(r.Receiver); rc != nil && live > 1 {
 			rcName = rc.Name
 		}
-		sec.Rows = append(sec.Rows, contract.TabRow{ID: r.ID, Title: cut(title, 64),
+		lead, ok := statusLeads[r.word()]
+		if !ok {
+			lead = contract.TabLead{Symbol: "skipped"}
+		}
+		sec.Rows = append(sec.Rows, contract.TabRow{ID: r.ID, Title: cut(title, 64), Lead: &lead,
 			Subtitle: cut(joinDot(word, r.asker(lang), rcName), contract.TabMaxSubtitle),
 			Detail:   cut(ago(now, r.Created, lang), contract.TabMaxDetail)})
 	}
@@ -380,12 +455,12 @@ func (s *Service) TabAction(ctx context.Context, c Caller, req contract.TabActio
 	var res contract.TabActionResult
 	lang := languageOf(ctx)
 	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
-		st.Lang = lang
-		toast, err := s.action(st, req, now, lang)
+		st.Lang, res = lang, contract.TabActionResult{} // an update may run this again
+		toast, err := s.action(st, req, now, lang, &res.Confirm)
 		if err != nil {
 			return err
 		}
-		res = contract.TabActionResult{Document: s.document(st, now, lang), Toast: toast}
+		res.Document, res.Toast = s.document(st, now, lang), toast
 		return nil
 	})
 	if err != nil {
@@ -394,7 +469,9 @@ func (s *Service) TabAction(ctx context.Context, c Caller, req contract.TabActio
 	return res, nil
 }
 
-func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, lang string) (string, error) {
+// action runs one action and returns its toast; an action that wrote a confirmation for the person puts its id in
+// opened, so that the app opens it at once (old apps show the toast).
+func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, lang string, opened *string) (string, error) {
 	t := now.Unix()
 	switch {
 	case q.Section == "" && q.Row == "", q.Section == secReceivers && q.Row == rowPair,
@@ -420,7 +497,7 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 				return "", refShowLimit
 			}
 			st.Shows = append(st.Shows, t)
-			s.show(st, rec, now)
+			*opened = s.show(st, rec, now)
 			return tr(lang, "toast.show"), nil
 		case actEdit:
 			return "", refUpdateApp
@@ -459,6 +536,9 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 					r.Record, r.State, r.Round = rec.ID, stKeying, 2
 					r.KeyNA, r.Deadline = t+int64(keyLife/time.Second), t+int64(probeTimeout/time.Second)
 					st.dropOutbox(pickID(r.ID))
+					// The receiver publishes its key next, and vault writes the confirmation under this id: the hub waits a
+					// few seconds for it, else drops the id and the app shows the toast.
+					*opened = confirmID(r.ID)
 					return tr(lang, "toast.pick"), nil
 				}
 			}

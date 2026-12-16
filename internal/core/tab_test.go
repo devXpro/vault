@@ -167,13 +167,21 @@ func TestConnections(t *testing.T) {
 	rc, pair := sec.Rows[0], sec.Rows[1]
 	if rc.ID != "rcv_1" || rc.Title != "studio-mac" || !rc.Page || len(rc.Actions) != 0 ||
 		rc.Subtitle != "был в сети 2 ч назад" || rc.Badge == nil || rc.Badge.Text != "не в сети" ||
-		rc.Badge.Tone != contract.ToneNeutral {
+		rc.Badge.Tone != contract.ToneNeutral || *rc.Lead != (contract.TabLead{Symbol: "laptop"}) || rc.Tap != "" {
 		t.Fatalf("computer row %+v", rc)
 	}
+	// The call to action: a tap opens the pair form, the accent lead draws its title in the accent colour.
 	if pair.ID != rowPair || pair.Title != "Подключить компьютер" || pair.Subtitle != "" || len(pair.Actions) != 1 ||
-		pair.Actions[0] != (contract.TabAction{ID: actPair, Title: "Подключить компьютер", Form: formPair}) {
+		pair.Actions[0] != (contract.TabAction{ID: actPair, Title: "Подключить компьютер", Icon: "link", Form: formPair}) ||
+		pair.Tap != actPair || pair.Page || *pair.Lead != (contract.TabLead{Symbol: "link", Tone: contract.ToneAccent}) {
 		t.Fatalf("pair row %+v", pair)
 	}
+	// A computer that keeps its keys in memory is a server.
+	st.Receivers[0].Mode = wire.ModeMemory
+	if r := rowsOf(e.svc.document(st, now, "ru"), secReceivers)[0]; r.Lead.Symbol != "server" {
+		t.Fatalf("memory mode %+v", r.Lead)
+	}
+	st.Receivers[0].Mode = wire.ModeKeychain
 
 	// Online, untrusted, never seen.
 	e.svc.presence.start("rcv_1") // a poll is held

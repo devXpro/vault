@@ -149,7 +149,8 @@
           "enum": ["airplane", "alarm", "banknote", "bell", "bolt", "book", "calendar", "car", "cart", "chart",
             "checklist", "clock", "creditcard", "doc", "dumbbell", "folder", "fork", "gear", "heart", "house", "leaf",
             "list", "mail", "map", "message", "pawprint", "people", "person", "phone", "photo", "pill", "plus", "school", "star",
-            "wallet"]
+            "wallet", "done", "failed", "skipped", "attention", "waiting", "laptop", "server", "link", "key", "faceid",
+            "pencil", "trash", "eye", "checkmark", "pause", "play", "pin", "qrcode", "reset", "disconnect"]
         }
       }
     },
@@ -217,6 +218,11 @@
           "maxItems": 20,
           "items": { "$ref": "#/$defs/option" },
           "description": "Static options of a choice or people field of a module form (a choice needs them unless the module sends them per opening, which replaces these)."
+        },
+        "help": {
+          "$ref": "#/$defs/texts",
+          "additionalProperties": { "maxLength": 120 },
+          "description": "One line of plain text the apps draw under the input, and its accessibility hint."
         }
       }
     },

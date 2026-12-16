@@ -337,8 +337,9 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 }
 
 // show writes a confirmation that shows a record on the phone that holds it, for 30 seconds (PROTOCOL §6.5). With the
-// person's confirmation budget spent it writes nothing (the screen's Show checks the budget first).
-func (s *Service) show(st *State, rec *Record, now time.Time) {
+// person's confirmation budget spent it writes nothing (the screen's Show checks the budget first). It returns the
+// confirmation's id, "" when it wrote none.
+func (s *Service) show(st *State, rec *Record, now time.Time) string {
 	lang := st.language()
 	lines := []string{cut(tr(lang, "confirm.site", rec.Origins[0]), contract.ConfirmMaxLine)}
 	if rec.Hint != "" {
@@ -353,13 +354,14 @@ func (s *Service) show(st *State, rec *Record, now time.Time) {
 			Show: showSeconds}}
 	if err := confirm.CheckItem(item); err != nil {
 		s.log.Error("a show confirmation breaks the contract", "err", err)
-		return
+		return ""
 	}
 	if !st.takeConfirm(now.Unix()) {
 		s.log.Info("a reveal sends no confirmation: the person's budget is spent")
-		return
+		return ""
 	}
 	st.Outbox = append(st.Outbox, item)
+	return item.ID
 }
 
 // maxWaits is how many vault_wait calls of one person may be held at once (L4).

@@ -300,42 +300,77 @@ the registrable domain of one of its origins. Loose matches only order the candi
 
 ## 5. The vault screen
 
-The module's tab document (hub contract "Tabs", plus C1's document actions and form actions). `refresh_after` is 15
-while a pick or a re-pair is open, else 300. Texts below are the English ones; the `ru` ones are
-added with the translations (X1). Times are relative ("in 4 min", "5 min ago"): the module does not know the person's
-time zone. The document is checked against `contract.ParseTabDocument` and `CheckTabForms` in tests, also with 500
-records (the screen then shows the first rows that fit, with the footer "Showing N of M logins.").
+The module's tab document (hub contract "Tabs": document actions, form actions, row pages, and the optional `lead`,
+`preview`, `tap` and `TabActionResult.confirm`). `refresh_after` is 15 while a pick or a re-pair is open, 60 while the
+newest request is less than an hour old (its relative time moves), else 300. Texts below are the English ones; every
+text exists in the 14 languages of the hub. Times are relative ("in 4 min", "5 min ago"), and a computer's connection
+day is the UTC day: the module does not know the person's time zone. The document is checked against
+`contract.ParseTabDocument` and `CheckTabForms` in tests, also with 500 records (the screen then shows the first rows
+that fit, with the footer "Showing N of M logins."). One verb names the link between the vault and a computer:
+**Connect** and **Disconnect** (never pair, unpair or revoke on a screen).
 
-Document actions (C1, at most 2): **Add** (id `add`, opens form `add`), **Pair** (id `pair`, opens form `pair`:
-the code the Mac shows, scanned or typed, §8.3). Either posted as a plain tab action (an app older than forms) is
-refused `update_app`.
+Document actions: one, **Add a login** (id `add`, icon `plus`, opens form `add`). The form `pair` opens from the row
+`pair` of the connections, and still from the document (empty section and row) for an app that shows a document of
+v1.1. Either form posted as a plain tab action (an app older than forms) is refused `update_app`.
 
-Sections, in order, each only when non-empty:
+Sections, in order, each only when it has a row:
 
-1. **Waiting for you**: one section per open pick (id `pick:<request id>`, §7.3):
-   title `<receiver> asks for “<requested>” · code <code>`, footer `Expires in 4 min. Use opens the approval on your
-   phone.`; rows: the candidate records (row id = record id; title alias, subtitle host, `detail` the hint), each with
-   the action **Use** (id `pick`); last row `none` "None of these" with the destructive action **Decline** (id
-   `decline`; a candidate that needs a name, §4.3, has the badge `Needs a short name` and its **Use** is refused).
-   Then the section `repairs`: a row per pending re-pair, title `Receiver “<name>” restarted`, subtitle
-   `New key <fingerprint>. Approve on your phone (code <code>).` (no action: the confirm item carries the decision).
-2. **Logins** (id `logins`): one row per record, sorted by alias. Title alias; subtitle the first origin's host (and
-   `+N` more); `detail` the hint; badge `Recent` (accent) on `recent`, or `Needs a short name` (warning) for a login that
-   needs a name (§4.3: its subtitle is then the sentence, and its actions are **Edit** and **Delete** only). Actions
-   (a row has at most 4): **Use next** (id
-   `use_next`, marks `recent`), **Show** (id `show`, §6.5), **Edit** (id `edit`, form `edit`), **Delete** (id `delete`).
-3. **Receivers** (id `receivers`): one row per receiver that is not revoked and not waiting for its pairing's
-   approval (§8.3), row id = receiver id. Title the name; subtitle `Key <fingerprint> · seen 2 min ago`; badge
-   `online` (success) / `offline` (neutral) / `not trusted yet` (warning: a generation a re-pair made, §8.7, before
-   the phone has pinned it; a receiver paired by §8.3 is trusted from its approval on); actions **Forget logins** (`forget`, clears `known`, the list `vault_aliases` gives for it, with a question)
-   and **Revoke** (`revoke`, destructive, question "Revoke <name>? It stops working until you pair it again.").
-   Revoked by the tripwire: badge `revoked` (danger) for 7 days, subtitle `Two copies used it. Pair again if this
-   was you.`
-4. **Recent requests** (id `requests`): the last 20 requests, metadata only: title `<alias or requested> → <receiver>`,
-   subtitle the outcome word, `detail` how long ago. No action.
+1. **Waiting for you**: one section per open pick (id `pick:<request id>`, §7.3): title `<asker> asks to log in to
+   <host>` (the asker is "Claude", "ChatGPT", or the receiver's name for the agent), footer `Code <code> · expires in
+   4 min. Tap a login to approve it with Face ID.`; rows: the candidate records in the login row's recipe (below),
+   each with `tap` `pick` and the action **Use** (id `pick`); last row `none` "None of these" (lead `skipped`) with
+   `tap` `decline` and the destructive action **Decline** (id `decline`). A candidate that needs a name (§4.3) has the
+   badge `Needs a short name` and its **Use** is refused. Then the section `repairs`: a row per pending re-pair, lead
+   `laptop` in tone warning, title `<name> restarted`, subtitle `Approve on your iPhone · code <code>` (no action: the
+   confirm item carries the decision, and the key).
+2. **Connections** (id `receivers`): one row per receiver that is not revoked and not waiting for its pairing's
+   approval (§8.3), row id = receiver id, `page: true`, no actions (they are on its page): lead `laptop` (`server` for
+   memory mode), title the name, badge `online` (success), `offline` (neutral) or `needs approval` (warning: a
+   generation a re-pair made, §8.7, before the phone has pinned it), and, when not online, the subtitle `last seen 2 h
+   ago` or `not connected yet`. No key fingerprint. Revoked by the tripwire: badge `disconnected` (danger) for 7 days,
+   subtitle `Two copies used it. Connect it again if this was you.` The section always ends with the row `pair`: lead
+   `link` in tone accent, title `Connect a computer`, subtitle `Assistants log in to sites through it` only while no
+   computer is connected, `tap` `pair` and the action `pair` (icon `link`, form `pair`).
+3. **Logins** (id `logins`, `preview` 4): one row per record, the last used first, then the ones never used, the last
+   added first. Lead a monogram: the alias's first letter, upper-cased, keyed on the registrable domain of the first
+   origin (two logins of one site share its colour). Title the alias; subtitle `place · hint`, where place is the first
+   origin's host without `www.` and with ` +N` for more origins, left out when it equals the alias. Badge only `Needs a
+   short name` (warning). `page: true`. Actions (swipe and menu, a row has at most 4): **Use next** (id `use_next`,
+   icon `pin`, marks `recent`; not on the login that is `recent`), **Show on iPhone** (id `show`, icon `faceid`, §6.5),
+   **Edit** (id `edit`, icon `pencil`, form `edit`), **Delete** (id `delete`, icon `trash`); a login that needs a name
+   has **Edit** and **Delete** only. Without records, the one row `first`: lead `plus` in tone accent, `Add your first
+   login`, subtitle `Stored only on this iPhone`, `tap` `add` and the action `add` (form `add`).
+4. **Activity** (id `requests`, `preview` 3, footer `Last 24 hours.`): the requests of the last 24 hours, newest first,
+   at most 20 rows, metadata only. Consecutive requests of one record (or asked alias or site), receiver, client and
+   status, each within 60 minutes of the one after it, are one row with a count (`logged in (4)`). Title the record's
+   alias, or what was asked (the alias or the site's host); `detail` how long ago; subtitle the lower-case status word,
+   the asker, and the receiver's name only while two or more receivers are connected. Lead the status symbol: `done`
+   (success) for logged in; `waiting` (accent) for waiting and logging in; `attention` (warning) for code needed, site
+   awaits confirmation, wrong site, no login form, tab closed, computer didn't answer, no iPhone to approve; `failed`
+   (danger) for password refused, login refused, form refused input, failed; `skipped` (neutral) for you declined and
+   timed out. A failure code is never shown. No action.
 
 `empty`: title "No logins yet", text "Add one from your iPhone with Add. Assistants can then log in to that site
-after you approve on your phone."
+after you approve on your phone." (the connections' call to action means a document always has a row, so the hub
+shows it only in its own error cases).
+
+**Pages** (`GET /hub/v1/tab/page`). A login (`logins`, record id): lead its monogram, title the alias, subtitle the
+first origin's full host, `edit` **Edit** (form `edit`); actions **Show on iPhone** (first, so drawn tinted), **Use
+next** (unless it is `recent`), and the destructive **Delete login** with its question; facts `Last login` (`16 min
+ago · Claude` from the newest done request, the time of `used` once the request is gone, else `not used yet`),
+`Assistants use it next: Yes` on `recent`, `Sites` with two or more origins, `Hint` when set. A login that needs a name
+has a text block that says why and what to do, and no Show or Use next. A connected computer (`receivers`, receiver
+id): lead `laptop` or `server`, title the name, its badge and subtitle as on the row; facts `Connected` (the day),
+`Works through` (the backends, e.g. `Paseo`, when known), `Last login` (`16 min ago · <alias>`, from the newest done
+request through it); actions **Forget login choices** (`forget`, icon `reset`, clears `known`, the list `vault_aliases`
+gives for it, with a question) and the destructive **Disconnect** (`revoke`, icon `disconnect`, question "Disconnect
+<name>? Assistants can't log in through it until you connect it again."). Any other section or row, or one that is
+gone, answers `404 gone`. A page's actions post as the row's actions.
+
+**Confirmations opened in place.** **Show on iPhone** answers the id of the show confirmation it wrote, a pick the id
+of the login confirmation it leads to (`vault:<request id>`, written once the receiver's key is in), and the form
+`pair` the id of the trust confirmation (`vault:pair:<receiver id>`), in `confirm`; the hub passes it to the app only
+once it holds that confirmation. The toast stays for apps that predate it.
 
 Every action is re-authorized by vault against (`acc`, `sub`) and the current state, as the hub contract requires. An
 unknown or stale row or action answers `404 gone`; a request that is no longer picking, `gone` too.
@@ -699,15 +734,16 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
    dropped once a minute.
 2. **The receiver shows the code**: `XXXX XXXX XXXX XXXX` and a QR code of the 16 characters (§10, §9.2), and calls
    `pair_wait`.
-3. **The form `pair`.** On the phone the person opens the vault screen's **Pair** (the form `pair`: one required text
-   field `code`, `scan: qr`, `pins: receiver`, label "Code from the Mac") and scans the QR or types the code. The app
-   keeps what it sent for 10 minutes (hub contract G-PIN). vault takes the value through `wire.NormCode` and:
-   - it does not match `wire.PairCodeSyntax` → field error `invalid` (`Enter the 16 letters and digits the Mac shows,
-     or scan its QR code.`);
+3. **The form `pair`.** On the phone the person opens the vault screen's **Connect a computer** (the form `pair`: one
+   required text field `code`, `scan: qr`, `pins: receiver`, label "Code from the computer") and scans the QR or types
+   the code. The app keeps what it sent for 10 minutes (hub contract G-PIN). vault takes the value through
+   `wire.NormCode` and:
+   - it does not match `wire.PairCodeSyntax` → field error `invalid` (`Enter the 16 letters and digits the computer
+     shows, or scan its QR code.`);
    - no pending pairing has that code, or it expired, or a person bound it already → field error `not_found`
-     (`No Mac is waiting with this code. Press Connect on the Mac again and scan the new code.`). These **misses**
-     count per person: after **10 in an hour** the form answers `429 rate_limited` (`Too many codes that match no
-     Mac. Try again in an hour.`), for a right code too. Codes are 80-bit fingerprints of keys nobody but the receiver
+     (`No computer is waiting with this code. Press Connect on the computer again and scan the new code.`). These
+     **misses** count per person: after **10 in an hour** the form answers `429 rate_limited` (`Too many codes that
+     match no computer. Try again in an hour.`), for a right code too. Codes are 80-bit fingerprints of keys nobody but the receiver
      has seen; the limit keeps the form from being a cheap probe, it is not what protects the code;
    - the person's confirmation budget (§6.4) is spent → `429 rate_limited` (`Your iPhone already got the most
      approval requests for 10 minutes. Try again in a few minutes.`), and the code stays free.
@@ -859,7 +895,7 @@ makes no call. Keychain mode gets no ticket and never re-pairs: its identity sur
 
 ### 8.8 Revoking
 
-A receiver is revoked by: the person (screen action **Revoke**), `unpair` from `vaultd`, a denied re-pair, the
+A receiver is revoked by: the person (screen action **Disconnect**), `unpair` from `vaultd`, a denied re-pair, the
 tripwire, person delete, account delete. Revoking clears `known`, the ticket hash and the pending re-pair, ends the
 receiver's open requests (`failed`, `receiver_revoked`) and deletes their envelopes. **The capability hash is kept for 30
 days** so that the next call with the right capability and the right signature is answered `revoked` (a wrong one is
@@ -1661,8 +1697,8 @@ LaunchAgent, pairing by QR and by code, and a first login with no extra question
     update, **Deny** shows `keychain_denied` as one sentence. The child stops with Paseo (no `vaultd` left in `ps`) and
     comes back with it; an old LaunchAgent's `vaultd` is used instead of a child until it is removed. Today's pairing
     of a v1.0 `vaultd` keeps working after the update.
-13. Pairing v2 by QR and by code (§8.3, D5–D7): **Connect** shows the QR and the code; in the app, Vault, **Pair**: the
-    camera scans the QR, or the code is typed by hand (with spaces, dashes or in lower case); one Face ID; the screen
+13. Pairing v2 by QR and by code (§8.3, D5–D7): **Connect** shows the QR and the code; in the app, Vault, **Connect a
+    computer**: the camera scans the QR, or the code is typed by hand (with spaces, dashes or in lower case); one Face ID; the screen
     goes `scan` → `confirm` → **Paired** with the computer's name (a suffix when the name is taken). The three sheet
     cases: the code entered on this phone matches the key ("Matches the code you entered", Approve); a code entered on
     this phone that does not match (one Mac's code entered on the phone, another Mac's code entered on the web: the

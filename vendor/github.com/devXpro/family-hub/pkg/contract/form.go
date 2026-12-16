@@ -45,6 +45,8 @@ const (
 	FormMaxTextarea      = 4000
 	FormMaxTextareaBytes = 4 * FormMaxTextarea
 	FormMaxOptions       = 20 // options of a choice or people field, static or per opening
+	// FormMaxHelp is the most characters of a field's Help line, per language.
+	FormMaxHelp = 120
 )
 
 // Form is one form of the manifest.
@@ -93,6 +95,8 @@ type FormOption struct {
 	Emoji   string `json:"emoji,omitempty"`   // optional, before the label
 	Initial string `json:"initial,omitempty"` // people fields: as TabPerson.Initial
 	Me      bool   `json:"me,omitempty"`      // people fields: the viewer
+	// Color (people fields) is set by the hub, as TabPerson.Color; a module's value is dropped.
+	Color *int `json:"color,omitempty"`
 }
 
 // FormRequest is the body of POST /hub/v1/forms/{form}: the values the person sent, and the action that opened the

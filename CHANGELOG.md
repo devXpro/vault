@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+Needs a hub with leads, previews, taps, field help and confirmations in place (the hub's polish release): the module
+sends them, and a hub that predates them refuses its tab. No MCP tool changes, so updating keeps every connection.
+
+- **The screen reads like an iPhone list.** Connections first, with the computer's state and an always present
+  **Connect a computer** row; logins by last use (4, then "Show all") with a coloured monogram and "place · hint"; the
+  activity of the last 24 hours (3, then "Show all"), merged, worded for people with a status symbol and the asker's
+  name, never a failure code. One header button, **Add a login**; an empty vault shows two first steps.
+- **Pages.** A login's page: Show on iPhone, Use next, Edit, Delete login, the last login, whether assistants use it
+  next, its sites and hint. A computer's page: when it was connected, what it works through, its last login, Forget
+  login choices and Disconnect. No key fingerprint on the list or the pages.
+- **Confirmations open in place.** Show on iPhone, a pick and the pair form tell the app which confirmation to open.
+- **Forms.** No descriptions on add and edit (the app says where the sealed fields live), labels Username and Hint, a
+  help line under the site, the short name and the hint; pair is **Connect a computer** with the computer's path.
+- **One verb.** Connect and Disconnect on every screen, phone and Mac, in all languages.
+- **Paseo plugin:** the pairing card quotes the phone's path and shows the code in four groups; Connect and Disconnect.
+
 ## [1.1.7] - 2026-12-14
 
 The module does not change (updating it is optional); update the Paseo plugin to 1.1.7 (it rebuilds `vaultd`: macOS

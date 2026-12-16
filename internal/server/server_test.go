@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -373,6 +374,29 @@ func TestForms(t *testing.T) {
 	}
 	if m.Forms["edit"].Title["ru"] != "Изменить логин" {
 		t.Fatal("edit title")
+	}
+	// One help line under the site, the short name and the hint, in 14 languages; the edit's site says how the sealed
+	// fields are kept or replaced.
+	for _, name := range []string{"add", "edit"} {
+		for _, fl := range m.Forms[name].Fields {
+			want := fl.Key == "site" || fl.Key == "alias" || fl.Key == "hint"
+			if (len(fl.Help) > 0) != want || want && len(fl.Help) != 14 {
+				t.Fatalf("%s.%s help %v", name, fl.Key, fl.Help)
+			}
+			for lang, h := range fl.Help {
+				if n := utf8.RuneCountInString(h); n < 1 || n > contract.FormMaxHelp || strings.ContainsAny(h, "\n\r\t") {
+					t.Errorf("%s.%s help %s: %d characters", name, fl.Key, lang, n)
+				}
+			}
+		}
+	}
+	add, edit := m.Forms["add"].Fields, m.Forms["edit"].Fields
+	if add[3].Help["ru"] != "Так ассистенты называют этот логин. Если пусто — имя сайта." ||
+		add[4].Help["en"] != "Only you see it when approving, e.g. “work”." ||
+		add[0].Help["ru"] != "Можно несколько адресов через пробел." ||
+		edit[0].Help["ru"] != "Чтобы заменить имя пользователя и пароль, заполните сайт, имя пользователя и пароль. Пустые — останутся прежние." ||
+		edit[3].Help["ru"] != add[3].Help["ru"] {
+		t.Fatalf("help lines %v %v", add, edit)
 	}
 	p := m.Forms["pair"]
 	if p.Title["ru"] != "Подключить компьютер" || p.Title["en"] != "Connect a computer" || p.Submit["ru"] != "Подключить" ||

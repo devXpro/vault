@@ -110,6 +110,21 @@ forms:
         type: text
         required: true
         autocomplete: url
+        help:
+          en: "Several addresses, separated by spaces."
+          ru: "Можно несколько адресов через пробел."
+          uk: "Можна кілька адрес через пробіл."
+          pl: "Można podać kilka adresów, oddzielonych spacją."
+          de: "Mehrere Adressen, durch Leerzeichen getrennt."
+          fr: "Plusieurs adresses, séparées par des espaces."
+          es: "Varias direcciones, separadas por espacios."
+          it: "Più indirizzi, separati da spazi."
+          nl: "Meerdere adressen, gescheiden door spaties."
+          "pt-BR": "Vários endereços, separados por espaços."
+          tr: "Birden fazla adres, boşlukla ayrılmış."
+          ar: "عدة عناوين، تفصل بينها مسافات."
+          "zh-Hans": "可填多个地址，用空格分隔。"
+          "zh-Hant": "可填多個網址，以空格分隔。"
       - key: login
         label: &login
           en: "Username"
@@ -167,6 +182,21 @@ forms:
           "zh-Hans": "简称"
           "zh-Hant": "簡稱"
         type: text
+        help: &alias_help
+          en: "What assistants call this login. Empty: the site's name."
+          ru: "Так ассистенты называют этот логин. Если пусто — имя сайта."
+          uk: "Так асистенти називають цей логін. Якщо порожньо — назва сайту."
+          pl: "Tak asystenci nazywają ten login. Puste: nazwa strony."
+          de: "So nennen Assistenten diese Zugangsdaten. Leer: der Name der Website."
+          fr: "Le nom que les assistants donnent à cet identifiant. Vide : le nom du site."
+          es: "Así llaman los asistentes a este acceso. Vacío: el nombre del sitio."
+          it: "Il nome con cui gli assistenti chiamano questo accesso. Vuoto: il nome del sito."
+          nl: "Zo noemen assistenten deze inloggegevens. Leeg: de naam van de site."
+          "pt-BR": "Como os assistentes chamam este login. Vazio: o nome do site."
+          tr: "Asistanların bu girişe verdiği ad. Boşsa: sitenin adı."
+          ar: "الاسم الذي يستخدمه المساعدون لبيانات الدخول هذه. إن تُرك فارغًا: اسم الموقع."
+          "zh-Hans": "助手用这个名字称呼这条登录信息。留空则用网站名。"
+          "zh-Hant": "助理用這個名字稱呼這筆登入資訊。留空則用網站名稱。"
       - key: hint
         label: &hint
           en: "Hint"
@@ -184,6 +214,21 @@ forms:
           "zh-Hans": "提示"
           "zh-Hant": "提示"
         type: text
+        help: &hint_help
+          en: "Only you see it when approving, e.g. “work”."
+          ru: "Видна только вам при подтверждении, например «рабочий»."
+          uk: "Бачите лише ви під час підтвердження, наприклад «робочий»."
+          pl: "Widzisz ją tylko ty przy zatwierdzaniu, np. „służbowy”."
+          de: "Nur du siehst ihn beim Bestätigen, z. B. „Arbeit“."
+          fr: "Vous seul le voyez en approuvant, par ex. « travail »."
+          es: "Solo tú la ves al aprobar, p. ej., «trabajo»."
+          it: "Lo vedi solo tu quando approvi, ad es. «lavoro»."
+          nl: "Alleen jij ziet hem bij het goedkeuren, bijv. ‘werk’."
+          "pt-BR": "Só você vê ao aprovar, por exemplo, “trabalho”."
+          tr: "Onaylarken yalnızca siz görürsünüz, örneğin “iş”."
+          ar: "تراه أنت فقط عند الموافقة، مثل «العمل»."
+          "zh-Hans": "只有你在确认时能看到，例如“工作”。"
+          "zh-Hant": "只有你在確認時看得到，例如「工作」。"
   # The same fields in the same order. Left empty, the site, the username and the password stay as they are (a
   # rename); filled, all three replace the sealed ones.
   edit:
@@ -207,6 +252,21 @@ forms:
         label: *site
         type: text
         autocomplete: url
+        help:
+          en: "To replace the username and password, fill in the site, username and password. Left empty, they stay."
+          ru: "Чтобы заменить имя пользователя и пароль, заполните сайт, имя пользователя и пароль. Пустые — останутся прежние."
+          uk: "Щоб замінити ім’я користувача й пароль, заповніть сайт, ім’я користувача й пароль. Порожні — залишаться попередні."
+          pl: "Aby zmienić nazwę użytkownika i hasło, wypełnij stronę, nazwę użytkownika i hasło. Puste zostaną bez zmian."
+          de: "Um Benutzername und Passwort zu ersetzen, fülle Website, Benutzername und Passwort aus. Leer bleiben die alten."
+          fr: "Pour changer nom d’utilisateur et mot de passe, remplissez site, nom d’utilisateur et mot de passe. Vides : inchangés."
+          es: "Para cambiar usuario y contraseña, rellena sitio, usuario y contraseña. Si quedan vacíos, se mantienen."
+          it: "Per sostituire nome utente e password, compila sito, nome utente e password. Se vuoti, restano quelli attuali."
+          nl: "Vul site, gebruikersnaam en wachtwoord in om gebruikersnaam en wachtwoord te vervangen. Leeg: ze blijven."
+          "pt-BR": "Para trocar nome de usuário e senha, preencha site, nome de usuário e senha. Vazios, ficam os atuais."
+          tr: "Kullanıcı adı ve parolayı değiştirmek için siteyi, kullanıcı adını ve parolayı doldurun. Boşsa eskileri kalır."
+          ar: "لتغيير اسم المستخدم وكلمة المرور، املأ الموقع واسم المستخدم وكلمة المرور. إن تُركت فارغة تبقى كما هي."
+          "zh-Hans": "要更换用户名和密码，请填写网站、用户名和密码。留空则保持不变。"
+          "zh-Hant": "要更換使用者名稱和密碼，請填寫網站、使用者名稱和密碼。留空則維持不變。"
       - key: login
         label: *login
         type: sealed
@@ -220,9 +280,11 @@ forms:
       - key: alias
         label: *alias
         type: text
+        help: *alias_help
       - key: hint
         label: *hint
         type: text
+        help: *hint_help
   # Pairing (docs/PROTOCOL.md §8.3): the code the computer shows, scanned or typed. The iPhone app keeps it for 10
   # minutes and checks the key of the trust confirmation that follows against it (pins: receiver).
   pair:
