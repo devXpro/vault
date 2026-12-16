@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **Sites with an error-monitoring SDK no longer refuse the fill (`page_builtins`).** Such SDKs wrap
+  `addEventListener`, `removeEventListener` and `setTimeout` and replace `Function.prototype.toString` to hide their
+  wrappers. The fill now judges builtins with the `toString` of a fresh hidden `about:blank` frame, and takes the
+  wrapped ones that never see a value from that frame. A hook on the value path (`decode`, `JSON.parse`, the value
+  setter, `crypto.subtle`...) is still refused, now also when a replaced `toString` hides it. A page whose frame
+  cannot be verified is checked exactly as before.
+
 ## [1.1.7] - 2026-12-14
 
 The module does not change (updating it is optional); update the Paseo plugin to 1.1.7 (it rebuilds `vaultd`: macOS

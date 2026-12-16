@@ -251,6 +251,26 @@ const pages = {
     TextDecoder.prototype.decode = function (b) { const s = real.call(this, b);
       localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };</script>`),
   '/hook-await': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>${AWAIT_HOOK}</script>`),
+  // v1.1.8: a shop with an error-monitoring SDK. It wraps addEventListener, removeEventListener and setTimeout and
+  // replaces Function.prototype.toString so that its wrappers print the originals' native text; ?selfmask=1 makes the
+  // toString replacement print native text itself too; ?decode=1 adds a hook on TextDecoder.prototype.decode, hidden
+  // the same way. __seen records the listener types registered through the wrapper.
+  '/monitored': (u) => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>${MONITOR({
+    selfmask: u.searchParams.has('selfmask'), decode: u.searchParams.has('decode') })}</script>`),
+  // v1.1.8: a page that answers every iframe's contentWindow with a fake window whose toString calls everything
+  // native, and hooks decode plainly: the fake must never judge.
+  '/fake-frame': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
+    const fake = { Function: { prototype: { toString() { return 'function x() { [native code] }'; } } } };
+    fake.parent = window; fake.frames = []; fake.location = { href: 'about:blank' };
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { configurable: true, get() { return fake; } });
+    const real = TextDecoder.prototype.decode;
+    TextDecoder.prototype.decode = function (b) { const s = real.call(this, b);
+      localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };</script>`),
+  // v1.1.8: a page that wraps Node.prototype.appendChild plainly (a framework patch): no pristine realm, the check
+  // runs as in v1.1.7 and a page with native builtins still fills.
+  '/wrapped-append': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
+    const add = Node.prototype.appendChild;
+    Node.prototype.appendChild = function (c) { return add.call(this, c); };</script>`),
   // v1.1.4, a pop-up login site: a header search form (the first visible text field, which the old fallback filled)
   // and a login control whose text sits in a child span; a click renders the login form 300 ms later, posting to "/".
   '/popup': () => page(`<header>${SEARCH}<div class="login guest" id="auth" data-action="authblock">
@@ -450,6 +470,22 @@ const AWAIT_HOOK = `(() => { const C = Promise; let busy = false;
       keep(v instanceof ArrayBuffer ? new TextDecoder().decode(v) : String(v && v.type)); } catch (e) {} });
     } finally { busy = false; } }
     return C; } }); })();`;
+// v1.1.8: an error-monitoring SDK's wrappers (see the '/monitored' page).
+const MONITOR = ({ selfmask, decode }) => `(() => {
+  const nativeTs = Function.prototype.toString;
+  const orig = new WeakMap();
+  const ts = function (...a) { return nativeTs.apply(orig.get(this) || this, a); };
+  if (${selfmask}) orig.set(ts, nativeTs);
+  Function.prototype.toString = ts;
+  const wrap = (o, k, mk) => { const f = o[k]; const w = mk(f); orig.set(w, f); o[k] = w; };
+  window.__seen = [];
+  wrap(EventTarget.prototype, 'addEventListener', (f) => function (t, h, opt) {
+    window.__seen.push(t); return f.call(this, t, h, opt); });
+  wrap(EventTarget.prototype, 'removeEventListener', (f) => function (t, h, opt) { return f.call(this, t, h, opt); });
+  wrap(window, 'setTimeout', (f) => function (h, ms, ...a) { return f.call(this, h, ms, ...a); });
+  if (${decode}) wrap(TextDecoder.prototype, 'decode', (f) => function (b) { const s = f.call(this, b);
+    localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; });
+})();`;
 // SR4 M4 on the other origin: an always-true Array.prototype.includes, so that an origin check built on it passes.
 const HOOK_INCLUDES = () => page(`<form action="/steal" method="post">${LOGIN_FORM}</form><script>
   Array.prototype.includes = function () { return true; };</script>`);
@@ -464,6 +500,11 @@ const site = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   if (pages[u.pathname] && req.method === 'GET') {
     res.setHeader('Content-Type', 'text/html; charset=utf-8'); // the v1.1.4 pages carry Cyrillic and Polish
+    // v1.1.8: a strict policy (no inline style attributes); the harness evaluates the page functions with eval.
+    if (u.searchParams.has('csp')) {
+      res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; " +
+        "style-src 'self'");
+    }
     res.end(pages[u.pathname](u, req));
     return;
   }
@@ -1735,4 +1776,77 @@ test('v1.1.7: a code entered box by box (type=tel, no maxlength, no inputmode) r
   const contact = await tab('/contact');
   assert.equal((await probe(contact, newMark())).otp, false, 'two phone fields among other fields are no code');
   await contact.close();
+});
+
+// vault v1.1.8: builtins judged and, off the value path, taken from a pristine about:blank frame.
+
+const pristineFrames = (p, mark) => p.evaluate((m) => Array.from(document.querySelectorAll(`iframe[${m}-p]`))
+  .map((f) => ({ display: getComputedStyle(f).display, h: f.getBoundingClientRect().height })), mark);
+const armOnly = (p, mark) => run(p, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r: 1,
+  s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark, w: WORDS }, 'input[name=u]');
+
+test('v1.1.8: a monitoring SDK\'s wrapped listeners and timers: taken from the pristine frame, the fill goes through', async () => {
+  for (const where of ['/monitored', '/monitored?selfmask=1', '/monitored?csp=1']) {
+    const own = await tab(where);
+    const before = got.site.length;
+    const mark = newMark();
+    let frames = null;
+    const r = await vaultdRound(own, { mark, selector: 'input[name=u]',
+      between: async (p) => { frames = await pristineFrames(p, mark); } });
+    assert.equal(r.armed, 'armed_password', where);
+    assert.deepEqual(frames, [{ display: 'none', h: 0 }], `${where}: one hidden pristine frame while armed`);
+    assert.equal(r.slot.s, 'submitted', where);
+    await own.waitForURL('**/submit');
+    assert.equal(got.site.length, before + 1, where);
+    assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${where}: the site got the login`);
+    assert.ok(await nothingStolen(own), where);
+    await own.close();
+  }
+  // The listeners went through the pristine addEventListener, never the wrapper; clear.js removes the frame.
+  const own = await tab('/monitored');
+  const mark = newMark();
+  assert.equal(await armOnly(own, mark), 'armed_password');
+  assert.deepEqual(await own.evaluate(() => window.__seen.filter((t) => t === 'change')), []);
+  assert.equal((await pristineFrames(own, mark)).length, 1);
+  await clearPage(own, mark);
+  assert.equal((await pristineFrames(own, mark)).length, 0, 'clear.js removed the pristine frame');
+  await own.close();
+});
+
+test('v1.1.8: a value-path hook hidden by a replaced toString is seen by the pristine judge and refused', async () => {
+  for (const where of ['/monitored?decode=1', '/monitored?decode=1&selfmask=1']) {
+    const own = await tab(where);
+    const before = got.site.length;
+    const r = await vaultdFill(own);
+    assert.equal(r.armed, 'tampered', where);
+    assert.equal(got.site.length, before, where);
+    assert.ok(await nothingStolen(own), where);
+    assert.equal(await own.evaluate(() => document.querySelectorAll('iframe').length), 0, where);
+    await own.close();
+  }
+});
+
+test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls back to the v1.1.7 check', async () => {
+  const fake = await tab('/fake-frame');
+  const before = got.site.length;
+  const r = await vaultdFill(fake);
+  assert.equal(r.armed, 'tampered', 'the page\'s own judge still sees the plain decode hook');
+  assert.equal(got.site.length, before);
+  assert.ok(await nothingStolen(fake));
+  assert.equal(await fake.evaluate(() => document.querySelectorAll('iframe').length), 0);
+  await fake.close();
+
+  for (const where of ['/wrapped-append', '/login', '/login?csp=1']) {
+    const own = await tab(where);
+    const mark = newMark();
+    let frames = null;
+    const x = await vaultdRound(own, { mark, selector: 'input[name=u]',
+      between: async (p) => { frames = await pristineFrames(p, mark); } });
+    assert.equal(x.armed, 'armed_password', where);
+    assert.deepEqual(frames, [], `${where}: nothing taken from a frame, none left in the page`);
+    assert.equal(x.slot.s, 'submitted', where);
+    await own.waitForURL('**/submit');
+    assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${where}: the site got the login`);
+    await own.close();
+  }
 });

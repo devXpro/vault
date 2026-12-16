@@ -119,7 +119,23 @@ read files in its workspace.
   `Reflect.apply` it took, so a replacement made **after** the arm (`Function.prototype.call`, a prototype's method or
   setter, a global) is never called with a value; the promise check runs again right before the key and the
   plain text pass through an `await` (the slot then says `error`, detail `page_builtins`). The origin checks are plain
-  loops, not page methods, and the check itself uses no page method it has not checked. What is and is not possible
+  loops, not page methods, and the check itself uses no page method it has not checked. **The judge (v1.1.8).** A
+  page's own `Function.prototype.toString` is no judge: error-monitoring SDKs replace it so that their wrappers (of
+  `addEventListener`, `removeEventListener`, `setTimeout`) print the originals' native text, which hid them from the
+  check, and the same trick would hide a hook on the value path. The page function therefore creates a hidden
+  `about:blank` iframe in the form document, in the same task (no page script runs in between), and judges every
+  builtin with that fresh realm's `toString`. It trusts the frame only when the page's `createElement`,
+  `appendChild`, `setAttribute` and `contentWindow` getter are native by that judge, the frame's window is the form
+  window's child at an index (a script cannot redefine a `WindowProxy` index), its `frameElement` is the element just
+  made and its document an empty `about:blank`; otherwise the page's `toString` judges, exactly as before v1.1.8. A
+  builtin on the value path (the key, the drop file's bytes and text, the values, the awaits: `Reflect.apply`, the
+  descriptor and prototype lookups, `crypto.subtle`, `JSON.parse`, `TextDecoder`, `atob`, `charCodeAt`, `Uint8Array`,
+  `InputEvent`, `Promise`/`then`, `dispatchEvent`, the value setter and getter) is still refused when it is not native:
+  a page hooking it is refused, not worked around. Any other builtin (listeners, timers, the events that carry no
+  value, clicks, attributes, form getters, `URL`) that is not native, or whose text differs from the pristine one, is
+  taken from the pristine realm, so such a wrapper never sees a call of the fill. A page that knows this code can
+  still fake the frame (hook the creating builtins so they print native text, or plant a tampered child at an index)
+  as it could replace `toString` before: the speed bump below is unchanged against it. What is and is not possible
   in the main world: a script that ran in the page before can replace anything there, including
   `Function.prototype.toString` that the check relies on, so the check is **a speed bump against a page that knows
   this code**, not a barrier: it stops naive hooks (SR4 M4: a wrapped `TextDecoder.prototype.decode`, a
