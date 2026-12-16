@@ -138,4 +138,7 @@ var textsNL = map[string]string{
 	"tab.first_login_sub": "Alleen op deze iPhone bewaard",
 	"tab.pair_sub":        "Hierlangs loggen assistenten in op sites",
 	"tab.recent_footer":   "Afgelopen 24 uur.",
+
+	"ref.site_needs_login": "Vul gebruikersnaam en wachtwoord in om de site te wijzigen.",
+	"ref.name_needs_login": "Vul ook gebruikersnaam en wachtwoord in om de korte naam te bewaren.",
 }

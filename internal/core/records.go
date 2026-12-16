@@ -154,8 +154,9 @@ func (st *State) opener(form string, q contract.TabActionRequest) (*Record, *Ref
 	return nil, refGone
 }
 
-// FormGet answers what a form needs now (GET /hub/v1/forms/{form}): nothing for add and pair, the record's alias and
-// hint for an edit. No key: the login and the password are sealed to the person's phone.
+// FormGet answers what a form needs now (GET /hub/v1/forms/{form}): nothing for add and pair; for an edit the record's
+// site, alias and hint, and the stored bundle when the phone may prefill the login and the password from it
+// (editPrefill). No key: they are sealed to the person's phone, which alone opens the bundle.
 func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract.TabActionRequest) (contract.FormState, error) {
 	st, err := s.view(ctx, c.Acc, c.Sub)
 	if err != nil {
@@ -175,16 +176,79 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 		}
 		return contract.FormState{}, nil
 	}
-	v := map[string]string{"alias": rec.Alias}
-	notice := "" // the site's help says how the login and password are kept or replaced
+	v, _ := st.editPrefill(rec)
+	notice := ""
 	if st.needsName(rec) {
-		delete(v, "alias") // empty, to type
 		notice = tr(lang, "form.edit_notice_name")
+	}
+	return contract.FormState{Values: v, Notice: notice}, nil
+}
+
+// editPrefill is what the edit form of rec shows, and whether its bundle goes with it (sealed prefill, family-hub
+// docs/CONTRACT.md). The phone fills the login and the password from the bundle only when every text field of the
+// form equals, byte for byte, the text the bundle carries bound in; so the values are exactly those texts: the site
+// as it was sent, the alias as it was sent (Bound, empty for a default alias) and the hint. The bundle is offered
+// only when that holds and nothing else stands in the way:
+//   - not for a record that needs a name: two bundles of one site and no alias are the one swap the phone cannot see;
+//   - not for a drifted record (a rename kept the bundle): the phone would refuse it after a wasted Face ID; such a
+//     record shows its current alias, as before;
+//   - not without a stored bundle.
+func (st *State) editPrefill(rec *Record) (map[string]string, bool) {
+	v := map[string]string{"site": rec.Site}
+	offer := rec.Bundle != "" && rec.Form != ""
+	switch {
+	case st.needsName(rec):
+		offer = false // the alias stays empty, to type
+	case drifted(rec):
+		v["alias"], offer = rec.Alias, false
+	case rec.Bound != "":
+		v["alias"] = rec.Bound
 	}
 	if rec.Hint != "" {
 		v["hint"] = rec.Hint
 	}
-	return contract.FormState{Values: v, Notice: notice}, nil
+	return v, offer
+}
+
+// drifted reports whether a record's alias or hint may differ from the text its bundle carries bound in: a rename
+// kept the bundle (Drift), or, for a record saved before Drift existed, its alias is not the one bound (or, with none
+// bound, not the default). A hint renamed before Drift existed cannot be seen: it costs one refusal on the phone,
+// and the next save mends it.
+func drifted(rec *Record) bool {
+	if rec.Drift {
+		return true
+	}
+	if rec.Bound != "" {
+		return rec.Alias != strings.TrimSpace(rec.Bound)
+	}
+	return rec.Alias != origin.DefaultAlias(rec.Origins)
+}
+
+// sameSite reports whether a site text an edit sent without a bundle names the stored site: the same text once both
+// went through the app's normalization of a url field (trimmed, https:// in front of a text without a scheme). A
+// record saved without a scheme (an older app) comes back with one, and must still be a rename.
+func sameSite(sent, stored string) bool {
+	return sent == stored || appURL(sent) == appURL(stored)
+}
+
+// appURL is the iPhone app's normalization of a url field (HubKit Autocomplete.normalized).
+func appURL(s string) string {
+	t := strings.TrimSpace(s)
+	if t == "" || hasScheme(t) {
+		return t
+	}
+	return "https://" + t
+}
+
+// hasScheme reports whether s starts with an RFC 3986 scheme and "://".
+func hasScheme(s string) bool {
+	i := strings.Index(s, "://")
+	if i <= 0 || !(s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z') {
+		return false
+	}
+	return strings.IndexFunc(s[:i], func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.')
+	}) < 0
 }
 
 // FormPost takes a submitted form (POST /hub/v1/forms/{form}). Records change only here, from the iPhone app (R5): the
@@ -251,13 +315,22 @@ func (st *State) add(req contract.FormRequest, now time.Time, lang string) (stri
 	return tr(lang, "toast.added"), nil
 }
 
-// edit renames a record, or, with a new site and new login and password, replaces its bundle too. A new bundle makes
-// every receiver forget the record: its first use asks the person to pick it again. A record that needs a name
-// (needsName) is only mended by a new bundle that carries one, so a rename alone is refused.
+// edit renames a record, or, with a bundle, replaces it: the site, the login and the password the bundle carries. The
+// form shows the site prefilled, so a submission without a bundle is a rename when its site is empty or the stored
+// one (sameSite), and is refused when it names another site: a new site needs the login and the password sealed with
+// it. A new bundle makes every receiver forget the record: its first use asks the person to pick it again. A record
+// that needs a name (needsName) is only mended by a new bundle that carries one, so a rename alone is refused. A rename
+// that changes the alias or the hint marks the record drifted (Drift); a new bundle clears it.
 func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time, lang string) (string, error) {
 	site := req.Values["site"]
-	replace := site != "" || req.Bundle != ""
-	if !replace && st.needsName(rec) {
+	replace := req.Bundle != ""
+	switch {
+	case replace:
+	case site != "" && !sameSite(site, rec.Site):
+		return "", refSiteNeedsLogin
+	case st.needsName(rec) && strings.TrimSpace(req.Values["alias"]) != "":
+		return "", refNameNeedsLogin
+	case st.needsName(rec):
 		return "", refAliasNeeded
 	}
 	origins, bound := rec.Origins, rec.Bound
@@ -290,9 +363,13 @@ func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time, lang
 	if ref := checkHint(hint); ref != nil {
 		return "", ref
 	}
+	if !replace && (alias != rec.Alias || hint != rec.Hint) {
+		rec.Drift = true // the bundle keeps the old text bound in
+	}
 	rec.Alias, rec.Hint, rec.Updated = alias, hint, now.Unix()
 	if replace {
 		rec.Site, rec.Origins, rec.Form, rec.Bundle, rec.Bound = site, origins, formEdit, req.Bundle, bound
+		rec.Drift = false
 		rec.Device = confirm.BundleKID(req.Bundle)
 		for i := range st.Receivers {
 			st.Receivers[i].Known = slices.DeleteFunc(st.Receivers[i].Known, func(id string) bool { return id == rec.ID })

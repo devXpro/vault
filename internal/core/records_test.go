@@ -133,8 +133,8 @@ func TestEditRecord(t *testing.T) {
 	if got.Alias != "mail" || got.Hint != "work" || got.Bundle != rec.Bundle || !slices.Contains(e.state(a).receiver(mac.rcv).Known, rec.ID) {
 		t.Fatalf("rename %+v", got)
 	}
-	// A site without login and password, or the reverse, is refused at the empty side.
-	if err := post(map[string]string{"site": "https://new.example"}, ""); refusalCode(err) != "required" {
+	// Another site without login and password is refused on the login; login and password without the site on the site.
+	if err := post(map[string]string{"site": "https://new.example"}, ""); refusalCode(err) != "site_needs_login" {
 		t.Fatalf("site alone: %v", err)
 	}
 	values := map[string]string{"site": "", "alias": "mail"}
@@ -618,7 +618,7 @@ func TestNeedsName(t *testing.T) {
 			Row: work.ID, Action: actEdit, Bundle: bundle})
 		return err
 	}
-	if err := post(map[string]string{"alias": "work"}, ""); refusalCode(err) != "alias_needed" {
+	if err := post(map[string]string{"alias": "work"}, ""); refusalCode(err) != "name_needs_login" {
 		t.Fatalf("a rename alone: %v", err)
 	}
 	if err := post(map[string]string{}, ""); refusalCode(err) != "alias_needed" {

@@ -138,4 +138,7 @@ var textsZHHans = map[string]string{
 	"tab.first_login_sub": "仅保存在这台 iPhone 上",
 	"tab.pair_sub":        "助手通过它登录网站",
 	"tab.recent_footer":   "最近 24 小时。",
+
+	"ref.site_needs_login": "要更换网站，请输入用户名和密码。",
+	"ref.name_needs_login": "要保存简称，还需输入用户名和密码。",
 }

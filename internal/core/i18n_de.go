@@ -138,4 +138,7 @@ var textsDE = map[string]string{
 	"tab.first_login_sub": "Nur auf diesem iPhone gespeichert",
 	"tab.pair_sub":        "Darüber melden sich Assistenten auf Websites an",
 	"tab.recent_footer":   "Letzte 24 Stunden.",
+
+	"ref.site_needs_login": "Um die Website zu ändern, gib Benutzername und Passwort ein.",
+	"ref.name_needs_login": "Um den Kurznamen zu speichern, gib auch Benutzername und Passwort ein.",
 }

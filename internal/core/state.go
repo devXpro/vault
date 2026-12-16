@@ -44,6 +44,10 @@ type Record struct {
 	// left the alias empty (the domain is the alias) and for a record saved before aliases were bound: its
 	// confirmations expect the site only (see State.needsName).
 	Bound string `json:"bound,omitempty"`
+	// Drift: a rename that kept the bundle changed the alias or the hint, so the text the bundle carries bound in no
+	// longer equals the record's. The edit form then offers no bundle to prefill from (the phone would refuse it after
+	// Face ID). A new bundle clears it. See drifted for records saved before the flag.
+	Drift bool `json:"drift,omitempty"`
 }
 
 // Receiver is one pairing generation of a receiver (vaultd).

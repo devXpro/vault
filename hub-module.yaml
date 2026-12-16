@@ -110,7 +110,7 @@ forms:
         type: text
         required: true
         autocomplete: url
-        help:
+        help: &site_help
           en: "Several addresses, separated by spaces."
           ru: "Можно несколько адресов через пробел."
           uk: "Можна кілька адрес через пробіл."
@@ -229,8 +229,8 @@ forms:
           ar: "تراه أنت فقط عند الموافقة، مثل «العمل»."
           "zh-Hans": "只有你在确认时能看到，例如“工作”。"
           "zh-Hant": "只有你在確認時看得到，例如「工作」。"
-  # The same fields in the same order. Left empty, the site, the username and the password stay as they are (a
-  # rename); filled, all three replace the sealed ones.
+  # The same fields in the same order, the site, alias and hint prefilled. The iPhone app may fill the login and the
+  # password from the stored bundle (sealed prefill); without a new bundle the save is a rename (docs/PROTOCOL.md §4.2).
   edit:
     title:
       en: "Change login"
@@ -252,21 +252,7 @@ forms:
         label: *site
         type: text
         autocomplete: url
-        help:
-          en: "To replace the username and password, fill in the site, username and password. Left empty, they stay."
-          ru: "Чтобы заменить имя пользователя и пароль, заполните сайт, имя пользователя и пароль. Пустые — останутся прежние."
-          uk: "Щоб замінити ім’я користувача й пароль, заповніть сайт, ім’я користувача й пароль. Порожні — залишаться попередні."
-          pl: "Aby zmienić nazwę użytkownika i hasło, wypełnij stronę, nazwę użytkownika i hasło. Puste zostaną bez zmian."
-          de: "Um Benutzername und Passwort zu ersetzen, fülle Website, Benutzername und Passwort aus. Leer bleiben die alten."
-          fr: "Pour changer nom d’utilisateur et mot de passe, remplissez site, nom d’utilisateur et mot de passe. Vides : inchangés."
-          es: "Para cambiar usuario y contraseña, rellena sitio, usuario y contraseña. Si quedan vacíos, se mantienen."
-          it: "Per sostituire nome utente e password, compila sito, nome utente e password. Se vuoti, restano quelli attuali."
-          nl: "Vul site, gebruikersnaam en wachtwoord in om gebruikersnaam en wachtwoord te vervangen. Leeg: ze blijven."
-          "pt-BR": "Para trocar nome de usuário e senha, preencha site, nome de usuário e senha. Vazios, ficam os atuais."
-          tr: "Kullanıcı adı ve parolayı değiştirmek için siteyi, kullanıcı adını ve parolayı doldurun. Boşsa eskileri kalır."
-          ar: "لتغيير اسم المستخدم وكلمة المرور، املأ الموقع واسم المستخدم وكلمة المرور. إن تُركت فارغة تبقى كما هي."
-          "zh-Hans": "要更换用户名和密码，请填写网站、用户名和密码。留空则保持不变。"
-          "zh-Hant": "要更換使用者名稱和密碼，請填寫網站、使用者名稱和密碼。留空則維持不變。"
+        help: *site_help
       - key: login
         label: *login
         type: sealed

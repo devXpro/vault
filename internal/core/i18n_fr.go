@@ -138,4 +138,7 @@ var textsFR = map[string]string{
 	"tab.first_login_sub": "Stocké uniquement sur cet iPhone",
 	"tab.pair_sub":        "Les assistants se connectent aux sites par lui",
 	"tab.recent_footer":   "Dernières 24 heures.",
+
+	"ref.site_needs_login": "Pour changer de site, saisissez le nom d’utilisateur et le mot de passe.",
+	"ref.name_needs_login": "Pour enregistrer le nom court, saisissez aussi le nom d’utilisateur et le mot de passe.",
 }

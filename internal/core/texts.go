@@ -117,19 +117,21 @@ func (r *Refusal) Error() string { return r.Code }
 // Form and screen refusals (PROTOCOL §4.2). The sentence of each is in the catalogs under "ref."+code; the English one
 // is here, the others are put in by localize.
 var (
-	refAliasTaken   = newRefusal(422, "alias_taken", "alias")
-	refAliasInvalid = newRefusal(422, "alias_invalid", "alias")
-	refSiteInvalid  = newRefusal(422, "site_invalid", "site")
-	refTooManySites = newRefusal(422, "too_many_sites", "site")
-	refHintInvalid  = newRefusal(422, "hint_invalid", "hint")
-	refSiteRequired = newRefusal(422, "required", "site")
-	refPassRequired = newRefusal(422, "required", "password")
-	refAliasNeeded  = newRefusal(422, "alias_needed", "alias")
-	refNeedsName    = newRefusal(422, "login_needs_name", "")
-	refTooMany      = newRefusal(422, "too_many_records", "")
-	refGone         = newRefusal(404, "gone", "")
-	refUpdateApp    = newRefusal(400, "update_app", "")
-	refShowLimit    = newRefusal(429, "rate_limited", "")
+	refAliasTaken     = newRefusal(422, "alias_taken", "alias")
+	refAliasInvalid   = newRefusal(422, "alias_invalid", "alias")
+	refSiteInvalid    = newRefusal(422, "site_invalid", "site")
+	refTooManySites   = newRefusal(422, "too_many_sites", "site")
+	refHintInvalid    = newRefusal(422, "hint_invalid", "hint")
+	refSiteRequired   = newRefusal(422, "required", "site")
+	refPassRequired   = newRefusal(422, "required", "password")
+	refAliasNeeded    = newRefusal(422, "alias_needed", "alias")
+	refNeedsName      = newRefusal(422, "login_needs_name", "")
+	refSiteNeedsLogin = newRefusal(422, "site_needs_login", "login") // a new site without a new bundle
+	refNameNeedsLogin = newRefusal(422, "name_needs_login", "login") // a name for a needs-name login without a bundle
+	refTooMany        = newRefusal(422, "too_many_records", "")
+	refGone           = newRefusal(404, "gone", "")
+	refUpdateApp      = newRefusal(400, "update_app", "")
+	refShowLimit      = newRefusal(429, "rate_limited", "")
 )
 
 func newRefusal(status int, code, field string) *Refusal {

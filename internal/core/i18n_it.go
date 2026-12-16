@@ -138,4 +138,7 @@ var textsIT = map[string]string{
 	"tab.first_login_sub": "Salvato solo su questo iPhone",
 	"tab.pair_sub":        "Tramite esso gli assistenti accedono ai siti",
 	"tab.recent_footer":   "Ultime 24 ore.",
+
+	"ref.site_needs_login": "Per cambiare sito, inserisci nome utente e password.",
+	"ref.name_needs_login": "Per salvare il nome breve, inserisci anche nome utente e password.",
 }

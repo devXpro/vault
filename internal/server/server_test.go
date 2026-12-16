@@ -375,7 +375,7 @@ func TestForms(t *testing.T) {
 	if m.Forms["edit"].Title["ru"] != "Изменить логин" {
 		t.Fatal("edit title")
 	}
-	// One help line under the site, the short name and the hint, in 14 languages; the edit's site says how the sealed
+	// One help line under the site, the short name and the hint, in 14 languages; one wording for add and edit (the app
 	// fields are kept or replaced.
 	for _, name := range []string{"add", "edit"} {
 		for _, fl := range m.Forms[name].Fields {
@@ -394,7 +394,7 @@ func TestForms(t *testing.T) {
 	if add[3].Help["ru"] != "Так ассистенты называют этот логин. Если пусто — имя сайта." ||
 		add[4].Help["en"] != "Only you see it when approving, e.g. “work”." ||
 		add[0].Help["ru"] != "Можно несколько адресов через пробел." ||
-		edit[0].Help["ru"] != "Чтобы заменить имя пользователя и пароль, заполните сайт, имя пользователя и пароль. Пустые — останутся прежние." ||
+		edit[0].Help["ru"] != add[0].Help["ru"] || // one wording for both modes: the app says what empty sealed fields mean
 		edit[3].Help["ru"] != add[3].Help["ru"] {
 		t.Fatalf("help lines %v %v", add, edit)
 	}

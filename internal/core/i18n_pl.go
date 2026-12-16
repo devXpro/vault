@@ -138,4 +138,7 @@ var textsPL = map[string]string{
 	"tab.first_login_sub": "Przechowywany tylko na tym iPhonie",
 	"tab.pair_sub":        "Przez niego asystenci logują się na strony",
 	"tab.recent_footer":   "Z ostatnich 24 godzin.",
+
+	"ref.site_needs_login": "Aby zmienić stronę, wpisz nazwę użytkownika i hasło.",
+	"ref.name_needs_login": "Aby zapisać krótką nazwę, wpisz też nazwę użytkownika i hasło.",
 }

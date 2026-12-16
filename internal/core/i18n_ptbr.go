@@ -138,4 +138,7 @@ var textsPTBR = map[string]string{
 	"tab.first_login_sub": "Guardado só neste iPhone",
 	"tab.pair_sub":        "Por ele, os assistentes entram nos sites",
 	"tab.recent_footer":   "Últimas 24 horas.",
+
+	"ref.site_needs_login": "Para trocar o site, digite o nome de usuário e a senha.",
+	"ref.name_needs_login": "Para salvar o nome curto, digite também o nome de usuário e a senha.",
 }

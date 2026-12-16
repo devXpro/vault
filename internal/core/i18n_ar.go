@@ -138,4 +138,7 @@ var textsAR = map[string]string{
 	"tab.first_login_sub": "محفوظة على هذا الـ iPhone فقط",
 	"tab.pair_sub":        "عبره يسجّل المساعدون الدخول إلى المواقع",
 	"tab.recent_footer":   "آخر 24 ساعة.",
+
+	"ref.site_needs_login": "لتغيير الموقع، أدخل اسم المستخدم وكلمة المرور.",
+	"ref.name_needs_login": "لحفظ الاسم القصير، أدخل أيضًا اسم المستخدم وكلمة المرور.",
 }

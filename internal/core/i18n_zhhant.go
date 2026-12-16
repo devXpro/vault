@@ -138,4 +138,7 @@ var textsZHHant = map[string]string{
 	"tab.first_login_sub": "只儲存在這支 iPhone 上",
 	"tab.pair_sub":        "助理透過它登入網站",
 	"tab.recent_footer":   "最近 24 小時。",
+
+	"ref.site_needs_login": "要更換網站，請輸入使用者名稱和密碼。",
+	"ref.name_needs_login": "要儲存簡稱，還需輸入使用者名稱和密碼。",
 }

@@ -138,4 +138,7 @@ var textsTR = map[string]string{
 	"tab.first_login_sub": "Yalnızca bu iPhone’da saklanır",
 	"tab.pair_sub":        "Asistanlar sitelere onun üzerinden giriş yapar",
 	"tab.recent_footer":   "Son 24 saat.",
+
+	"ref.site_needs_login": "Siteyi değiştirmek için kullanıcı adını ve parolayı girin.",
+	"ref.name_needs_login": "Kısa adı kaydetmek için kullanıcı adını ve parolayı da girin.",
 }

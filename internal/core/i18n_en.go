@@ -140,4 +140,7 @@ var textsEN = map[string]string{
 	"tab.first_login_sub": "Stored only on this iPhone",
 	"tab.pair_sub":        "Assistants log in to sites through it",
 	"tab.recent_footer":   "Last 24 hours.",
+
+	"ref.site_needs_login": "To change the site, enter the username and password.",
+	"ref.name_needs_login": "To save the short name, enter the username and password too.",
 }

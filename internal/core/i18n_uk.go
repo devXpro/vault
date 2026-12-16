@@ -138,4 +138,7 @@ var textsUK = map[string]string{
 	"tab.first_login_sub": "Зберігається лише на цьому iPhone",
 	"tab.pair_sub":        "Через нього асистенти входять на сайти",
 	"tab.recent_footer":   "За останні 24 години.",
+
+	"ref.site_needs_login": "Щоб змінити сайт, введіть ім’я користувача й пароль.",
+	"ref.name_needs_login": "Щоб зберегти коротку назву, введіть також ім’я користувача й пароль.",
 }

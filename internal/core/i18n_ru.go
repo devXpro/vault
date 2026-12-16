@@ -138,4 +138,7 @@ var textsRU = map[string]string{
 	"tab.first_login_sub": "Хранится только на этом iPhone",
 	"tab.pair_sub":        "Через него ассистенты входят на сайты",
 	"tab.recent_footer":   "За последние 24 часа.",
+
+	"ref.site_needs_login": "Чтобы сменить сайт, введите имя пользователя и пароль.",
+	"ref.name_needs_login": "Чтобы сохранить короткое имя, введите также имя пользователя и пароль.",
 }
