@@ -263,6 +263,21 @@ forms:
         type: sealed
         seal: device
         autocomplete: current-password
+        help:
+          en: "Leave the username and password empty to keep them; to replace them, fill in both."
+          ru: "Оставьте имя пользователя и пароль пустыми, чтобы не менять их; чтобы заменить, заполните оба."
+          uk: "Залиште ім’я користувача й пароль порожніми, щоб не змінювати їх; щоб замінити, заповніть обидва."
+          pl: "Zostaw login i hasło puste, aby je zachować; aby je zmienić, wypełnij oba pola."
+          de: "Lass Benutzername und Passwort leer, um sie zu behalten; zum Ersetzen füll beide aus."
+          fr: "Laissez l’identifiant et le mot de passe vides pour les garder ; pour les remplacer, remplissez les deux."
+          es: "Deja vacíos el usuario y la contraseña para conservarlos; para cambiarlos, rellena ambos."
+          it: "Lascia vuoti nome utente e password per tenerli; per sostituirli, compila entrambi."
+          nl: "Laat gebruikersnaam en wachtwoord leeg om ze te houden; vul beide in om ze te vervangen."
+          "pt-BR": "Deixe o usuário e a senha vazios para mantê-los; para substituí-los, preencha os dois."
+          tr: "Korumak için kullanıcı adı ve parolayı boş bırakın; değiştirmek için ikisini de doldurun."
+          ar: "اترك اسم المستخدم وكلمة المرور فارغين للإبقاء عليهما؛ ولاستبدالهما املأ الحقلين معًا."
+          "zh-Hans": "用户名和密码留空则保持不变；要替换，请两项都填写。"
+          "zh-Hant": "使用者名稱和密碼留空則保持不變；要取代，請兩項都填寫。"
       - key: alias
         label: *alias
         type: text

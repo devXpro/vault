@@ -21,6 +21,8 @@ sends them, and a hub that predates them refuses its tab. No MCP tool changes, s
   for a login that needs a short name, nor after a rename that kept the bundle (the new `drift` flag). Only a new
   bundle replaces the login: without one an edit is a rename, and another site is refused ("To change the site, enter
   the username and password."); a site an older app stored without `https://` still counts as unchanged.
+- **Edit help on the password.** A line in 14 languages: leave the username and password empty to keep them, fill in
+  both to replace them (a partial fill replaces the login whole; App Store 1.0.0 does not show the line).
 - **Paseo plugin:** the pairing card quotes the phone's path and shows the code in four groups; Connect and Disconnect.
 
 ## [1.1.7] - 2026-12-14

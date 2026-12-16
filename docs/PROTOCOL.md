@@ -231,6 +231,15 @@ nothing. The hub passes it to the app's session only; the web and old apps never
   password too." with one.
 - An app from before the prefill shows the site filled and the sealed fields empty; leaving them empty is a rename, as
   before.
+- **A partial fill replaces the stored login whole.** A bundle always carries what the person typed in that save: if
+  only the password is typed, the bundle holds a password and no username, and the stored username is gone (§9.5 then
+  does a password-only fill). Keep-when-empty applies only when both sealed fields are empty (a rename). To lower the
+  risk the edit form's `password` field carries a help line: "Leave the username and password empty to keep them; to
+  replace them, fill in both." The newer app shows it and enforces all-or-none on an edit form with two or more
+  device-sealed fields, in every mode.
+- **Residual: App Store 1.0.0.** That version shows no `help` line and has no all-or-none check, so on 1.0.0 a
+  password-only edit still replaces the login whole. Vault cannot tell it from a full replace: it cannot open the
+  bundle.
 
 The module cannot open a bundle, so it checks that a valid bundle is present (`confirm.ValidBundle`) and leaves it to
 the app to enforce `required` on the sealed fields; a password-only bundle is therefore possible and `vaultd` handles it

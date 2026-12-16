@@ -343,9 +343,27 @@ Everything of 4.4, plus:
   masking itself (a field key it ever drew masked stays masked; with no record, masked), so a lying hub cannot expose
   a password that way. Residual: a field the phone draws in clear (the username), once the person taps it, reaches the
   keyboard, a third-party one included; the app blocks no keyboard. The opened values live in the sheet only, as best
-  effort: the card is covered when the app leaves the foreground or the screen is captured, a return from the
-  background within 60 s asks Face ID again (biometrics only, no passcode), and they are wiped after 60 s, on a cancel,
-  when the phone locks, and when the sheet closes.
+  effort, and the lifetime rules are as built, not absolute:
+  - the sealed card is covered at once when the app goes inactive or to the background, and while the screen is
+    captured (the capture state is read when the sheet appears, not only on a change);
+  - the cover comes off only after a biometrics-only check passes (no passcode), and a fill that lands while the app is
+    not in front waits for that check too;
+  - a return after 60 s or more in the background wipes the values instead of asking again; a shorter one asks Face ID;
+  - they are wiped on a cancel, when the sheet closes (the wipe covers the form's initial values as well, and a fill
+    that arrives after the close is ignored), and when protected data becomes unavailable (the phone locks).
+    iOS suspends the app a few seconds after it leaves the front, so a timer or the lock notice may never run while it
+    is suspended: the time check on return is what bounds the lifetime, not a timer;
+  - **Residual, the eye.** Once the person taps the eye on an opened password, that field is an ordinary text input:
+    a third-party keyboard with Full Access, VoiceOver, copy and Universal Clipboard can reach it, like the username.
+    The app blocks no keyboard.
+  - **Residual, masking.** A password field is drawn masked by what the phone saw on its first honest read of the
+    record (trust on first use): a hub that lies from the very first read on this phone can make it draw in clear.
+  - **A form with a repeated or malformed field key** is never filled: the phone refuses it, so an opened password can
+    not be copied into a text field and sent in `values`.
+- **Residual, a partial edit.** A save replaces the stored login whole (PROTOCOL §4.2), and the module cannot open a
+  bundle to see that the username is missing. The edit form's help line and the app's all-or-none rule guard against a
+  password-only save; App Store 1.0.0 has neither, so there it still replaces the login whole. That loses the stored
+  username (integrity of the person's own data); no secret leaves the phone.
 - It could **swap authentic bundles**: when the person saves login A, hand vault another bundle the phone really made
   for the same person and form (login B of the same site, saved earlier), so that a later approval of "A" logs the
   agent in as B. The signature cannot tell (it binds the person and the form, not the record), and the hub cannot
@@ -402,8 +420,10 @@ only logins the person approves to that receiver.
   cannot approve or open anything.
 - The sealed prefill of the edit form (PROTOCOL §4.2) opens a bundle on that phone too, after the same Face ID, so a
   thief gains nothing there either. A phone left unlocked with the edit sheet open shows the opened values only while
-  the app stays in front: the sealed card is covered when the app goes inactive, a return within 60 s needs Face ID
-  again (no passcode), and the values are wiped after 60 s in the background and when the phone locks.
+  the app stays in front: the sealed card is covered when the app goes inactive or to the background and while the
+  screen is captured, it is uncovered only by a biometrics-only check (no passcode), and a return after 60 s or more in
+  the background wipes the values (a timer cannot be relied on, as iOS suspends the app; the time is checked on
+  return). They are also wiped on a cancel, when the sheet closes, and when the phone locks (best effort).
 - The person removes the device in the hub; vault's confirms then report "no device can confirm" (H10).
 - The logins are not recoverable without the phone. That is intended: the person adds them again from a password
   manager (AutoFill), on the new phone.
