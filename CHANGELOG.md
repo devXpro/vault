@@ -8,6 +8,9 @@
   wrapped ones that never see a value from that frame. A hook on the value path (`decode`, `JSON.parse`, the value
   setter, `crypto.subtle`...) is still refused, now also when a replaced `toString` hides it. A page whose frame
   cannot be verified is checked exactly as before.
+- **A sign-up form is never filled.** When an unknown login brings up a sign-up form after a "Continue" step (names
+  and a new password), or the page is a password-change form, the fill ends `no_login_form` (detail `signup`) and the
+  password never goes into it. A login form that only marks its password field `new-password` still fills.
 
 ## [1.1.7] - 2026-12-14
 

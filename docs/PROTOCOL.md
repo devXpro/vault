@@ -1232,7 +1232,7 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    detail `no_textbox`). With text boxes, `arm.js` gets at most the first 3 refs in turn; since v1.1.6, when none arms
    (each answers `no_fields` or fails without ending the fill), it is evaluated once more without a `ref` (a search box
    at the top, the login form in a same-origin frame that the snapshot does not show) before the round ends
-   `no_login_form`/`no_fields`. `wrong_site` and `tampered` end the round at once; never more than one call without a
+   `no_login_form`/`no_fields`. `wrong_site`, `tampered` and `signup` end the round at once; never more than one call without a
    `ref` per round.
 4. **Arm.** `browser_evaluate` with `ref` = that field (or without one, step 3) and the function `arm.js` into which
    `vaultd` writes the allowed origins, a fresh 256-bit AES-GCM key (base64), the round (`1` or `2`), a random slot
@@ -1260,7 +1260,13 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    no ref in Paseo's snapshots) with that label, as the first child of the body (v1.1.5: Paseo's snapshot is cut after
    about 1500 nodes, so an input appended at the end of a long page would get no ref), always the TOP document's body
    (v1.1.6: Paseo's snapshot shows no element inside an iframe); registers a one-shot `change`
-   handler; returns **the round's type**:
+   handler. Since v1.1.8, before that, it answers `signup` (`no_login_form`, detail `signup`; nothing is added or
+   filled) when the form document shows a sign-up or password-change form: a visible password field with autocomplete
+   `new-password` whose form (without one, the document) also shows a field with autocomplete `given-name`,
+   `family-name` or `name`, or another password field (`new-password` alone does not count: some login forms set it to
+   keep autofill away). An unknown login sent in round 1 can bring a sign-up form up for round 2. The same check runs
+   again in the handler before any field is filled (slot `no_submit`, detail `signup`). Otherwise it returns **the
+   round's type**:
    `armed_password` when a password field it can fill (visible, enabled, not read-only) is shown at that moment (a
    password round: it fills the password, and the login too in round 1 or when the login field is empty), else `armed`
    (a login-only round). `vaultd` takes the round's type from this answer only, never from a reading of the page or

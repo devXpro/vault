@@ -690,6 +690,9 @@ func (f *fill) round(ctx context.Context, round int) (afterPassword bool, res ba
 			return false, result(backend.WrongSite, "arm"), false
 		case "tampered":
 			return false, result(backend.BackendUnavailable, "page_builtins"), false
+		case "signup":
+			// A sign-up or password-change form (an unknown login can bring one up): nothing is filled or uploaded.
+			return false, result(backend.NoLoginForm, "signup"), false
 		case "armed":
 			armed = true
 		case "armed_password":

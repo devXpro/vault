@@ -266,6 +266,19 @@ const pages = {
     const real = TextDecoder.prototype.decode;
     TextDecoder.prototype.decode = function (b) { const s = real.call(this, b);
       localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };</script>`),
+  // v1.1.8: what an unknown e-mail brings up after a shop's "Continue" step: a sign-up form (names, a new password,
+  // pre-checked consents, the shop's own validation).
+  '/signup': () => page(`<h1>Create account</h1><form action="/submit" method="post" novalidate>
+    <input name="email" type="email" autocomplete="email"><input name="firstName" autocomplete="given-name">
+    <input name="lastName" autocomplete="family-name"><input name="password" type="password" autocomplete="new-password">
+    <input type="checkbox" name="terms" checked><button type="submit">Create account</button></form>`),
+  // A password change: the current and a new password.
+  '/change-password': () => page(`<form action="/submit" method="post"><input name="old" type="password"
+    autocomplete="current-password"><input name="new" type="password" autocomplete="new-password">
+    <button type="submit">Save</button></form>`),
+  // A login form that sets "new-password" only to keep the browser's autofill away: still a login.
+  '/login-newpw': () => page(`<form action="/submit" method="post"><input name="u" autocomplete="username">
+    <input name="p" type="password" autocomplete="new-password"><button type="submit">Sign in</button></form>`),
   // v1.1.8: a page that wraps Node.prototype.appendChild plainly (a framework patch): no pristine realm, the check
   // runs as in v1.1.7 and a page with native builtins still fills.
   '/wrapped-append': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
@@ -1849,4 +1862,28 @@ test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls bac
     assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${where}: the site got the login`);
     await own.close();
   }
+});
+
+test('v1.1.8: a sign-up or password-change form is never filled; "new-password" alone on a login still fills', async () => {
+  for (const where of ['/signup', '/change-password']) {
+    for (const r of [1, 2]) {
+      const own = await tab(where);
+      const before = got.site.length;
+      const armed = await run(own, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r,
+        s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, null);
+      assert.equal(armed, 'signup', `${where} round ${r}`);
+      assert.equal(await own.locator('input[type=file]').count(), 0, `${where}: no drop input`);
+      assert.equal(await own.evaluate(() => document.querySelectorAll('iframe').length), 0, where);
+      assert.deepEqual(await values(own), ['on'].filter(() => where === '/signup'), `${where}: nothing filled`);
+      assert.equal(got.site.length, before, where);
+      await own.close();
+    }
+  }
+  const own = await tab('/login-newpw');
+  const x = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password');
+  assert.equal(x.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await own.close();
 });

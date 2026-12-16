@@ -507,6 +507,17 @@
 
   if (!allowed()) { dropRealm(); put('wrong_site'); return 'wrong_site'; }
   if (!intact) { dropRealm(); put('error', { d: 'page_builtins' }); return 'tampered'; }
+  // A sign-up or password-change form is never filled (v1.1.8): a visible password field for a new password
+  // (autocomplete "new-password") whose form (without one, the document) also shows a name field (autocomplete
+  // given-name, family-name, name) or another password field. "new-password" alone does not count: some login forms
+  // carry it to keep the browser's autofill away. An unknown login sent in round 1 can bring such a form up.
+  const signup = () => Array.from(doc.querySelectorAll('input[type="password"]')).filter(visible).some((p) => {
+    if (!tokens(p).includes('new-password')) return false;
+    const near = (p.form ? qsa(p.form, 'input') : Array.from(doc.querySelectorAll('input'))).filter((f) => f !== p && visible(f));
+    return near.some((f) => (getA(f, 'type') || '').toLowerCase() === 'password' ||
+      tokens(f).some((t) => t === 'given-name' || t === 'family-name' || t === 'name'));
+  });
+  if (signup()) { dropRealm(); return 'signup'; }
   const pw0 = findPassword();
   const login0 = findLogin(pw0);
   if (!pw0 && !login0) { dropRealm(); return 'no_fields'; }
@@ -549,6 +560,7 @@
       const pv = pwRound ? field(c, 'p') : null;
       c = null;
       if (pwRound && pv === null) { put('error'); return; } // a password round's drop file always has one
+      if (signup()) { put('no_submit', { d: 'signup' }); return; } // the page turned into a sign-up form meanwhile
       const pwSeen = findPassword();
       const pw = pwRound ? pwSeen : null; // a login-only round leaves a password field that appeared alone
       if (pwRound && !pw) { put('no_fields'); return; }
