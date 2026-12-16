@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.1.8] - 2026-12-16
+
+The module does not change (updating it is optional); update the Paseo plugin to 1.1.8 (it rebuilds `vaultd`: macOS
+asks once more for the Keychain item, click Always Allow).
+
 - **Sites with an error-monitoring SDK no longer refuse the fill (`page_builtins`).** Such SDKs wrap
   `addEventListener`, `removeEventListener` and `setTimeout` and replace `Function.prototype.toString` to hide their
   wrappers. The fill now judges builtins with the `toString` of a fresh hidden `about:blank` frame, and takes the
@@ -11,6 +16,7 @@
 - **A sign-up form is never filled.** When an unknown login brings up a sign-up form after a "Continue" step (names
   and a new password), or the page is a password-change form, the fill ends `no_login_form` (detail `signup`) and the
   password never goes into it. A login form that only marks its password field `new-password` still fills.
+- **Paseo plugin 1.1.8:** rebuilds this `vaultd`; no behaviour change of its own.
 
 ## [1.1.7] - 2026-12-14
 
