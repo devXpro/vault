@@ -27,6 +27,8 @@ const (
 	TabRuleEmoji        = "emoji"         // an emoji is too long or holds ASCII
 	TabRuleRefreshAfter = "refresh_after" // neither 0 nor TabRefreshMin..TabRefreshMax
 	TabRuleForm         = "form"          // an action's form is no form id, comes with a confirm, or is not declared
+	TabRuleIcon         = "icon"          // an action's icon is not one of TabIcons
+	TabRulePerson       = "person"        // a person's initial is no single character, or a block lacks its content
 )
 
 // TabError is the first rule a module's tab answer breaks. It names the rule and where, and never repeats the content:
@@ -81,6 +83,111 @@ func ParseTabActionResult(raw []byte) (TabActionResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// ParseTabPage parses and checks the answer of GET /hub/v1/tab/page with the rules of ParseTabDocument and ValidTabPage.
+// The error is a *TabError.
+func ParseTabPage(raw []byte) (TabPage, error) {
+	var page TabPage
+	if err := decodeTab(raw, &page); err != nil {
+		return TabPage{}, err
+	}
+	if err := ValidTabPage(&page); err != nil {
+		return TabPage{}, err
+	}
+	return page, nil
+}
+
+// ValidTabPage checks page against the rules of docs/CONTRACT.md ("Row pages") and replaces its texts by their cleaned
+// form (CleanTabText). A block of an unknown type is kept, with the content a block of that type would have emptied: a
+// newer module may send it, and the apps skip it. The error is a *TabError.
+func ValidTabPage(page *TabPage) error {
+	if page.Version != TabDocumentVersion {
+		return &TabError{Rule: TabRuleVersion, Path: "version", Msg: fmt.Sprintf("must be %d", TabDocumentVersion)}
+	}
+	var err error
+	if page.Title, err = tabText(page.Title, "title", TabMaxText, true); err != nil {
+		return err
+	}
+	if page.Subtitle, err = tabText(page.Subtitle, "subtitle", TabMaxSubtitle, false); err != nil {
+		return err
+	}
+	if err := tabEmoji(page.Emoji, "emoji"); err != nil {
+		return err
+	}
+	if err := checkTabBadge(page.Badge, "badge"); err != nil {
+		return err
+	}
+	if len(page.Blocks) > TabMaxBlocks {
+		return &TabError{Rule: TabRuleCount, Path: "blocks", Msg: fmt.Sprintf("at most %d blocks, got %d", TabMaxBlocks, len(page.Blocks))}
+	}
+	for i := range page.Blocks {
+		if err := checkTabBlock(&page.Blocks[i], fmt.Sprintf("blocks[%d]", i)); err != nil {
+			return err
+		}
+	}
+	if err := checkTabActions(page.Actions, "actions", TabMaxActions); err != nil {
+		return err
+	}
+	if e := page.Edit; e != nil {
+		edit := []TabAction{*e}
+		if err := checkTabActions(edit, "edit", 1); err != nil {
+			if te, ok := errors.AsType[*TabError](err); ok {
+				te.Path = strings.Replace(te.Path, "edit[0]", "edit", 1) // one action, not a list
+			}
+			return err
+		}
+		*e = edit[0]
+		if e.Form == "" {
+			return &TabError{Rule: TabRuleForm, Path: "edit.form", Msg: "the edit action must open a form"}
+		}
+		for _, a := range page.Actions {
+			if a.ID == e.ID {
+				return &TabError{Rule: TabRuleDuplicate, Path: "edit.id", Msg: "the id repeats within its scope"}
+			}
+		}
+	}
+	return nil
+}
+
+// checkTabBlock checks and cleans one block of a page by its type.
+func checkTabBlock(b *TabBlock, path string) error {
+	var err error
+	if b.Title, err = tabText(b.Title, path+".title", TabMaxText, false); err != nil {
+		return err
+	}
+	switch b.Type {
+	case BlockText:
+		if b.Text, err = tabText(b.Text, path+".text", TabMaxBlockText, true); err != nil {
+			return err
+		}
+		b.Facts, b.People = nil, nil
+	case BlockFacts:
+		if n := len(b.Facts); n < 1 || n > TabMaxFacts {
+			return &TabError{Rule: TabRuleCount, Path: path + ".facts", Msg: fmt.Sprintf("1 to %d facts, got %d", TabMaxFacts, n)}
+		}
+		for i := range b.Facts {
+			f, fpath := &b.Facts[i], fmt.Sprintf("%s.facts[%d]", path, i)
+			if f.Label, err = tabText(f.Label, fpath+".label", TabMaxFactLabel, true); err != nil {
+				return err
+			}
+			if f.Value, err = tabText(f.Value, fpath+".value", TabMaxFactValue, false); err != nil {
+				return err
+			}
+		}
+		b.Text, b.People = "", nil
+	case BlockPeople:
+		if n := len(b.People); n < 1 {
+			return &TabError{Rule: TabRuleCount, Path: path + ".people", Msg: "at least one person"}
+		}
+		if err := checkTabPeople(b.People, path+".people"); err != nil {
+			return err
+		}
+		b.Text, b.Facts = "", nil
+	default:
+		b.Text, b.Facts, b.People = "", nil, nil
+	}
+	return nil
 }
 
 func decodeTab(raw []byte, into any) error {
@@ -167,31 +274,14 @@ func checkTabRow(r *TabRow, path string, ids map[string]bool) error {
 	if r.Detail, err = tabText(r.Detail, path+".detail", TabMaxDetail, false); err != nil {
 		return err
 	}
-	if r.Emoji != "" {
-		if len(r.Emoji) > maxEmojiBytes {
-			return &TabError{Rule: TabRuleEmoji, Path: path + ".emoji", Msg: fmt.Sprintf("at most %d bytes", maxEmojiBytes)}
-		}
-		if i := strings.IndexFunc(r.Emoji, func(c rune) bool { return c < utf8.RuneSelf }); i >= 0 {
-			return &TabError{Rule: TabRuleEmoji, Path: path + ".emoji", Msg: "must not hold ASCII characters"}
-		}
-		// C1 controls and the replacement character are not ASCII, but are not an emoji either.
-		if i := strings.IndexFunc(r.Emoji, func(c rune) bool { return unicode.IsControl(c) || c == utf8.RuneError }); i >= 0 {
-			return &TabError{Rule: TabRuleEmoji, Path: path + ".emoji", Msg: "must not hold control or invalid characters"}
-		}
-		// A ZWJ or a tag belongs to an emoji sequence; a bidirectional control does not, and would reorder its neighbours.
-		if i := strings.IndexFunc(r.Emoji, isBidiControl); i >= 0 {
-			return &TabError{Rule: TabRuleEmoji, Path: path + ".emoji", Msg: "must not hold bidirectional controls"}
-		}
+	if err := tabEmoji(r.Emoji, path+".emoji"); err != nil {
+		return err
 	}
-	if b := r.Badge; b != nil {
-		if b.Text, err = tabText(b.Text, path+".badge.text", TabMaxBadge, true); err != nil {
-			return err
-		}
-		switch b.Tone {
-		case "", ToneNeutral, ToneAccent, ToneSuccess, ToneWarning, ToneDanger:
-		default:
-			return &TabError{Rule: TabRuleTone, Path: path + ".badge.tone", Msg: "not one of the tones of the contract"}
-		}
+	if err := checkTabPeople(r.People, path+".people"); err != nil {
+		return err
+	}
+	if err := checkTabBadge(r.Badge, path+".badge"); err != nil {
+		return err
 	}
 	if r.URL != "" {
 		if err := tabURL(r.URL, path+".url"); err != nil {
@@ -199,6 +289,90 @@ func checkTabRow(r *TabRow, path string, ids map[string]bool) error {
 		}
 	}
 	return checkTabActions(r.Actions, path+".actions", TabMaxActions)
+}
+
+// tabEmoji checks the emoji of a row, a page or a form field: empty, or at most maxEmojiBytes of non-ASCII characters
+// that are no control, replacement or bidirectional control character.
+func tabEmoji(emoji, path string) error {
+	if msg := emojiProblem(emoji); msg != "" {
+		return &TabError{Rule: TabRuleEmoji, Path: path, Msg: msg}
+	}
+	return nil
+}
+
+// emojiProblem is what is wrong with emoji, or "".
+func emojiProblem(emoji string) string {
+	switch {
+	case emoji == "":
+	case len(emoji) > maxEmojiBytes:
+		return fmt.Sprintf("at most %d bytes", maxEmojiBytes)
+	case strings.IndexFunc(emoji, func(c rune) bool { return c < utf8.RuneSelf }) >= 0:
+		return "must not hold ASCII characters"
+	// C1 controls and the replacement character are not ASCII, but are not an emoji either.
+	case strings.IndexFunc(emoji, func(c rune) bool { return unicode.IsControl(c) || c == utf8.RuneError }) >= 0:
+		return "must not hold control or invalid characters"
+	// A ZWJ or a tag belongs to an emoji sequence; a bidirectional control does not, and would reorder its neighbours.
+	case strings.IndexFunc(emoji, isBidiControl) >= 0:
+		return "must not hold bidirectional controls"
+	}
+	return ""
+}
+
+// ValidEmoji reports whether s may be sent for an emoji field of a form: "" or one that follows the rule of a row's
+// emoji (at most 16 bytes, no ASCII, no control or bidirectional characters).
+func ValidEmoji(s string) bool { return emojiProblem(s) == "" }
+
+// checkTabBadge checks and cleans a badge; nil is fine.
+func checkTabBadge(b *TabBadge, path string) error {
+	if b == nil {
+		return nil
+	}
+	var err error
+	if b.Text, err = tabText(b.Text, path+".text", TabMaxBadge, true); err != nil {
+		return err
+	}
+	switch b.Tone {
+	case "", ToneNeutral, ToneAccent, ToneSuccess, ToneWarning, ToneDanger:
+	default:
+		return &TabError{Rule: TabRuleTone, Path: path + ".tone", Msg: "not one of the tones of the contract"}
+	}
+	return nil
+}
+
+// checkTabPeople checks and cleans the people of a row or of a people block: at most TabMaxPeople, ids of the id
+// pattern and unique, a name of 1..TabMaxPersonName characters, an initial of no more than one emoji's length.
+func checkTabPeople(list []TabPerson, path string) error {
+	if len(list) > TabMaxPeople {
+		return &TabError{Rule: TabRuleCount, Path: path, Msg: fmt.Sprintf("at most %d people, got %d", TabMaxPeople, len(list))}
+	}
+	ids := make(map[string]bool, len(list))
+	for i := range list {
+		p, ppath := &list[i], fmt.Sprintf("%s[%d]", path, i)
+		if err := tabID(p.ID, ppath+".id", ids); err != nil {
+			return err
+		}
+		var err error
+		if p.Name, err = tabText(p.Name, ppath+".name", TabMaxPersonName, true); err != nil {
+			return err
+		}
+		if p.Initial, err = tabInitial(p.Initial, ppath+".initial"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tabInitial cleans and checks the initial of a person or of a people option: empty, or one character (grapheme) of at
+// most maxEmojiBytes bytes and no white space.
+func tabInitial(s, path string) (string, error) {
+	s, err := tabText(s, path, maxEmojiBytes, false)
+	if err != nil {
+		return "", err
+	}
+	if len(s) > maxEmojiBytes || strings.ContainsFunc(s, unicode.IsSpace) {
+		return "", &TabError{Rule: TabRulePerson, Path: path, Msg: "must be one character (a grapheme), without white space"}
+	}
+	return s, nil
 }
 
 // checkTabActions checks the actions of a row or of the document (at most limit) and cleans their texts. path names
@@ -224,6 +398,9 @@ func checkTabActions(list []TabAction, path string, limit int) error {
 		case "", ActionDefault, ActionDestructive:
 		default:
 			return &TabError{Rule: TabRuleStyle, Path: apath + ".style", Msg: "not one of the styles of the contract"}
+		}
+		if _, ok := TabIcons[a.Icon]; a.Icon != "" && !ok {
+			return &TabError{Rule: TabRuleIcon, Path: apath + ".icon", Msg: "not one of the names of TabIcons"}
 		}
 		switch {
 		case a.Form == "":
@@ -257,6 +434,23 @@ func CheckTabForms(doc TabDocument, forms map[string]Form) error {
 			if err := check(r.Actions, fmt.Sprintf("sections[%d].rows[%d].actions", i, j)); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// CheckTabPageForms is CheckTabForms for a page: every action of page, and its Edit, that opens a form names one of
+// forms. The error is a *TabError of TabRuleForm.
+func CheckTabPageForms(page TabPage, forms map[string]Form) error {
+	for k, a := range page.Actions {
+		if _, ok := forms[a.Form]; a.Form != "" && !ok {
+			return &TabError{Rule: TabRuleForm, Path: fmt.Sprintf("actions[%d].form", k),
+				Msg: "names a form the manifest does not declare"}
+		}
+	}
+	if e := page.Edit; e != nil {
+		if _, ok := forms[e.Form]; !ok {
+			return &TabError{Rule: TabRuleForm, Path: "edit.form", Msg: "names a form the manifest does not declare"}
 		}
 	}
 	return nil

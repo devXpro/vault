@@ -100,6 +100,61 @@ func (r *runner) tab(ctx context.Context) {
 		}
 	}
 	r.result("tab: get", err)
+	if r.tabDoc != nil {
+		r.tabPage(ctx, *r.tabDoc)
+	}
+}
+
+// pageUnknownRow is a row id the suite asks the page of: a module must answer 404 "gone" for a row it does not have.
+const pageUnknownRow = "conformance-unknown-row"
+
+// tabPage checks GET /hub/v1/tab/page of a module whose tab document has a row with page: true (docs/CONTRACT.md, "Row
+// pages"): the identity refusals, the page of that row by contract.ParseTabPage, and the 404 "gone" of a row it does
+// not have. A module whose tab shows no row with a page is not asked.
+func (r *runner) tabPage(ctx context.Context, doc contract.TabDocument) {
+	var section, row string
+	for _, s := range doc.Sections {
+		for _, rw := range s.Rows {
+			if rw.Page && row == "" {
+				section, row = s.ID, rw.ID
+			}
+		}
+	}
+	if row == "" {
+		return
+	}
+	target := func(section, row string) call {
+		return call{method: http.MethodGet, path: contract.PathTabPage + "?section=" + url.QueryEscape(section) +
+			"&row=" + url.QueryEscape(row), header: http.Header{"Accept-Language": {"en"}}}
+	}
+	get := target(section, row)
+	r.expectRefused(ctx, "refuse: unsigned tab page", get)
+	r.expectRefused(ctx, "refuse: wrong scope on tab page", withScope(get, contract.ScopeStatus))
+	a, err := r.do(ctx, withScope(get, contract.ScopeTab))
+	if err == nil {
+		err = decodeJSON(a, &struct{}{})
+	}
+	if err == nil {
+		page, perr := contract.ParseTabPage(a.body)
+		if perr == nil {
+			perr = contract.CheckTabPageForms(page, r.cfg.Manifest.Forms)
+		}
+		if perr != nil {
+			err = fmt.Errorf("the page breaks a rule: %w", perr)
+		}
+	}
+	r.result("tab: page", err)
+
+	a, err = r.do(ctx, withScope(target(section, pageUnknownRow), contract.ScopeTab))
+	if err == nil {
+		var gone struct {
+			Error string `json:"error"`
+		}
+		if a.status != http.StatusNotFound || json.Unmarshal(a.body, &gone) != nil || gone.Error != "gone" {
+			err = fmt.Errorf("a row the module does not have answered %d, want 404 {\"error\":\"gone\",\"message\":...}", a.status)
+		}
+	}
+	r.result("tab: page of an unknown row", err)
 }
 
 // expectRefused checks that c, which carries the identity c.scope names (none: no identity), is answered 401.

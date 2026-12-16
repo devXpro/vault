@@ -9,13 +9,14 @@ import (
 )
 
 // validateAutocomplete checks a field's autofill hint: empty, or one of AutocompleteTokens; a password hint only on a
-// field whose value is not shown; none on a date-time, which the apps fill with a picker.
+// field whose value is not shown; none on a date-time, emoji, choice or people field, which the apps fill with a
+// picker.
 func validateAutocomplete(ps *problems, code, field string, f SetupField) {
 	if f.Autocomplete == "" {
 		return
 	}
-	if f.Type == FieldDatetime {
-		ps.add(code, field, "a %q field takes no autofill hint", FieldDatetime)
+	if NoAutocomplete(f.Type) {
+		ps.add(code, field, "a %q field takes no autofill hint", f.Type)
 		return
 	}
 	if _, ok := AutocompleteTokens[f.Autocomplete]; !ok {
@@ -65,10 +66,13 @@ func validateForms(ps *problems, m Manifest) {
 				ps.add("form.field.duplicate", fpath+".key", "%q appears more than once", ff.Key)
 			}
 			seen[ff.Key] = true
-			if ff.Type != FieldText && ff.Type != FieldSecret && ff.Type != FieldSealed && ff.Type != FieldDatetime {
-				ps.add("form.field.type", fpath+".type", "must be %q, %q, %q or %q", FieldText, FieldSecret, FieldSealed,
-					FieldDatetime)
+			switch ff.Type {
+			case FieldText, FieldSecret, FieldSealed, FieldDatetime, FieldTextarea, FieldEmoji, FieldChoice, FieldPeople:
+			default:
+				ps.add("form.field.type", fpath+".type", "must be %q, %q, %q, %q, %q, %q, %q or %q", FieldText, FieldSecret,
+					FieldSealed, FieldDatetime, FieldTextarea, FieldEmoji, FieldChoice, FieldPeople)
 			}
+			validateFieldOptions(ps, fpath, ff)
 			validateFormTexts(ps, "form.field.label", fpath+".label", ff.Label, FormMaxLabel, true)
 			if ff.Step != "" {
 				ps.add("form.field.step", fpath+".step", "a form has no steps")
@@ -108,6 +112,37 @@ func validateFormTexts(ps *problems, code, field string, texts map[string]string
 		blank := strings.TrimSpace(texts[lang]) == "" && lang != "en" // an empty "en" is reported above
 		if blank || utf8.RuneCountInString(texts[lang]) > limit {
 			ps.add(code, lfield, "must have 1-%d characters", limit)
+		}
+	}
+}
+
+// validateFieldOptions checks a field's static options: only a choice or people field has them, at most FormMaxOptions,
+// ids of the tab's pattern and unique, labels per language of 1..FormMaxLabel characters with an "en" entry, an
+// optional emoji by the rule of a row's.
+func validateFieldOptions(ps *problems, field string, f SetupField) {
+	if len(f.Options) == 0 {
+		return
+	}
+	if f.Type != FieldChoice && f.Type != FieldPeople {
+		ps.add("form.field.options", field+".options", "only a field of type %q or %q has options", FieldChoice, FieldPeople)
+		return
+	}
+	if len(f.Options) > FormMaxOptions {
+		ps.add("form.field.options", field+".options", "must have at most %d options, got %d", FormMaxOptions, len(f.Options))
+	}
+	seen := make(map[string]bool, len(f.Options))
+	for i, o := range f.Options {
+		opath := fmt.Sprintf("%s.options[%d]", field, i)
+		switch {
+		case !reTabID.MatchString(o.ID):
+			ps.add("form.field.option", opath+".id", "must match %s", reTabID)
+		case seen[o.ID]:
+			ps.add("form.field.option", opath+".id", "%q appears more than once", o.ID)
+		}
+		seen[o.ID] = true
+		validateFormTexts(ps, "form.field.option", opath+".label", o.Label, FormMaxLabel, true)
+		if msg := emojiProblem(o.Emoji); msg != "" {
+			ps.add("form.field.option", opath+".emoji", "%s", msg)
 		}
 	}
 }

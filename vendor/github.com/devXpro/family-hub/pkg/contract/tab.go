@@ -15,6 +15,9 @@ const ScopeTab = "tab"
 const (
 	PathTab       = "/hub/v1/tab"
 	PathTabAction = "/hub/v1/tab/action"
+	// PathTabPage is GET /hub/v1/tab/page?section=<id>&row=<id>: the own page of a row that has TabRow.Page, scope
+	// ScopeTab, answered with a TabPage, or 404 {"error":"gone","message":"..."} when the row is gone for the person.
+	PathTabPage = "/hub/v1/tab/page"
 )
 
 // TabDocumentVersion is the only TabDocument.Version this contract knows.
@@ -40,6 +43,13 @@ const (
 	TabMaxURLBytes      = 2048
 	TabRefreshMin       = 15   // TabDocument.RefreshAfter bounds, seconds
 	TabRefreshMax       = 3600 //
+	TabMaxPeople        = 8    // TabRow.People and a BlockPeople block, each
+	TabMaxPersonName    = 40   // TabPerson.Name
+	TabMaxBlocks        = 12   // TabPage.Blocks
+	TabMaxBlockText     = 4000 // a BlockText block's Text
+	TabMaxFacts         = 20   // a BlockFacts block's Facts
+	TabMaxFactLabel     = 60   // TabFact.Label
+	TabMaxFactValue     = 200  // TabFact.Value
 )
 
 // Tab is the manifest's tab: its label and its icon.
@@ -92,6 +102,7 @@ var TabIcons = map[string]TabIcon{
 	"phone":      {SFSymbol: "phone", Lucide: "Phone"},
 	"photo":      {SFSymbol: "photo", Lucide: "Image"},
 	"pill":       {SFSymbol: "pills", Lucide: "Pill"},
+	"plus":       {SFSymbol: "plus", Lucide: "Plus"},
 	"school":     {SFSymbol: "graduationcap", Lucide: "GraduationCap"},
 	"star":       {SFSymbol: "star", Lucide: "Star"},
 	"wallet":     {SFSymbol: "wallet.bifold", Lucide: "Wallet"},
@@ -145,6 +156,12 @@ type TabRow struct {
 	Detail   string    `json:"detail,omitempty"`   // short trailing text, e.g. "in 2 h"
 	Emoji    string    `json:"emoji,omitempty"`    // one emoji (one grapheme) before the title
 	Badge    *TabBadge `json:"badge,omitempty"`
+	// People are the people the row is about, at most TabMaxPeople, ids unique within the row; the apps draw them as
+	// chips at the trailing edge of the row.
+	People []TabPerson `json:"people,omitempty"`
+	// Page says the row has a page of its own (GET /hub/v1/tab/page): a tap opens it. With both Page and URL, the page
+	// wins.
+	Page bool `json:"page,omitempty"`
 	// URL is https only: a tap opens it, after the hub has shown its host and the person confirmed.
 	URL string `json:"url,omitempty"`
 	// Actions are what the person can do with the row (swipe and menu in the app, a menu on the web).
@@ -168,6 +185,9 @@ type TabAction struct {
 	// it to POST /hub/v1/forms/{form} with this action's section, row and id. An action with a form has no Confirm.
 	// A client that predates forms posts the action instead: refuse it with a message such as "Update the app".
 	Form string `json:"form,omitempty"`
+	// Icon names one of TabIcons. A document action (TabDocument.Actions) with an icon is drawn as a round icon button
+	// in the header, its Title as the accessibility label; without one, as before.
+	Icon string `json:"icon,omitempty"`
 }
 
 // TabEmpty is the empty state of the tab.
@@ -194,3 +214,45 @@ type TabActionResult struct {
 	Document *TabDocument `json:"document,omitempty"`
 	Toast    string       `json:"toast,omitempty"`
 }
+
+// TabPerson is a person a row (or a page) is about, e.g. whom a reminder is for.
+type TabPerson struct {
+	ID      string `json:"id"`                // stable per person within the account (the module's own id); colours key on it
+	Name    string `json:"name"`              // 1..TabMaxPersonName characters, e.g. "Alice" or the viewer's own word "You"
+	Initial string `json:"initial,omitempty"` // one grapheme; empty: the first grapheme of Name, upper-cased
+	Me      bool   `json:"me,omitempty"`      // the viewer: the apps may order it first
+}
+
+// TabPage is the answer of GET /hub/v1/tab/page: one row's own screen.
+type TabPage struct {
+	Version  int         `json:"version"`            // TabDocumentVersion
+	Emoji    string      `json:"emoji,omitempty"`    // shown on a tile left of the title
+	Title    string      `json:"title"`              // at most TabMaxText characters
+	Subtitle string      `json:"subtitle,omitempty"` // under the title; at most TabMaxSubtitle
+	Badge    *TabBadge   `json:"badge,omitempty"`    // before the subtitle
+	Blocks   []TabBlock  `json:"blocks,omitempty"`   // at most TabMaxBlocks, drawn in order, each a titled card
+	Actions  []TabAction `json:"actions,omitempty"`  // at most TabMaxActions; their ids differ from Edit's
+	Edit     *TabAction  `json:"edit,omitempty"`     // shown as "Edit" at the top right; must have a Form
+}
+
+// TabBlock is one card of a TabPage.
+type TabBlock struct {
+	Type   string      `json:"type"`             // BlockText, BlockFacts or BlockPeople; an unknown type is skipped by the apps
+	Title  string      `json:"title,omitempty"`  // the card's header
+	Text   string      `json:"text,omitempty"`   // BlockText: 1..TabMaxBlockText characters, line breaks kept
+	Facts  []TabFact   `json:"facts,omitempty"`  // BlockFacts: 1..TabMaxFacts
+	People []TabPerson `json:"people,omitempty"` // BlockPeople: 1..TabMaxPeople
+}
+
+// TabFact is a label and its value, one line of a facts card.
+type TabFact struct {
+	Label string `json:"label"` // at most TabMaxFactLabel characters
+	Value string `json:"value"` // at most TabMaxFactValue characters
+}
+
+// Types of a TabBlock.
+const (
+	BlockText   = "text"
+	BlockFacts  = "facts"
+	BlockPeople = "people"
+)

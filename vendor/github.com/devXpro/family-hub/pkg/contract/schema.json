@@ -74,9 +74,10 @@
         "$ref": "#/$defs/field",
         "allOf": [
           { "not": { "required": ["seal"], "properties": { "seal": { "const": "device" } } } },
-          { "not": { "required": ["type"], "properties": { "type": { "const": "datetime" } } } }
+          { "not": { "required": ["type"], "properties": { "type": { "enum": ["datetime", "textarea", "emoji", "choice", "people"] } } } },
+          { "not": { "required": ["options"] } }
         ],
-        "description": "Setup refuses seal: device (the web app fills the setup, and it cannot seal to a device) and type datetime (forms only)."
+        "description": "Setup refuses seal: device (the web app fills the setup, and it cannot seal to a device), the types datetime, textarea, emoji, choice and people, and options (forms only)."
       }
     },
     "setup_scope": {
@@ -147,7 +148,7 @@
         "icon": {
           "enum": ["airplane", "alarm", "banknote", "bell", "bolt", "book", "calendar", "car", "cart", "chart",
             "checklist", "clock", "creditcard", "doc", "dumbbell", "folder", "fork", "gear", "heart", "house", "leaf",
-            "list", "mail", "map", "message", "pawprint", "people", "person", "phone", "photo", "pill", "school", "star",
+            "list", "mail", "map", "message", "pawprint", "people", "person", "phone", "photo", "pill", "plus", "school", "star",
             "wallet"]
         }
       }
@@ -171,7 +172,7 @@
             "minItems": 1,
             "maxItems": 20,
             "items": { "$ref": "#/$defs/field", "not": { "required": ["step"] } },
-            "description": "Fields of the setup form's kind, without step, or of type datetime (RFC 3339 with the UTC offset, no autocomplete); labels of at most 60 characters."
+            "description": "Fields of the setup form's kind, without step, or of type datetime (RFC 3339 with the UTC offset), textarea, emoji, choice or people (the last three take options; datetime, emoji, choice and people take no autocomplete); labels of at most 60 characters."
           }
         }
       }
@@ -184,7 +185,7 @@
       "additionalProperties": false,
       "required": ["key", "label", "type"],
       "description": "A field of the setup form or of a module form.",
-      "if": { "required": ["type"], "properties": { "type": { "const": "datetime" } } },
+      "if": { "required": ["type"], "properties": { "type": { "enum": ["datetime", "emoji", "choice", "people"] } } },
       "then": { "not": { "required": ["autocomplete"] } },
       "properties": {
         "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
@@ -193,7 +194,7 @@
           "required": ["en"],
           "additionalProperties": { "type": "string" }
         },
-        "type": { "enum": ["text", "secret", "sealed", "datetime"], "description": "datetime only in a form, never in setup." },
+        "type": { "enum": ["text", "secret", "sealed", "datetime", "textarea", "emoji", "choice", "people"], "description": "datetime, textarea, emoji, choice and people only in a form, never in setup." },
         "required": { "type": "boolean" },
         "step": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "One of setup_steps[].id; only in setup, and only with setup_steps." },
         "seal": { "enum": ["module", "device"], "description": "Only with type sealed: sealed to the module's key (module, the default) or to the person's own phone (device, only in a module form)." },
@@ -210,7 +211,23 @@
         "pins": {
           "enum": ["receiver"],
           "description": "A text field of a module form only, one per form: the fingerprint of a receiver being paired; the phone checks the module's next trust confirmation against it."
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/option" },
+          "description": "Static options of a choice or people field of a module form (a choice needs them unless the module sends them per opening, which replaces these)."
         }
+      }
+    },
+    "option": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "The value sent." },
+        "label": { "$ref": "#/$defs/texts", "additionalProperties": { "maxLength": 60 } },
+        "emoji": { "type": "string", "maxLength": 16, "description": "Optional, before the label." }
       }
     },
     "texts": {

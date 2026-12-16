@@ -106,6 +106,13 @@ const (
 	// FieldDatetime is a date and time the apps pick with a date-time picker in the person's time zone, sent as RFC
 	// 3339 with the UTC offset, seconds optional (ParseDatetime). Only a form field may have it, never a setup field.
 	FieldDatetime = "datetime"
+	// The next four are for form fields only, like FieldDatetime (docs/CONTRACT.md, "New field types"). FieldTextarea
+	// is a multi-line text, at most FormMaxTextarea characters. FieldEmoji is one emoji (ValidEmoji). FieldChoice is
+	// one of the field's options, sent as its id. FieldPeople is any number of them, sent as the ids joined by ",".
+	FieldTextarea = "textarea"
+	FieldEmoji    = "emoji"
+	FieldChoice   = "choice"
+	FieldPeople   = "people"
 )
 
 // Scopes of a module's setup (Manifest.SetupScope).
@@ -192,7 +199,7 @@ type Storage struct {
 type SetupField struct {
 	Key      string            `yaml:"key" json:"key"`
 	Label    map[string]string `yaml:"label" json:"label"` // language code ("ru", "en") -> label
-	Type     string            `yaml:"type" json:"type"`   // FieldText, FieldSecret or FieldSealed; FieldDatetime in a form
+	Type     string            `yaml:"type" json:"type"`   // FieldText, FieldSecret or FieldSealed; the other types in a form only
 	Required bool              `yaml:"required,omitempty" json:"required,omitempty"`
 	Step     string            `yaml:"step,omitempty" json:"step,omitempty"` // the SetupStep.ID it belongs to, with setup_steps
 	// Seal is where a FieldSealed value is sealed: SealModule (the default, also when empty) or SealDevice (the
@@ -209,6 +216,16 @@ type SetupField struct {
 	// fingerprint (confirm.Fingerprint) of a receiver the person is pairing. The phone that submits the form keeps it
 	// for PinsKeepSeconds and checks the module's next confirmation with Trust against it.
 	Pins string `yaml:"pins,omitempty" json:"pins,omitempty"`
+	// Options (FieldChoice and FieldPeople of a module form only) are the static options, at most FormMaxOptions. A
+	// FieldChoice needs them unless the module sends them per opening (FormState.Options), which replace these.
+	Options []FieldOption `yaml:"options,omitempty" json:"options,omitempty"`
+}
+
+// FieldOption is one option of a FieldChoice or FieldPeople field of the manifest.
+type FieldOption struct {
+	ID    string            `yaml:"id" json:"id"`                           // the value sent; matches the id pattern of the tab
+	Label map[string]string `yaml:"label" json:"label,omitempty"`           // language code -> label, "en" required
+	Emoji string            `yaml:"emoji,omitempty" json:"emoji,omitempty"` // optional, before the label
 }
 
 // The values of SetupField.Scan and SetupField.Pins.
