@@ -16,6 +16,11 @@ sends them, and a hub that predates them refuses its tab. No MCP tool changes, s
 - **Forms.** No descriptions on add and edit (the app says where the sealed fields live), labels Username and Hint, a
   help line under the site, the short name and the hint; pair is **Connect a computer** with the computer's path.
 - **One verb.** Connect and Disconnect on every screen, phone and Mac, in all languages.
+- **Change a login after one Face ID (sealed prefill).** The edit form prefills the site, the short name and the hint
+  as the stored bundle carries them, and offers that bundle so the iPhone can fill the username and the password; not
+  for a login that needs a short name, nor after a rename that kept the bundle (the new `drift` flag). Only a new
+  bundle replaces the login: without one an edit is a rename, and another site is refused ("To change the site, enter
+  the username and password."); a site an older app stored without `https://` still counts as unchanged.
 - **Paseo plugin:** the pairing card quotes the phone's path and shows the code in four groups; Connect and Disconnect.
 
 ## [1.1.7] - 2026-12-14

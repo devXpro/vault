@@ -286,6 +286,19 @@ vault holds metadata and ciphertext. It can:
   agent made it with `vault_target` in the last 30 minutes, checks that the tab is the agent's (in the workspace Paseo
   reports for it) and on the record's origin, and the confirmation names the agent; the harm is a login in another tab
   of the same person.
+- **offer a bundle to the edit form** (the sealed prefill, PROTOCOL §4.2): any authentic bundle of the person, for any
+  record, with any texts. The phone opens one only after its own signature check and one Face ID, and fills the login
+  and the password only when **every** text field of the form equals, byte for byte, the text bound in that bundle;
+  otherwise it shows them empty with a reason. So a stored secret is only ever shown, and re-sealed, beside the exact
+  site, alias and hint it was sealed with: vault cannot get it re-sealed for another site without the person typing
+  that site (and the app then says under the site that the login and password will be entered there). What it can
+  still do: offer an older bundle of the same texts (the record's previous password: shown, and re-sealed if the
+  person saves; nothing leaves the phone), or, ignoring its own rule, the bundle of another login of the same site
+  that carries no alias (the one swap the text check cannot see; an honest vault never offers a bundle for a login
+  that needs a name). The harm stays among the person's own logins of that site. Whether a value is drawn in clear
+  is the phone's decision, not the form's: a key the phone ever drew masked stays masked, and with no record it is
+  masked. The prefill writes nothing and sends nothing; it is a read of what every confirmation of the record already
+  names.
 
 It cannot open a bundle or an envelope, so it cannot get a password.
 
@@ -323,6 +336,16 @@ Everything of 4.4, plus:
   - drop or stall the pairing (availability).
 
   It cannot read a value, or reach a receiver paired before or after the compromise.
+- **The sealed prefill** (PROTOCOL §4.2). It forwards the edit form's bundle to the app's session only (never to a
+  browser) and checks only its shape. It can do what 4.4 says of vault (offer any authentic bundle of the person with
+  any texts: the phone's text check keeps every secret beside the text it was sealed with), drop the bundle
+  (the app then shows today's form), or serve a form schema that would draw the password in clear: the phone decides
+  masking itself (a field key it ever drew masked stays masked; with no record, masked), so a lying hub cannot expose
+  a password that way. Residual: a field the phone draws in clear (the username), once the person taps it, reaches the
+  keyboard, a third-party one included; the app blocks no keyboard. The opened values live in the sheet only, as best
+  effort: the card is covered when the app leaves the foreground or the screen is captured, a return from the
+  background within 60 s asks Face ID again (biometrics only, no passcode), and they are wiped after 60 s, on a cancel,
+  when the phone locks, and when the sheet closes.
 - It could **swap authentic bundles**: when the person saves login A, hand vault another bundle the phone really made
   for the same person and form (login B of the same site, saved earlier), so that a later approval of "A" logs the
   agent in as B. The signature cannot tell (it binds the person and the form, not the record), and the hub cannot
@@ -377,6 +400,10 @@ only logins the person approves to that receiver.
 
 - The records are sealed to that phone's Secure Enclave key, which needs Face ID with the current biometry set: a thief
   cannot approve or open anything.
+- The sealed prefill of the edit form (PROTOCOL §4.2) opens a bundle on that phone too, after the same Face ID, so a
+  thief gains nothing there either. A phone left unlocked with the edit sheet open shows the opened values only while
+  the app stays in front: the sealed card is covered when the app goes inactive, a return within 60 s needs Face ID
+  again (no passcode), and the values are wiped after 60 s in the background and when the phone locks.
 - The person removes the device in the hub; vault's confirms then report "no device can confirm" (H10).
 - The logins are not recoverable without the phone. That is intended: the person adds them again from a password
   manager (AutoFill), on the new phone.
@@ -425,12 +452,19 @@ code and, in the plugin's Details, a pinned phone's fingerprint that is not the 
 shows it). The owner unpairs and pairs again. Do not show the code to anyone (a screen share, a photo, a screenshot).
 
 **QR-jacking**, the other way round: anyone on the internet can start a pending pairing on the person's hub and show
-its QR on a page or in a message ("scan to re-pair your vault"). If the person scans it in Vault → Pair, the phone
-says "Matches the code you entered" (it does), and one Face ID trusts that stranger's receiver in the person's vault
-with their phone pinned. An injected assistant can then aim logins at it; since D8 a login that names one record goes
-straight to the confirmation, which shows the receiver's name. **Only scan the code your own Mac shows, right after
-you pressed Connect on it.** The pairing sheet lists the receivers the person already has, warns on one with the same
-name, and says that the new receiver will receive the logins the person approves.
+its QR on a page or in a message ("scan to re-pair your vault"). If the person scans it in Vault → Connect a computer,
+the phone says "Matches the code you entered" (it does), and one Face ID trusts that stranger's receiver in the
+person's vault with their phone pinned. An injected assistant can then aim logins at it; since D8 a login that names
+one record goes straight to the confirmation, which shows the receiver's name. **Only scan the code your own Mac
+shows, right after you pressed Connect on it.**
+
+With the polished app the confirmation opens in the pairing sheet itself (PROTOCOL §8.3, step 4), and when the code
+came from that sheet's camera a few seconds before and matches, Face ID **starts by itself**: for a first pairing there
+is **no tap left after the scan**, and the Face ID prompt is the last pause. Before it starts, the sheet shows the
+hub's name for the module, "Connect “<name>”?" with the name that will be pinned, and that this computer will receive
+the logins the person approves; it lists the receivers the person already has and warns on one with the same name,
+which keeps the Approve button instead. A typed or pasted code, VoiceOver, a cancel or leaving the app keeps the
+button too.
 
 Guessing needs a code of a pending pairing (500 at most at a time, each 10 minutes) out of 2^80, with at most 10 codes
 an hour per person that match nothing; a pending pairing is refused to everybody once bound. Codes are never logged.

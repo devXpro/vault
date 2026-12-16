@@ -146,6 +146,7 @@ Details of the envelope and the decision are in family-hub's `docs/CONTRACT.md` 
 | `bundle` | vault, opaque | the device-sealed bundle of one form submission (§3): `login`, `password` sealed, `site`, `alias` and `hint` bound in (H1). The record also stores which form (`add` or `edit`) produced it: the confirm names that form. |
 | `bound` | vault (encrypted at rest) | the `alias` text the bundle carries bound in, exactly as the form sent it with the bundle: the record's **explicit alias**. A rename keeps the bundle and so this text; every confirmation of the record expects it (§7.2). Empty when the person left the alias empty (the domain is the alias) and for a record saved before aliases were bound: its confirmations expect the site only, and it is used only while it is the person's one login for its site (§4.3) |
 | `device` | vault (not shown) | `confirm.BundleKID(bundle)`: the kid of the device key the bundle is sealed to (H9); only that device can approve |
+| `drift` | vault (not shown) | set by a rename that keeps the bundle and changes the alias or the hint, so the text the bundle carries bound in is no longer the record's; cleared by a new bundle. A drifted record offers no bundle to the edit form (§4.2, sealed prefill). A record saved before the flag counts as drifted when its alias is not `bound` (trimmed), or, with no `bound`, not the default alias; a hint renamed before it cannot be seen and costs one refusal on the phone, mended by the next save |
 | `created_at`, `updated_at`, `last_used_at` | vault | |
 
 No one-time-code seed (TOTP) in v1. Decision: a seed in the vault would make one approval worth two factors for good,
@@ -181,27 +182,55 @@ and every document; person delete erases the person's document; both drop the pe
 Records change only through module forms (C1) whose secret fields are sealed to the person's device (C2). The forms
 are offered only to clients that can seal to a device; the web cannot add or edit (H2).
 
-Form `add` ("Add a login"), opened from the screen's document action "Add":
+Form `add` ("Add a login"), opened from the screen's document action "Add a login" and from the logins' first row:
 
 | key | label (en) | type / seal | autocomplete | required |
 |---|---|---|---|---|
-| `site` | Website | text, bound into the bundle (H1), at most 512 bytes | `url` | yes |
-| `login` | Login | sealed to the device | `username` | yes |
+| `site` | Website | text, bound into the bundle (H1), at most 512 bytes; help "Several addresses, separated by spaces." | `url` | yes |
+| `login` | Username | sealed to the device | `username` | yes |
 | `password` | Password | sealed to the device | `current-password` | yes |
 | `alias` | Short name | text, bound; a confirmation expects it when it is given (§7.2) | — | no; empty means the site's domain (§4.3), and is refused `alias_needed` when another login exists for the site or the domain is taken |
-| `hint` | Hint shown on your phone | text, bound, at most 40 characters | — | no |
+| `hint` | Hint | text, bound, at most 40 characters | — | no |
 
-Form `edit` ("Change login"), opened from a record row's "Edit" action: the same fields for that record (H3: a form
-opened from a row knows the row), none of them required. `alias` and `hint` are prefilled (H3), except the `alias` of
-a login that needs a name (§4.3): that one is empty, to type, and the form's notice says why.
+Form `edit` ("Change login"), opened from a login's page ("Edit") or its row: the same fields for that record (H3: a
+form opened from a row knows the row), none of them required.
 
-- `site`, `login` and `password` all empty: only `alias` and `hint` change (a rename); the bundle stays.
-- Any of the three given: all three are required (`required` on the empty ones), and a new bundle replaces the old one
-  (AutoFill makes `login` and `password` one tap). There is no way to keep a secret value without entering it: the
-  module cannot read the old bundle to merge it. The alias is as on `add` (prefilled; optional unless another login
-  exists for the site, §4.3).
-- A login that needs a name (§4.3) is changed only by a new bundle that carries an alias: a rename alone is refused
-  `alias_needed`.
+**What it prefills.** The texts the record's bundle carries bound in, exactly as they were sent: `site` (the site
+text, scheme and all), `alias` (`bound`; empty for a record whose alias is the default domain, the help line says
+so) and `hint`. Two exceptions: a login that needs a name (§4.3) has `alias` empty, to type, and the form's notice
+says why; a drifted record (`drift`, §4.1) shows its current alias.
+
+**Sealed prefill** (hub contract "Sealed prefill", `FormState.bundle`). With those values the form state carries
+`bundle: {form, value}`: the record's stored bundle and the form it was sealed for (`add` or `edit`), the same pair
+every confirmation of the record names. The person's iPhone, and only the one that sealed it, checks its own signature
+on it before Face ID, opens it after one Face ID, and fills `login` and `password` only when every text field of the
+form equals, byte for byte, the text bound in it; otherwise it shows the fields empty with a reason. Vault offers it
+only when all of these hold:
+- the record does not need a name (§4.3): two bundles of one site that carry no alias are the one swap the phone's
+  text check cannot tell apart, and the save the person must make there would make a swap permanent (SR1 P-L1);
+- the record has not drifted: its bound text would not match, and the phone would refuse it after a wasted Face ID;
+- a bundle is stored.
+
+Offering it costs nothing new: the module sends the same bundle in every confirmation, holds no key and learns
+nothing. The hub passes it to the app's session only; the web and old apps never see it and show the form as before.
+
+**Saving** (the module promises keep-when-empty, which the app's fallback relies on):
+- **With a bundle**, a new bundle replaces the old one: `site` is required (`required`), the bundle's `site`, alias
+  and hint become the record's, `drift` is cleared, and the record leaves every receiver's `known`. The app seals a
+  fresh bundle on every save it makes in prefilled mode, so the bound text never drifts from the record's. There is no
+  way to keep a secret value without the phone's bundle: the module cannot read the old one to merge it. The alias is
+  as on `add` (optional unless another login exists for the site, §4.3).
+- **Without a bundle**, it is a rename: only `alias` and `hint` change and the bundle stays. `site` must be empty or
+  name the stored site: equal to it once both went through the app's normalization of a `url` field (trimmed, and
+  `https://` in front of a text without a scheme), so a site an older app stored without a scheme (`ipko.pl`) and the
+  app sends back as `https://ipko.pl` is still a rename (SR1 X-L1); the stored text is kept as it was. Another site is
+  refused on `login`, `site_needs_login` "To change the site, enter the username and password.": a site is only ever
+  changed together with the login and password sealed to it. A rename that changes the alias or the hint sets `drift`.
+- A login that needs a name (§4.3) is changed only by a new bundle that carries an alias: a rename alone is refused,
+  `alias_needed` with no alias typed, or on `login` `name_needs_login` "To save the short name, enter the username and
+  password too." with one.
+- An app from before the prefill shows the site filled and the sealed fields empty; leaving them empty is a rename, as
+  before.
 
 The module cannot open a bundle, so it checks that a valid bundle is present (`confirm.ValidBundle`) and leaves it to
 the app to enforce `required` on the sealed fields; a password-only bundle is therefore possible and `vaultd` handles it
@@ -217,7 +246,8 @@ another.", `alias` `alias_invalid` "Use lowercase letters, digits, dots and dash
 the website's address, e.g. https://example.com.", `site` `too_many_sites` "At most five addresses.", `login` /
 `password` `required` "Required.", `alias` `alias_needed` "Another login exists for this site. Give this one a short
 name." (the alias is empty and another login has the site, or the site's domain is already the alias of another
-login), form-level `too_many_records` "You have 500 logins, the most a person
+login), `login` `site_needs_login` and `name_needs_login` (an edit without a bundle, above), form-level
+`too_many_records` "You have 500 logins, the most a person
 can keep." An `alias` with control or format characters (around the name too, e.g. a newline) is `alias_invalid`: the
 text travels as an `expect` value. Editing with a new `login`/`password`/`site` removes the record from every
 receiver's `known` (`vault_aliases` stops listing it for them); a rename keeps it known. In a rename, absent `alias`/`hint` keep the
@@ -523,6 +553,8 @@ an ordinary alert to the person, `No login named “bank.example” to show.` Wh
 an alert to the person with the sentence of §4.3, and the same answer to the assistant. Rate: 5 per person in 10 minutes, and the
 confirmation budget (§6.4) (then the same answer, nothing sent). The screen's row action **Show** does the same for
 that row (refused `rate_limited` past either limit, and `login_needs_name` for a login that needs a name, §4.3).
+Besides these confirmations, the phone opens a bundle in one more place: the edit form's sealed prefill (§4.2), on
+that phone, after one Face ID, into the form's own fields, and only beside the exact text it was sealed with.
 
 ### 6.6 Errors
 
@@ -589,7 +621,8 @@ A request ends at its own deadline (not at the next sweep) and is kept 24 h afte
      only when the record's bundle carries one (§4.1) (H4:
      the phone compares the bound text byte for byte, and fails `mismatch` on a bundle of another record, §4.2; the
      sheet shows both under "Checked"; `alias` is the text the bundle carries, which a rename does not change, so
-     after a rename the title's alias and the checked one differ until the record is saved with a new bundle; a
+     after a rename the title's alias and the checked one differ until the record is saved with a new bundle (a
+     save from the prefilled edit form always is, §4.2); a
      record without an explicit alias has the site only, and is never confirmed while another login exists for its
      site, §4.3); `receiver` `{id, name, identity, key, key_exp, key_nonce, key_sig}` (the §3 key statement, with
      `key_nonce` = the request id); `context` (below).
@@ -775,6 +808,14 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
    module's trusted receivers, warns on one with the same name, and says that the receiver will receive the logins the
    person approves. Only phones that registered the `trust` confirmation feature get it; when none can, the result is
    `no_devices` at once.
+
+   **In place (the polished app).** The form's answer names the trust confirmation (`confirm` = `vault:pair:<rcv>`,
+   §5), and the app turns the pairing sheet itself into it. Before Face ID the compact view shows the hub's module
+   label, the app's own sentence with the name to be pinned ("Connect “<name>”?", the module's title under it) and
+   that the computer will receive the logins the person approves (SR1 C-M2). When the code was scanned by this sheet's
+   camera less than 10 s before and matches, with no warning, Face ID starts by itself: a first pairing then has **no
+   tap left after the scan** (THREATS §4.13). Typed or pasted codes, a cancel, VoiceOver or a scene that left the
+   foreground keep the Approve button. An app that ignores `confirm` shows the toast and the push as before.
 5. **The result of `vault:pair:<rcv>`.**
    - `approved`, checked with `confirm.VerifyAnswer` → the receiver is `trusted: true` and keeps
      `device = Confirm.DevicePub`, the signing key of the phone that approved. `pair_wait` answers `paired` with

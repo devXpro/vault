@@ -65,6 +65,9 @@ type Check struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail,omitempty"`
+	// Warn marks a passed check with advice in Detail: the module keeps the contract, but the hub's apps would draw it
+	// better otherwise. It never fails the run.
+	Warn bool `json:"warn,omitempty"`
 }
 
 // Report is the outcome of a run, in the order the checks ran.
@@ -85,16 +88,24 @@ func (r Report) OK() bool {
 // String renders the report for a terminal or a job log, one line per check and a summary.
 func (r Report) String() string {
 	var b strings.Builder
-	failed := 0
+	failed, warned := 0, 0
 	for _, c := range r.Checks {
-		if c.OK {
+		switch {
+		case c.OK && c.Warn:
+			warned++
+			fmt.Fprintf(&b, "WARN %s: %s\n", c.Name, c.Detail)
+		case c.OK:
 			fmt.Fprintf(&b, "PASS %s\n", c.Name)
-			continue
+		default:
+			failed++
+			fmt.Fprintf(&b, "FAIL %s: %s\n", c.Name, c.Detail)
 		}
-		failed++
-		fmt.Fprintf(&b, "FAIL %s: %s\n", c.Name, c.Detail)
 	}
-	fmt.Fprintf(&b, "%d passed, %d failed\n", len(r.Checks)-failed, failed)
+	if warned > 0 {
+		fmt.Fprintf(&b, "%d passed, %d failed, %d warnings\n", len(r.Checks)-failed, failed, warned)
+	} else {
+		fmt.Fprintf(&b, "%d passed, %d failed\n", len(r.Checks)-failed, failed)
+	}
 	return b.String()
 }
 
@@ -189,6 +200,11 @@ type runner struct {
 
 func (r *runner) pass(name string) {
 	r.report.Checks = append(r.report.Checks, Check{Name: name, OK: true})
+}
+
+// warn records a passed check with advice (Check.Warn).
+func (r *runner) warn(name, format string, args ...any) {
+	r.report.Checks = append(r.report.Checks, Check{Name: name, OK: true, Warn: true, Detail: fmt.Sprintf(format, args...)})
 }
 
 func (r *runner) fail(name, format string, args ...any) {

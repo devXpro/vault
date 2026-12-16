@@ -237,6 +237,7 @@ func validateSetup(ps *problems, m Manifest) {
 		if strings.TrimSpace(f.Label["en"]) == "" {
 			ps.add("setup.label", field+".label", "must have an \"en\" entry")
 		}
+		validateFieldHelp(ps, "setup.help", field+".help", f)
 		validateSeal(ps, "setup.seal", field, f)
 		if f.Seal == SealDevice && f.Type == FieldSealed {
 			ps.add("setup.seal", field+".seal", "only a field of a module form may be sealed to the device: the web "+

@@ -155,6 +155,7 @@ func checkFormOptions(all map[string][]FormOption, fields map[string]SetupField)
 			if o.Initial, err = tabInitial(o.Initial, opath+".initial"); err != nil {
 				return nil, err
 			}
+			o.Color = nil // the hub's, never the module's
 		}
 	}
 	return all, nil

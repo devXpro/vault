@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -101,7 +102,23 @@ func (r *runner) tab(ctx context.Context) {
 	}
 	r.result("tab: get", err)
 	if r.tabDoc != nil {
+		r.actionIcons(*r.tabDoc)
 		r.tabPage(ctx, *r.tabDoc)
+	}
+}
+
+// actionIcons warns of the document actions without an icon: the apps draw a document action with an icon as a round
+// glyph button in the header, and one without as a text button.
+func (r *runner) actionIcons(doc contract.TabDocument) {
+	var ids []string
+	for _, a := range doc.Actions {
+		if a.Icon == "" {
+			ids = append(ids, strconv.Quote(a.ID))
+		}
+	}
+	if len(ids) > 0 {
+		r.warn("tab: document action icons", "the document action(s) %s have no icon; name one of contract.TabIcons "+
+			"(docs/CONTRACT.md, \"Tabs\")", strings.Join(ids, ", "))
 	}
 }
 

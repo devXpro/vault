@@ -74,6 +74,7 @@ func validateForms(ps *problems, m Manifest) {
 			}
 			validateFieldOptions(ps, fpath, ff)
 			validateFormTexts(ps, "form.field.label", fpath+".label", ff.Label, FormMaxLabel, true)
+			validateFieldHelp(ps, "form.field.help", fpath+".help", ff)
 			if ff.Step != "" {
 				ps.add("form.field.step", fpath+".step", "a form has no steps")
 			}
@@ -143,6 +144,20 @@ func validateFieldOptions(ps *problems, field string, f SetupField) {
 		validateFormTexts(ps, "form.field.option", opath+".label", o.Label, FormMaxLabel, true)
 		if msg := emojiProblem(o.Emoji); msg != "" {
 			ps.add("form.field.option", opath+".emoji", "%s", msg)
+		}
+	}
+}
+
+// validateFieldHelp checks a field's help line (SetupField.Help): absent, or per language 1..FormMaxHelp characters of
+// plain text on one line (no line break, control or format character), with an "en" entry.
+func validateFieldHelp(ps *problems, code, field string, f SetupField) {
+	if f.Help == nil {
+		return
+	}
+	validateFormTexts(ps, code, field, f.Help, FormMaxHelp, true)
+	for _, lang := range slices.Sorted(maps.Keys(f.Help)) {
+		if s := f.Help[lang]; strings.Contains(s, "\n") || CleanTabText(s) != s {
+			ps.add(code, field+"."+lang, "must be one line of plain text, without control or format characters")
 		}
 	}
 }

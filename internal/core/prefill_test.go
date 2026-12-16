@@ -6,18 +6,37 @@ import (
 	"time"
 
 	"github.com/devXpro/family-hub/pkg/contract"
+	"github.com/devXpro/family-hub/pkg/contract/confirm"
+
+	"github.com/devXpro/vault/internal/wire"
 )
 
-// editForm reads the edit form of a record and says whether its bundle would go with it.
+// editForm reads the edit form of a record and says whether it offers the bundle. An offered bundle is exactly the
+// record's stored one, under the form it was sealed for, with every text value bound in it.
 func editForm(t *testing.T, e *env, id string) (contract.FormState, bool) {
 	t.Helper()
 	fs, err := e.svc.FormGet(e.ctx, e.alice, formEdit, contract.TabActionRequest{Section: secLogins, Row: id, Action: actEdit})
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := e.state(e.alice)
-	_, offer := st.editPrefill(st.record(id))
-	return fs, offer
+	if fs.Bundle != nil {
+		rec := e.state(e.alice).record(id)
+		if *fs.Bundle != (contract.FormBundle{Form: rec.Form, Value: rec.Bundle}) || !confirm.ValidBundle(fs.Bundle.Value) {
+			t.Fatalf("offered %+v, stored %s %s", fs.Bundle, rec.Form, rec.Bundle)
+		}
+		// Every text value is what the bundle carries bound in: the phone's text check passes.
+		b, err := confirm.OpenBundle(e.phone.agree, confirm.PublicKey(e.phone.bkey), fs.Bundle.Value, hub, wire.Module,
+			e.alice.Acc, e.alice.Sub, fs.Bundle.Form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"site", "alias", "hint"} {
+			if fs.Values[k] != b.Bound[k] {
+				t.Fatalf("%s: prefilled %q, bound %q", k, fs.Values[k], b.Bound[k])
+			}
+		}
+	}
+	return fs, fs.Bundle != nil
 }
 
 // postEdit submits the edit form of a record.

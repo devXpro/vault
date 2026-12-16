@@ -176,12 +176,16 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 		}
 		return contract.FormState{}, nil
 	}
-	v, _ := st.editPrefill(rec)
-	notice := ""
+	v, offer := st.editPrefill(rec)
+	fs := contract.FormState{Values: v}
 	if st.needsName(rec) {
-		notice = tr(lang, "form.edit_notice_name")
+		fs.Notice = tr(lang, "form.edit_notice_name")
 	}
-	return contract.FormState{Values: v, Notice: notice}, nil
+	if offer {
+		// The bundle the module stores and names in every confirmation of the record: only the phone opens it.
+		fs.Bundle = &contract.FormBundle{Form: rec.Form, Value: rec.Bundle}
+	}
+	return fs, nil
 }
 
 // editPrefill is what the edit form of rec shows, and whether its bundle goes with it (sealed prefill, family-hub
@@ -243,13 +247,18 @@ func appURL(s string) string {
 // hasScheme reports whether s starts with an RFC 3986 scheme and "://".
 func hasScheme(s string) bool {
 	i := strings.Index(s, "://")
-	if i <= 0 || !(s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z') {
+	if i <= 0 || !asciiLetter(rune(s[0])) {
 		return false
 	}
-	return strings.IndexFunc(s[:i], func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.')
-	}) < 0
+	for _, r := range s[:i] {
+		if !asciiLetter(r) && (r < '0' || r > '9') && r != '+' && r != '-' && r != '.' {
+			return false
+		}
+	}
+	return true
 }
+
+func asciiLetter(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' }
 
 // FormPost takes a submitted form (POST /hub/v1/forms/{form}). Records change only here, from the iPhone app (R5): the
 // hub lets a form with fields sealed to the device be sent from the app only. The form pair binds a pairing (pairForm).

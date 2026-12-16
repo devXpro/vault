@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -29,6 +30,9 @@ const (
 	TabRuleForm         = "form"          // an action's form is no form id, comes with a confirm, or is not declared
 	TabRuleIcon         = "icon"          // an action's icon is not one of TabIcons
 	TabRulePerson       = "person"        // a person's initial is no single character, or a block lacks its content
+	TabRuleLead         = "lead"          // a lead has neither or both of symbol and monogram, or a bad monogram
+	TabRuleTap          = "tap"           // a row's tap names none of its actions, or comes with page or url
+	TabRulePreview      = "preview"       // a section's preview is outside 0..TabMaxRows
 )
 
 // TabError is the first rule a module's tab answer breaks. It names the rule and where, and never repeats the content:
@@ -77,6 +81,9 @@ func ParseTabActionResult(raw []byte) (TabActionResult, error) {
 	if res.Toast, err = tabText(res.Toast, "toast", TabMaxToast, false); err != nil {
 		return TabActionResult{}, err
 	}
+	if res.Confirm != "" && !ValidTabID(res.Confirm) {
+		return TabActionResult{}, &TabError{Rule: TabRuleID, Path: "confirm", Msg: "must match " + reTabID.String()}
+	}
 	if res.Document != nil {
 		if err := checkTabDocument(res.Document, "document."); err != nil {
 			return TabActionResult{}, err
@@ -113,6 +120,9 @@ func ValidTabPage(page *TabPage) error {
 		return err
 	}
 	if err := tabEmoji(page.Emoji, "emoji"); err != nil {
+		return err
+	}
+	if err := checkTabLead(page.Lead, "lead"); err != nil {
 		return err
 	}
 	if err := checkTabBadge(page.Badge, "badge"); err != nil {
@@ -247,6 +257,9 @@ func checkTabDocument(doc *TabDocument, prefix string) error {
 		if s.Footer, err = tabText(s.Footer, path+".footer", TabMaxFooter, false); err != nil {
 			return err
 		}
+		if s.Preview < 0 || s.Preview > TabMaxRows {
+			return &TabError{Rule: TabRulePreview, Path: path + ".preview", Msg: fmt.Sprintf("must be 0..%d", TabMaxRows)}
+		}
 		if rows += len(s.Rows); rows > TabMaxRows {
 			return &TabError{Rule: TabRuleCount, Path: path + ".rows", Msg: fmt.Sprintf("at most %d rows in all, got more", TabMaxRows)}
 		}
@@ -288,7 +301,78 @@ func checkTabRow(r *TabRow, path string, ids map[string]bool) error {
 			return err
 		}
 	}
-	return checkTabActions(r.Actions, path+".actions", TabMaxActions)
+	if err := checkTabLead(r.Lead, path+".lead"); err != nil {
+		return err
+	}
+	if err := checkTabActions(r.Actions, path+".actions", TabMaxActions); err != nil {
+		return err
+	}
+	switch {
+	case r.Tap == "":
+	case r.Page || r.URL != "":
+		return &TabError{Rule: TabRuleTap, Path: path + ".tap", Msg: "a row with a tap has no page and no url"}
+	case !slices.ContainsFunc(r.Actions, func(a TabAction) bool { return a.ID == r.Tap }):
+		return &TabError{Rule: TabRuleTap, Path: path + ".tap", Msg: "must name one of the row's actions"}
+	}
+	return nil
+}
+
+// maxMonogramBytes caps the bytes of a TabLead.Monogram: two letters with their combining marks.
+const maxMonogramBytes = 32
+
+// checkTabLead checks and cleans a lead; nil is fine. Exactly one of Symbol (a name of TabIcons) and Monogram
+// (validMonogram); Tone one of the tones; Key a text of at most TabMaxLeadKey characters.
+func checkTabLead(l *TabLead, path string) error {
+	if l == nil {
+		return nil
+	}
+	var err error
+	if l.Key, err = tabText(l.Key, path+".key", TabMaxLeadKey, false); err != nil {
+		return err
+	}
+	switch {
+	case (l.Symbol == "") == (l.Monogram == ""):
+		return &TabError{Rule: TabRuleLead, Path: path, Msg: "must have exactly one of symbol and monogram"}
+	case l.Symbol != "":
+		if _, ok := TabIcons[l.Symbol]; !ok {
+			return &TabError{Rule: TabRuleIcon, Path: path + ".symbol", Msg: "not one of the names of TabIcons"}
+		}
+	case !validMonogram(l.Monogram):
+		return &TabError{Rule: TabRuleLead, Path: path + ".monogram",
+			Msg: fmt.Sprintf("must be 1 to %d letters or digits, without spaces", TabMaxMonogram)}
+	}
+	if !validTone(l.Tone) {
+		return &TabError{Rule: TabRuleTone, Path: path + ".tone", Msg: "not one of the tones of the contract"}
+	}
+	return nil
+}
+
+// validMonogram reports whether s is 1..TabMaxMonogram letters or digits, each with its combining marks, and nothing
+// else: no space, punctuation, symbol, emoji or control. A letter or digit with its marks is one grapheme.
+func validMonogram(s string) bool {
+	if s == "" || len(s) > maxMonogramBytes || !utf8.ValidString(s) {
+		return false
+	}
+	bases := 0
+	for i, r := range s {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			bases++
+		case i > 0 && unicode.Is(unicode.M, r): // a combining mark of the letter before it
+		default:
+			return false
+		}
+	}
+	return bases <= TabMaxMonogram
+}
+
+// validTone reports whether t is a tone of the contract, or empty (neutral).
+func validTone(t string) bool {
+	switch t {
+	case "", ToneNeutral, ToneAccent, ToneSuccess, ToneWarning, ToneDanger:
+		return true
+	}
+	return false
 }
 
 // tabEmoji checks the emoji of a row, a page or a form field: empty, or at most maxEmojiBytes of non-ASCII characters
@@ -331,9 +415,7 @@ func checkTabBadge(b *TabBadge, path string) error {
 	if b.Text, err = tabText(b.Text, path+".text", TabMaxBadge, true); err != nil {
 		return err
 	}
-	switch b.Tone {
-	case "", ToneNeutral, ToneAccent, ToneSuccess, ToneWarning, ToneDanger:
-	default:
+	if !validTone(b.Tone) {
 		return &TabError{Rule: TabRuleTone, Path: path + ".tone", Msg: "not one of the tones of the contract"}
 	}
 	return nil
@@ -358,6 +440,7 @@ func checkTabPeople(list []TabPerson, path string) error {
 		if p.Initial, err = tabInitial(p.Initial, ppath+".initial"); err != nil {
 			return err
 		}
+		p.Color = nil // the hub's, never the module's
 	}
 	return nil
 }
