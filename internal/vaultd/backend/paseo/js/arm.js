@@ -6,8 +6,10 @@
   // reads them from the file vaultd uploads into the drop input, encrypted under k.
   //
   // It runs in the page's main world, in a tab vaultd opened itself (no agent script ever ran in it). The builtins it
-  // needs are taken here, before the values exist, and refused when a script of the page replaced them with
-  // non-native code; a page script that ran first could still hide a replacement from that check (docs/THREATS.md 4.2).
+  // needs are taken here, before the values exist, judged by the toString of a fresh about:blank frame (the pristine
+  // realm). Those on the value path are refused when a script of the page replaced them with non-native code; the
+  // others are then taken from the pristine realm. A page script that ran first could still hide a replacement from
+  // that check (docs/THREATS.md 4.2).
   // They are called through the Reflect.apply taken here, never through a method looked up later, so a replacement
   // made after this point (Function.prototype.call, TextDecoder.prototype.decode, the value setter) is never used.
   //
@@ -138,15 +140,14 @@
   if (!el) toFormDoc(window);
   const A = win.Reflect.apply;
   const gopd = win.Object.getOwnPropertyDescriptor;
-  const fnText = win.Function.prototype.toString;
-  // Native code reads "function name() { [native code] }". Compared character by character (whitespace aside), so
-  // that no page builtin (a RegExp or String method) decides it.
+  // Native code reads "function name() { [native code] }", as the given Function.prototype.toString (judge) prints it.
+  // Compared character by character (whitespace aside), so that no page builtin (a RegExp or String method) decides it.
   const HEAD = 'function';
   const TAIL = '(){[nativecode]}';
-  const native = (f) => {
+  const nativeBy = (judge, f) => {
     try {
       if (typeof f !== 'function') return false;
-      const s = A(fnText, f, []);
+      const s = A(judge, f, []);
       if (typeof s !== 'string') return false;
       let t = '';
       for (let i = 0; i < s.length; i++) {
@@ -163,66 +164,121 @@
       return false;
     }
   };
+  // The pristine realm (docs/THREATS.md "Page builtins"): a hidden about:blank frame made here, in this task, so that
+  // no page script runs between its creation and the reads below. Its Function.prototype.toString judges every builtin:
+  // the page's own one may be a wrapper that prints other wrappers as native code (an error-monitoring SDK does).
+  // The frame counts only when it is a real, fresh child of win: the creating builtins of the page are native by its
+  // judge, it is win's indexed child (an index of a WindowProxy cannot be redefined by a script), its frameElement is
+  // the element made here, its document an empty about:blank, its realm not win's. Else (realm null) the check runs
+  // as before, judged by the page's toString. The frame carries the attribute <mark>-p; clear.js removes it.
+  const PRISTINE = CFG.m + '-p';
+  const realm = (() => {
+    let frame = null;
+    try {
+      const make = win.Document.prototype.createElement;
+      const add = win.Node.prototype.appendChild;
+      const mark = win.Element.prototype.setAttribute;
+      const cw = (A(gopd, null, [win.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get;
+      frame = A(make, doc, ['iframe']);
+      A(mark, frame, [PRISTINE, '']);
+      A(mark, frame, ['aria-hidden', 'true']);
+      A(mark, frame, ['hidden', '']);
+      frame.style.cssText = 'display:none !important'; // CSSOM: a CSP without unsafe-inline blocks only the attribute
+      A(add, doc.documentElement, [frame]);
+      const iw = A(cw, frame, []);
+      const T = iw.Function.prototype.toString;
+      let child = false;
+      for (let i = 0; i < 1000 && !child; i++) {
+        const w = win[i];
+        if (w === undefined) break;
+        child = w === iw;
+      }
+      const d = iw.document;
+      const fresh = child && iw !== win && iw.Function !== win.Function && iw.parent === win &&
+        iw.frameElement === frame && iw.location.href === 'about:blank' && !!d.body && d.body.firstChild === null &&
+        iw.frames.length === 0;
+      if (fresh && nativeBy(T, T) && nativeBy(T, A) && nativeBy(T, gopd) && nativeBy(T, make) && nativeBy(T, add) &&
+        nativeBy(T, mark) && nativeBy(T, cw)) return { iw, T, frame };
+    } catch (e) { /* no pristine realm: the check below runs as before */ }
+    try { if (frame) frame.remove(); } catch (e) { /* ignore */ }
+    return null;
+  })();
+  const fnText = realm ? realm.T : win.Function.prototype.toString;
+  const native = (f) => nativeBy(fnText, f);
   const desc = (proto, name) => A(gopd, null, [proto, name]) || {};
   const subtle = win.crypto && win.crypto.subtle;
-  // A table without a prototype: nothing a page adds to Object.prototype shows in it, and it is never handed to page
-  // code.
-  const B = {
+  // The builtins of window w. A table without a prototype: nothing a page adds to Object.prototype shows in it, and
+  // it is never handed to page code.
+  const take = (w) => ({
     __proto__: null,
-    apply: A,
-    gopd,
-    proto: win.Object.getPrototypeOf,
-    hasOwn: win.Object.prototype.hasOwnProperty,
-    importKey: subtle && subtle.importKey,
-    decrypt: subtle && subtle.decrypt,
-    parse: win.JSON.parse,
-    TextDecoder: win.TextDecoder,
-    decode: win.TextDecoder.prototype.decode,
-    atob: win.atob,
-    charCodeAt: win.String.prototype.charCodeAt,
-    Uint8Array: win.Uint8Array,
-    URL: win.URL,
-    urlOrigin: desc(win.URL.prototype, 'origin').get,
-    Event: win.Event,
-    KeyboardEvent: win.KeyboardEvent,
-    InputEvent: win.InputEvent,
-    FocusEvent: win.FocusEvent,
-    MouseEvent: win.MouseEvent,
-    ClipboardEvent: win.ClipboardEvent, // optional: a paste imitation, guarded at use (an old browser lacks it)
-    DataTransfer: win.DataTransfer, // optional, as ClipboardEvent
-    target: desc(win.Event.prototype, 'target').get,
-    prevented: desc(win.Event.prototype, 'defaultPrevented').get,
-    preventDefault: win.Event.prototype.preventDefault,
-    submitter: win.SubmitEvent ? desc(win.SubmitEvent.prototype, 'submitter').get : undefined,
-    Promise: win.Promise,
-    then: desc(win.Promise.prototype, 'then').value,
-    setTimeout: win.setTimeout,
-    dispatch: win.EventTarget.prototype.dispatchEvent,
-    listen: win.EventTarget.prototype.addEventListener,
-    unlisten: win.EventTarget.prototype.removeEventListener,
-    setValue: desc(win.HTMLInputElement.prototype, 'value').set,
-    getValue: desc(win.HTMLInputElement.prototype, 'value').get,
-    setAttr: win.Element.prototype.setAttribute,
-    hasAttr: win.Element.prototype.hasAttribute,
-    removeAttr: win.Element.prototype.removeAttribute,
-    attrNames: win.Element.prototype.getAttributeNames,
-    Button: win.HTMLButtonElement,
-    formAction: desc(win.HTMLFormElement.prototype, 'action').get,
-    formMethod: desc(win.HTMLFormElement.prototype, 'method').get,
-    btnForm: desc(win.HTMLButtonElement.prototype, 'form').get,
-    btnAction: desc(win.HTMLButtonElement.prototype, 'formAction').get,
-    btnMethod: desc(win.HTMLButtonElement.prototype, 'formMethod').get,
-    inpForm: desc(win.HTMLInputElement.prototype, 'form').get,
-    inpAction: desc(win.HTMLInputElement.prototype, 'formAction').get,
-    inpMethod: desc(win.HTMLInputElement.prototype, 'formMethod').get,
-    checkValidity: win.HTMLFormElement.prototype.checkValidity,
-    requestSubmit: win.HTMLFormElement.prototype.requestSubmit,
-    click: win.HTMLElement.prototype.click,
-    focus: win.HTMLElement.prototype.focus,
-    blur: win.HTMLElement.prototype.blur,
-    getRect: win.HTMLElement.prototype.getBoundingClientRect,
-    getRandomValues: win.crypto && win.crypto.getRandomValues, // optional: random pauses, fixed fallback when absent
+    apply: w.Reflect.apply,
+    gopd: w.Object.getOwnPropertyDescriptor,
+    proto: w.Object.getPrototypeOf,
+    hasOwn: w.Object.prototype.hasOwnProperty,
+    importKey: w.crypto && w.crypto.subtle && w.crypto.subtle.importKey,
+    decrypt: w.crypto && w.crypto.subtle && w.crypto.subtle.decrypt,
+    parse: w.JSON.parse,
+    TextDecoder: w.TextDecoder,
+    decode: w.TextDecoder.prototype.decode,
+    atob: w.atob,
+    charCodeAt: w.String.prototype.charCodeAt,
+    Uint8Array: w.Uint8Array,
+    URL: w.URL,
+    urlOrigin: desc(w.URL.prototype, 'origin').get,
+    Event: w.Event,
+    KeyboardEvent: w.KeyboardEvent,
+    InputEvent: w.InputEvent,
+    FocusEvent: w.FocusEvent,
+    MouseEvent: w.MouseEvent,
+    ClipboardEvent: w.ClipboardEvent, // optional: a paste imitation, guarded at use (an old browser lacks it)
+    DataTransfer: w.DataTransfer, // optional, as ClipboardEvent
+    target: desc(w.Event.prototype, 'target').get,
+    prevented: desc(w.Event.prototype, 'defaultPrevented').get,
+    preventDefault: w.Event.prototype.preventDefault,
+    submitter: w.SubmitEvent ? desc(w.SubmitEvent.prototype, 'submitter').get : undefined,
+    Promise: w.Promise,
+    then: desc(w.Promise.prototype, 'then').value,
+    setTimeout: w.setTimeout,
+    dispatch: w.EventTarget.prototype.dispatchEvent,
+    listen: w.EventTarget.prototype.addEventListener,
+    unlisten: w.EventTarget.prototype.removeEventListener,
+    setValue: desc(w.HTMLInputElement.prototype, 'value').set,
+    getValue: desc(w.HTMLInputElement.prototype, 'value').get,
+    setAttr: w.Element.prototype.setAttribute,
+    hasAttr: w.Element.prototype.hasAttribute,
+    removeAttr: w.Element.prototype.removeAttribute,
+    attrNames: w.Element.prototype.getAttributeNames,
+    Button: w.HTMLButtonElement,
+    formAction: desc(w.HTMLFormElement.prototype, 'action').get,
+    formMethod: desc(w.HTMLFormElement.prototype, 'method').get,
+    btnForm: desc(w.HTMLButtonElement.prototype, 'form').get,
+    btnAction: desc(w.HTMLButtonElement.prototype, 'formAction').get,
+    btnMethod: desc(w.HTMLButtonElement.prototype, 'formMethod').get,
+    inpForm: desc(w.HTMLInputElement.prototype, 'form').get,
+    inpAction: desc(w.HTMLInputElement.prototype, 'formAction').get,
+    inpMethod: desc(w.HTMLInputElement.prototype, 'formMethod').get,
+    checkValidity: w.HTMLFormElement.prototype.checkValidity,
+    requestSubmit: w.HTMLFormElement.prototype.requestSubmit,
+    click: w.HTMLElement.prototype.click,
+    focus: w.HTMLElement.prototype.focus,
+    blur: w.HTMLElement.prototype.blur,
+    getRect: w.HTMLElement.prototype.getBoundingClientRect,
+    getRandomValues: w.crypto && w.crypto.getRandomValues, // optional: random pauses, fixed fallback when absent
+  });
+  const B = take(win);
+  const P = realm ? take(realm.iw) : null;
+  // The value path: builtins that receive the key, the drop file's bytes or text, a value, or that the awaits and the
+  // checks rest on (Button: an instanceof test, only the page's own constructor answers it). They are always the
+  // page's, and the fill is refused when one of them is not native. Every other one (listeners, timers, the events
+  // that carry no value, clicks, attributes, form getters, URL) that is not native, or whose text differs from its
+  // pristine counterpart's (a bound or another native function), is taken from the pristine realm instead.
+  const VALUE = { __proto__: null, apply: 1, gopd: 1, proto: 1, hasOwn: 1, importKey: 1, decrypt: 1, parse: 1,
+    TextDecoder: 1, decode: 1, atob: 1, charCodeAt: 1, Uint8Array: 1, InputEvent: 1, Promise: 1, then: 1, dispatch: 1,
+    setValue: 1, getValue: 1, Button: 1 };
+  const same = (a, b) => {
+    try { return A(fnText, a, []) === A(fnText, b, []); } catch (e) { return false; }
   };
+  let pristineUsed = false;
   // An await reads the awaited promise's "constructor" (and, for a promise of another realm, calls its "then"): both
   // must be the natives, as data properties, in the realm of this function and in the page's (a frame may differ).
   const dataIs = (o, name, v) => {
@@ -241,8 +297,27 @@
     // Optional/guarded at use: a missing or non-native one is not "tampered" (the paste event is skipped, or a fixed
     // pause is used), so a value never flows through a replacement of them.
     if (k === 'ClipboardEvent' || k === 'DataTransfer' || k === 'getRandomValues') continue;
-    if (!native(B[k])) intact = false;
+    if (native(B[k]) && (!P || VALUE[k] === 1 || same(B[k], P[k]))) continue;
+    if (P && VALUE[k] !== 1 && native(P[k])) {
+      B[k] = P[k];
+      pristineUsed = true;
+      continue;
+    }
+    intact = false;
   }
+  // URL and its origin getter go together: an object of one realm, the getter of the same.
+  if (P && (B.URL === P.URL) !== (B.urlOrigin === P.urlOrigin)) {
+    B.URL = P.URL;
+    B.urlOrigin = P.urlOrigin;
+    if (!native(B.URL) || !native(B.urlOrigin)) intact = false;
+  }
+  // A pristine timer runs on its own window (the frame stays until clear.js removes it); when nothing was taken from
+  // the frame, it goes at once and the page is as before.
+  const timerWin = P && B.setTimeout === P.setTimeout ? realm.iw : win;
+  const dropRealm = () => {
+    try { if (realm) realm.frame.remove(); } catch (e) { /* ignore */ }
+  };
+  if (realm && !pristineUsed) dropRealm();
   const listed = (o) => {
     for (let i = 0; i < CFG.o.length; i++) if (CFG.o[i] === o) return true;
     return false;
@@ -264,7 +339,7 @@
   const stamp = () => {
     try { win.top[CFG.m] = win.top.location.href; } catch (e) { /* ignore */ }
   };
-  const wait = (ms) => new B.Promise((res) => { A(B.setTimeout, win, [res, ms]); });
+  const wait = (ms) => new B.Promise((res) => { A(B.setTimeout, timerWin, [res, ms]); });
   // A random integer in [lo, hi] from the page's crypto.getRandomValues (never Math.random). When it is not native or
   // not available, a fixed mid value, so a fill never blocks on a missing or replaced builtin.
   const rnd = (lo, hi) => {
@@ -430,11 +505,22 @@
   // A value of the drop file: an own, non-empty string, else null (never read through the prototype chain).
   const field = (c, name) => (A(B.hasOwn, c, [name]) && typeof c[name] === 'string' && c[name] !== '' ? c[name] : null);
 
-  if (!allowed()) { put('wrong_site'); return 'wrong_site'; }
-  if (!intact) { put('error', { d: 'page_builtins' }); return 'tampered'; }
+  if (!allowed()) { dropRealm(); put('wrong_site'); return 'wrong_site'; }
+  if (!intact) { dropRealm(); put('error', { d: 'page_builtins' }); return 'tampered'; }
+  // A sign-up or password-change form is never filled (v1.1.8): a visible password field for a new password
+  // (autocomplete "new-password") whose form (without one, the document) also shows a name field (autocomplete
+  // given-name, family-name, name) or another password field. "new-password" alone does not count: some login forms
+  // carry it to keep the browser's autofill away. An unknown login sent in round 1 can bring such a form up.
+  const signup = () => Array.from(doc.querySelectorAll('input[type="password"]')).filter(visible).some((p) => {
+    if (!tokens(p).includes('new-password')) return false;
+    const near = (p.form ? qsa(p.form, 'input') : Array.from(doc.querySelectorAll('input'))).filter((f) => f !== p && visible(f));
+    return near.some((f) => (getA(f, 'type') || '').toLowerCase() === 'password' ||
+      tokens(f).some((t) => t === 'given-name' || t === 'family-name' || t === 'name'));
+  });
+  if (signup()) { dropRealm(); return 'signup'; }
   const pw0 = findPassword();
   const login0 = findLogin(pw0);
-  if (!pw0 && !login0) return 'no_fields';
+  if (!pw0 && !login0) { dropRealm(); return 'no_fields'; }
   const pwRound = !!pw0;
 
   const topDoc = win.top.document; // readable: allowed() required a same-origin top
@@ -474,6 +560,7 @@
       const pv = pwRound ? field(c, 'p') : null;
       c = null;
       if (pwRound && pv === null) { put('error'); return; } // a password round's drop file always has one
+      if (signup()) { put('no_submit', { d: 'signup' }); return; } // the page turned into a sign-up form meanwhile
       const pwSeen = findPassword();
       const pw = pwRound ? pwSeen : null; // a login-only round leaves a password field that appeared alone
       if (pwRound && !pw) { put('no_fields'); return; }

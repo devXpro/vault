@@ -2,8 +2,10 @@
 
 ## [Unreleased]
 
-Needs a hub with leads, previews, taps, field help and confirmations in place (the hub's polish release): the module
-sends them, and a hub that predates them refuses its tab. No MCP tool changes, so updating keeps every connection.
+## [1.2.0] - unreleased
+
+Needs Family Hub v1.15.0 (leads, previews, taps, field help and confirmations in place): the module sends them,
+and a hub that predates them refuses its tab. No MCP tool changes, so updating keeps every connection.
 
 - **The screen reads like an iPhone list.** Connections first, with the computer's state and an always present
   **Connect a computer** row; logins by last use (4, then "Show all") with a coloured monogram and "place · hint"; the
@@ -23,7 +25,23 @@ sends them, and a hub that predates them refuses its tab. No MCP tool changes, s
   the username and password."); a site an older app stored without `https://` still counts as unchanged.
 - **Edit help on the password.** A line in 14 languages: leave the username and password empty to keep them, fill in
   both to replace them (a partial fill replaces the login whole; App Store 1.0.0 does not show the line).
-- **Paseo plugin:** the pairing card quotes the phone's path and shows the code in four groups; Connect and Disconnect.
+- **Paseo plugin 1.2.0:** the pairing card quotes the phone's path and shows the code in four groups; Connect and Disconnect.
+
+## [1.1.8] - 2026-12-16
+
+The module does not change (updating it is optional); update the Paseo plugin to 1.1.8 (it rebuilds `vaultd`: macOS
+asks once more for the Keychain item, click Always Allow).
+
+- **Sites with an error-monitoring SDK no longer refuse the fill (`page_builtins`).** Such SDKs wrap
+  `addEventListener`, `removeEventListener` and `setTimeout` and replace `Function.prototype.toString` to hide their
+  wrappers. The fill now judges builtins with the `toString` of a fresh hidden `about:blank` frame, and takes the
+  wrapped ones that never see a value from that frame. A hook on the value path (`decode`, `JSON.parse`, the value
+  setter, `crypto.subtle`...) is still refused, now also when a replaced `toString` hides it. A page whose frame
+  cannot be verified is checked exactly as before.
+- **A sign-up form is never filled.** When an unknown login brings up a sign-up form after a "Continue" step (names
+  and a new password), or the page is a password-change form, the fill ends `no_login_form` (detail `signup`) and the
+  password never goes into it. A login form that only marks its password field `new-password` still fills.
+- **Paseo plugin 1.1.8:** rebuilds this `vaultd`; no behaviour change of its own.
 
 ## [1.1.7] - 2026-12-14
 

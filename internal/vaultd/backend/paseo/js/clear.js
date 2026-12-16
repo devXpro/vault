@@ -38,6 +38,8 @@
       });
       if (done) n++;
     });
+    // The pristine frame arm.js may have left (its attribute: the mark + "-p").
+    if (CFG.m) Array.from(doc.querySelectorAll('iframe[' + CFG.m + '-p]')).forEach((f) => f.remove());
     if (depth < 3) {
       for (let i = 0; i < w.frames.length; i++) scan(w.frames[i], depth + 1);
     }
