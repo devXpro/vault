@@ -49,6 +49,14 @@ describe("translations", () => {
     expect(english.get("outcome.login_sent")).toBe("login sent, no password asked");
   });
 
+  it("says Connect and Disconnect, as the phone does, and quotes the phone's path", () => {
+    const all = [...english.values(), ...flat(ru).values(), ...flat(uk).values()].join("\n");
+    expect(all).not.toMatch(/\b(un)?pair(ed|ing)?\b|Pair|привяз|отвяз|прив'яз|відв'яз/i);
+    expect(english.get("pairing.scan")).toBe("On your iPhone, open Vault → Connect a computer and point the camera at this code.");
+    expect(flat(ru).get("pairing.scan")).toBe("На iPhone откройте Сейф → Подключить компьютер и наведите камеру на этот код.");
+    expect(flat(ru).get("paired.unpair")).toBe("Отключить");
+  });
+
   it("keeps English free of Cyrillic", () => {
     for (const [k, v] of english) expect(/[\u0400-\u04FF]/.test(v), k).toBe(false);
   });

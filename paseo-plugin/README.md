@@ -18,9 +18,9 @@ It does three things:
   - **Preparing:** one line ("Building vaultd from source…") with at most one button (Install the Command Line Tools,
     or Retry after a failed build).
   - **Not paired:** the hub's address (filled in after the first time) and **Connect**.
-  - **Pairing:** a QR code and the same code as text, "Scan with the Family Hub app: Vault → Pair", what it waits for
-    and a countdown, and **Cancel**.
-  - **Paired:** online or offline, the hub and this Mac's name, the last login, and **⋯** with Unpair and the details
+  - **Pairing:** "On your iPhone, open Vault → Connect a computer and point the camera at this code.", a QR code and
+    the same code as text (20 pt Menlo, four groups of four), what it waits for and a countdown, and **Cancel**.
+  - **Paired:** online or offline, the hub and this Mac's name, the last login, and **⋯** with Disconnect and the details
     (this Mac's key fingerprint, the pinned phone's key fingerprint when `vaultd` reports it, versions, log path). The
     phone's fingerprint is the one in the Family Hub app's device list: compare them once after pairing.
   - A problem is one sentence with its fix ("macOS asks for the keychain: click Always Allow"). The screen follows
@@ -92,12 +92,12 @@ as `--socket`.
 
 1. **Settings, Plugins, Vault**: type your hub's address (`https://hub.example.com`) and press **Connect**. This Mac
    names itself after its computer name.
-2. The screen shows a QR code and a code. On the iPhone: the Family Hub app, **Vault**, **Pair**: scan the QR (or type
-   the code), then Face ID. The phone checks the Mac's key against what it scanned, and both remember each other.
+2. The screen shows a QR code and a code. On the iPhone: the Family Hub app, **Vault**, **Connect a computer**: scan
+   the QR (or type the code), then Face ID. The phone checks the Mac's key against what it scanned, and both remember each other.
 3. The screen shows **Paired**. Every login from then on is "Log in to X? code" and Face ID on the phone.
 
-**⋯, Unpair** makes the vault forget this Mac. If the phone's key changes (a new phone, a Face ID reset), `vaultd`
-refuses its logins and the screen offers **Pair again**.
+**⋯, Disconnect** makes the vault forget this Mac. If the phone's key changes (a new phone, a Face ID reset), `vaultd`
+refuses its logins and the screen offers **Connect again**.
 
 ## Develop
 

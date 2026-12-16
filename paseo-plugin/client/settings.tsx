@@ -22,6 +22,7 @@ import {
   OUTCOMES,
   PROBLEMS,
   clock,
+  groupCode,
   keyOf,
   secondsLeft,
   timeOf,
@@ -168,8 +169,9 @@ function PairingCard({
             resizeMode="contain"
           />
         ) : null}
-        <Text selectable style={{ color: colors.foreground, fontFamily: "Menlo", fontSize: 15, letterSpacing: 1 }}>
-          {t("pairing.orType", { code: pairing.code })}
+        <Text style={{ color: colors.foregroundMuted }}>{t("pairing.orType")}</Text>
+        <Text selectable style={{ color: colors.foreground, fontFamily: "Menlo", fontSize: 20, letterSpacing: 1 }}>
+          {groupCode(pairing.code)}
         </Text>
       </View>
       <SettingsAction

@@ -165,3 +165,8 @@ export function timeOf(unixSeconds: number): string {
 export function keyOf<T extends string>(list: readonly T[], code: string): T | "other" {
   return (list as readonly string[]).includes(code) ? (code as T) : "other";
 }
+
+/** A pairing code as people read it: four groups of four, whatever spacing it came with. */
+export function groupCode(code: string): string {
+  return (code.replace(/\s+/g, "").match(/.{1,4}/g) ?? []).join(" ");
+}

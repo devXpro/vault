@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PluginStatus, VaultdStatus } from "../shared/contracts";
-import { clock, hostOf, keyOf, secondsLeft, timeOf, viewOf, OUTCOMES, PROBLEMS } from "../shared/view";
+import { clock, groupCode, hostOf, keyOf, secondsLeft, timeOf, viewOf, OUTCOMES, PROBLEMS } from "../shared/view";
 
 const vaultd: VaultdStatus = {
   state: "unpaired",
@@ -148,5 +148,13 @@ describe("helpers", () => {
     expect(keyOf(PROBLEMS, "nope")).toBe("other");
     for (const o of ["login_sent", "login_rejected", "not_accepted"]) expect(keyOf(OUTCOMES, o)).toBe(o);
     expect(keyOf(OUTCOMES, "login_only")).toBe("other");
+  });
+});
+
+describe("groupCode", () => {
+  it("shows a pairing code in four groups of four", () => {
+    expect(groupCode("ABCDEFGHIJKLMNOP")).toBe("ABCD EFGH IJKL MNOP");
+    expect(groupCode("ABCD EFGH IJKL MNOP")).toBe("ABCD EFGH IJKL MNOP");
+    expect(groupCode("")).toBe("");
   });
 });
