@@ -66,6 +66,7 @@ func New(cfg Config) http.Handler {
 	tab := v.Middleware(contract.ScopeTab)
 	mux.Handle("GET "+contract.PathTab, tab(http.HandlerFunc(s.tab)))
 	mux.Handle("POST "+contract.PathTabAction, tab(http.HandlerFunc(s.tabAction)))
+	mux.Handle("GET "+contract.PathTabPage, tab(http.HandlerFunc(s.tabPage)))
 	form := v.Middleware(contract.ScopeForm)
 	mux.Handle("GET "+contract.PathForm, form(http.HandlerFunc(s.formGet)))
 	mux.Handle("POST "+contract.PathForm, form(http.HandlerFunc(s.formPost)))
@@ -174,6 +175,13 @@ func (s *server) tabAction(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.svc.TabAction(withLanguage(r), caller(r), req)
 	s.answer(w, res, err, "a tab action failed")
+}
+
+// tabPage answers a row's page, or 404 gone for a row the person does not have (now).
+func (s *server) tabPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	page, err := s.svc.TabPage(withLanguage(r), caller(r), q.Get("section"), q.Get("row"))
+	s.answer(w, page, err, "a page could not be made")
 }
 
 func (s *server) formGet(w http.ResponseWriter, r *http.Request) {

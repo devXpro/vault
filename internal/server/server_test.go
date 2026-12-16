@@ -190,6 +190,8 @@ func TestDoors(t *testing.T) {
 		{contract.ScopeForm, http.MethodGet, "/hub/v1/forms/add?section=&row=&action=add", http.StatusOK},
 		{contract.ScopeForm, http.MethodGet, "/hub/v1/forms/add?section=x&row=y&action=add", http.StatusNotFound},
 		{contract.ScopeTab, http.MethodGet, contract.PathTab, http.StatusOK},
+		{contract.ScopeForm, http.MethodGet, contract.PathTabPage + "?section=logins&row=rec_x", http.StatusUnauthorized},
+		{contract.ScopeTab, http.MethodGet, contract.PathTabPage + "?section=logins&row=rec_x", http.StatusNotFound},
 		{"", http.MethodPost, "/api/public/v1/poll", http.StatusUnauthorized},
 		{contract.ScopeMCP, http.MethodPost, "/api/public/v1/poll", http.StatusUnauthorized},
 		{contract.ScopePublic, http.MethodGet, "/api/public/v1/poll", http.StatusNotFound},
@@ -207,6 +209,11 @@ func TestDoors(t *testing.T) {
 	var ref contract.FormRefusal
 	if code != http.StatusBadRequest || json.Unmarshal(body, &ref) != nil || ref.Error != "update_app" || ref.Message == "" {
 		t.Fatalf("form action as a tab action: %d %s", code, body)
+	}
+	// The page of a row the person does not have: 404 gone with a sentence.
+	code, body = h.do(contract.ScopeTab, http.MethodGet, contract.PathTabPage+"?section=receivers&row=rcv_x", nil)
+	if code != http.StatusNotFound || json.Unmarshal(body, &ref) != nil || ref.Error != "gone" || ref.Message == "" {
+		t.Fatalf("a gone page: %d %s", code, body)
 	}
 	// A bad tab action shape.
 	if code, _ := h.do(contract.ScopeTab, http.MethodPost, contract.PathTabAction,
@@ -340,5 +347,42 @@ func TestPairOverHTTP(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), pa.Cap) || strings.Contains(logs.String(), pairing) || strings.Contains(logs.String(), "x.example") {
 		t.Fatal("the logs hold a capability, a pairing code or an alias")
+	}
+}
+
+// TestForms: the forms' fields, their order and words (the vault's polish): no description on add and edit, the pair
+// form in the one verb "Connect", every text in the 14 languages.
+func TestForms(t *testing.T) {
+	m := manifest(t)
+	for _, name := range []string{"add", "edit"} {
+		f := m.Forms[name]
+		var keys []string
+		for _, fl := range f.Fields {
+			keys = append(keys, fl.Key)
+			if len(fl.Label) != 14 {
+				t.Errorf("%s.%s: %d labels", name, fl.Key, len(fl.Label))
+			}
+		}
+		if !slices.Equal(keys, []string{"site", "login", "password", "alias", "hint"}) || len(f.Description) != 0 {
+			t.Fatalf("%s: fields %v, description %v", name, keys, f.Description)
+		}
+		if f.Fields[1].Label["ru"] != "Имя пользователя" || f.Fields[1].Label["en"] != "Username" ||
+			f.Fields[4].Label["ru"] != "Подсказка" || f.Fields[4].Label["en"] != "Hint" {
+			t.Fatalf("%s: labels %+v", name, f.Fields)
+		}
+	}
+	if m.Forms["edit"].Title["ru"] != "Изменить логин" {
+		t.Fatal("edit title")
+	}
+	p := m.Forms["pair"]
+	if p.Title["ru"] != "Подключить компьютер" || p.Title["en"] != "Connect a computer" || p.Submit["ru"] != "Подключить" ||
+		p.Description["ru"] != "На компьютере откройте Сейф в Paseo и нажмите «Подключить» — появится QR-код." ||
+		p.Fields[0].Label["ru"] != "Код с компьютера" || p.Fields[0].Label["en"] != "Code from the computer" {
+		t.Fatalf("pair %+v", p)
+	}
+	for _, f := range []map[string]string{p.Title, p.Description, p.Submit, m.Forms["add"].Title, m.Forms["edit"].Title} {
+		if len(f) != 14 {
+			t.Fatalf("%d languages: %v", len(f), f)
+		}
 	}
 }

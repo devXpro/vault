@@ -255,7 +255,7 @@ func TestNewStatusesOnTheScreen(t *testing.T) {
 					}
 				}
 			}
-			if want := tr(lang, tc.key); sub == "" || sub != want {
+			if want := tr(lang, tc.key); sub == "" || !strings.HasPrefix(sub, want+" · ") {
 				t.Fatalf("%s %s: subtitle %q, want %q", lang, tc.outcome, sub, want)
 			}
 		}

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/devXpro/family-hub/pkg/contract"
-	"github.com/devXpro/family-hub/pkg/contract/confirm"
 
 	"github.com/devXpro/vault/internal/origin"
 )
@@ -22,7 +21,9 @@ const (
 	secReceivers  = "receivers"
 	secRequests   = "requests"
 
-	rowNone = "none"
+	rowNone  = "none"
+	rowPair  = "pair"  // the receivers' call to action: connect a computer
+	rowFirst = "first" // the logins' call to action while there is none
 
 	actAdd     = "add"
 	actPair    = "pair"
@@ -35,7 +36,9 @@ const (
 	actPick    = "pick"
 	actDecline = "decline"
 
-	recentShown = 20
+	recentShown = 20               // merged activity rows
+	activityAge = 24 * time.Hour   // the activity shows the requests of the last day
+	mergeGap    = 60 * time.Minute // a request merges with the next newer one of its kind within this
 )
 
 // Tab is the person's screen (GET /hub/v1/tab).
@@ -58,13 +61,13 @@ func (s *Service) Tab(ctx context.Context, c Caller) (contract.TabDocument, erro
 	return *s.document(&st, s.now(), lang), nil
 }
 
+// document is the screen (PROTOCOL §5): what waits for the person, the connections, the logins by last use, and the
+// activity of the last day.
 func (s *Service) document(st *State, now time.Time, lang string) *contract.TabDocument {
-	t := now.Unix()
 	doc := &contract.TabDocument{Version: contract.TabDocumentVersion, Title: tr(lang, "tab.title"), RefreshAfter: 300,
 		Sections: []contract.TabSection{},
-		Actions: []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Form: formAdd},
-			{ID: actPair, Title: tr(lang, "act.pair"), Form: formPair}},
-		Empty: &contract.TabEmpty{Title: tr(lang, "tab.empty.title"), Text: tr(lang, "tab.empty.text")}}
+		Actions:  []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Icon: "plus", Form: formAdd}},
+		Empty:    &contract.TabEmpty{Title: tr(lang, "tab.empty.title"), Text: tr(lang, "tab.empty.text")}}
 	urgent := false
 	rows := 0
 	addSection := func(sec contract.TabSection) {
@@ -77,28 +80,16 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 	// Waiting for you: picks, then re-pairs.
 	for i := range st.Requests {
 		r := &st.Requests[i]
-		if r.State != stPicking {
-			continue
-		}
-		rc := st.receiver(r.Receiver)
-		if rc == nil {
+		if r.State != stPicking || st.receiver(r.Receiver) == nil {
 			continue
 		}
 		urgent = true
-		asked := r.Alias
-		if asked == "" {
-			asked = r.Site
-		}
 		sec := contract.TabSection{ID: secPickPrefix + r.ID,
-			Title:  tr(lang, "tab.pick_title", rc.Name, cut(asked, 64), r.Code),
-			Footer: tr(lang, "tab.pick_footer", in(now, r.Deadline, lang))}
+			Title:  tr(lang, "tab.pick_title", r.asker(lang), cut(r.asked(), 64)),
+			Footer: tr(lang, "tab.pick_footer", r.Code, in(now, r.Deadline, lang))}
 		for _, rec := range st.candidates(r) {
-			row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: hosts(rec.Origins),
-				Detail:  cut(rec.Hint, contract.TabMaxDetail),
-				Actions: []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use")}}}
-			if st.needsName(rec) {
-				row.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
-			}
+			row := st.loginRow(rec, lang)
+			row.Actions = []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use")}}
 			sec.Rows = append(sec.Rows, row)
 		}
 		sec.Rows = append(sec.Rows, contract.TabRow{ID: rowNone, Title: tr(lang, "tab.none"),
@@ -109,117 +100,278 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 	for _, rc := range st.Receivers {
 		if rc.Revoked == 0 && rc.Repair != nil && rc.Repair.State == repairPending {
 			urgent = true
-			pub, _ := confirm.DecodeKey(rc.Repair.Pub)
 			repairs.Rows = append(repairs.Rows, contract.TabRow{ID: "repair:" + rc.ID,
 				Title:    tr(lang, "tab.repair_title", rc.Name),
-				Subtitle: tr(lang, "tab.repair_sub", confirm.Fingerprint(pub), rc.Repair.Code)})
+				Subtitle: tr(lang, "tab.repair_sub", rc.Repair.Code)})
 		}
 	}
 	addSection(repairs)
 
-	// Receivers and recent requests are drawn before the logins are cut to fit the row limit.
-	receivers := contract.TabSection{ID: secReceivers, Title: tr(lang, "tab.receivers")}
-	for _, rc := range st.Receivers {
-		pub, _ := confirm.DecodeKey(rc.Identity)
-		row := contract.TabRow{ID: rc.ID, Title: rc.Name}
-		switch {
-		case rc.pairing():
-			continue // the phone asks the person to pair it: it shows once approved
-		case rc.Revoked == 0:
-			seen := tr(lang, "tab.never_seen")
-			if rc.Seen > 0 {
-				seen = tr(lang, "tab.seen", ago(now, rc.Seen, lang))
-			}
-			row.Subtitle = tr(lang, "tab.receiver_sub", confirm.Fingerprint(pub), seen)
-			switch {
-			case !rc.Trusted:
-				row.Badge = &contract.TabBadge{Text: tr(lang, "tab.untrusted"), Tone: contract.ToneWarning}
-			case s.presence.online(rc.ID, now):
-				row.Badge = &contract.TabBadge{Text: tr(lang, "tab.online"), Tone: contract.ToneSuccess}
-			default:
-				row.Badge = &contract.TabBadge{Text: tr(lang, "tab.offline"), Tone: contract.ToneNeutral}
-			}
-			row.Actions = []contract.TabAction{
-				{ID: actForget, Title: tr(lang, "act.forget"), Confirm: tr(lang, "tab.forget_q", rc.Name)},
-				{ID: actRevoke, Title: tr(lang, "act.revoke"), Style: contract.ActionDestructive,
-					Confirm: tr(lang, "tab.revoke_q", rc.Name)}}
-		case rc.Why == whyTripwire && t-rc.Revoked < int64(tripwireShown/time.Second):
-			row.Subtitle = tr(lang, "tab.tripwire")
-			row.Badge = &contract.TabBadge{Text: tr(lang, "tab.revoked"), Tone: contract.ToneDanger}
-		default:
-			continue
-		}
-		receivers.Rows = append(receivers.Rows, row)
-	}
-	requests := contract.TabSection{ID: secRequests, Title: tr(lang, "tab.recent")}
-	recent := slices.Clone(st.Requests)
-	slices.SortStableFunc(recent, func(a, b Request) int { return cmp.Compare(b.Created, a.Created) })
-	for _, r := range recent[:min(len(recent), recentShown)] {
-		name := r.Alias
-		if rec := st.record(r.Record); rec != nil {
-			name = rec.Alias
-		} else if name == "" {
-			name = r.Site
-		}
-		rcName := "?"
-		if rc := st.receiver(r.Receiver); rc != nil {
-			rcName = rc.Name
-		}
-		word := tr(lang, "status."+r.status())
-		if r.State == statusDone && r.Detail == "left_origin" {
-			word = tr(lang, "status.done_left")
-		}
-		if r.State == statusFailed && r.Fail != "" {
-			word += " (" + r.Fail + ")"
-		}
-		requests.Rows = append(requests.Rows, contract.TabRow{ID: r.ID, Title: cut(name, 64) + " → " + rcName,
-			Subtitle: word, Detail: ago(now, r.Created, lang)})
-	}
+	// Connections and the activity are drawn before the logins are cut to fit the row limit.
+	receivers := s.receiversSection(st, now, lang)
+	requests := st.activitySection(now, lang)
 
 	logins := contract.TabSection{ID: secLogins, Title: tr(lang, "tab.logins")}
 	room := contract.TabMaxRows - rows - len(receivers.Rows) - len(requests.Rows)
-	sorted := st.sortedRecords()
+	sorted := st.recordsByUse()
 	for _, rec := range sorted[:min(len(sorted), max(0, room))] {
-		edit := contract.TabAction{ID: actEdit, Title: tr(lang, "act.edit"), Form: formEdit}
-		del := contract.TabAction{ID: actDelete, Title: tr(lang, "act.delete"), Style: contract.ActionDestructive,
-			Confirm: tr(lang, "tab.delete_q")}
-		row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: hosts(rec.Origins),
-			Detail: cut(rec.Hint, contract.TabMaxDetail),
-			Actions: []contract.TabAction{{ID: actUseNext, Title: tr(lang, "act.use_next")},
-				{ID: actShow, Title: tr(lang, "act.show")}, edit, del}}
-		switch {
-		case st.needsName(rec):
-			// It cannot be used until it is saved again with a short name: Edit first, nothing that would be refused.
-			row.Subtitle = cut(tr(lang, "tab.needs_name_sub", hosts(rec.Origins)), contract.TabMaxSubtitle)
-			row.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
-			row.Actions = []contract.TabAction{edit, del}
-		case rec.ID == st.Recent:
-			row.Badge = &contract.TabBadge{Text: tr(lang, "tab.recent_badge"), Tone: contract.ToneAccent}
-		}
+		row := st.loginRow(rec, lang)
+		row.Page = true
+		row.Actions = st.loginActions(rec, lang)
 		logins.Rows = append(logins.Rows, row)
 	}
 	if len(sorted) > len(logins.Rows) {
 		logins.Footer = tr(lang, "tab.showing", len(logins.Rows), len(sorted))
 	}
-	addSection(logins)
+	if len(sorted) == 0 {
+		logins.Rows = append(logins.Rows, contract.TabRow{ID: rowFirst, Title: tr(lang, "tab.first_login"),
+			Subtitle: tr(lang, "tab.first_login_sub"),
+			Actions:  []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Icon: "plus", Form: formAdd}}})
+	}
 	addSection(receivers)
+	addSection(logins)
 	addSection(requests)
-	if urgent {
+	switch {
+	case urgent:
 		doc.RefreshAfter = 15
+	case st.newestRequest() > now.Add(-time.Hour).Unix():
+		doc.RefreshAfter = 60 // the activity's relative times move
 	}
 	return doc
 }
 
-// hosts is the first origin's host, with "+N" for the others.
-func hosts(origins []string) string {
+// receiversSection is the connections: one row per live receiver (its actions are on its page), a receiver the
+// tripwire revoked for a week, then always the call to action that connects a computer.
+func (s *Service) receiversSection(st *State, now time.Time, lang string) contract.TabSection {
+	t := now.Unix()
+	sec := contract.TabSection{ID: secReceivers, Title: tr(lang, "tab.receivers")}
+	live := 0
+	for i := range st.Receivers {
+		rc := &st.Receivers[i]
+		switch {
+		case rc.pairing():
+			continue // the phone asks the person to pair it: it shows once approved
+		case rc.Revoked == 0:
+			live++
+			row := contract.TabRow{ID: rc.ID, Title: rc.Name, Page: true}
+			row.Subtitle, row.Badge = s.receiverState(rc, now, lang)
+			sec.Rows = append(sec.Rows, row)
+		case rc.Why == whyTripwire && t-rc.Revoked < int64(tripwireShown/time.Second):
+			sec.Rows = append(sec.Rows, contract.TabRow{ID: rc.ID, Title: rc.Name, Subtitle: tr(lang, "tab.tripwire"),
+				Badge: &contract.TabBadge{Text: tr(lang, "tab.revoked"), Tone: contract.ToneDanger}})
+		}
+	}
+	pair := contract.TabRow{ID: rowPair, Title: tr(lang, "act.pair"),
+		Actions: []contract.TabAction{{ID: actPair, Title: tr(lang, "act.pair"), Form: formPair}}}
+	if live == 0 {
+		pair.Subtitle = tr(lang, "tab.pair_sub")
+	}
+	sec.Rows = append(sec.Rows, pair)
+	return sec
+}
+
+// receiverState is a live receiver's subtitle and badge, on its row and its page.
+func (s *Service) receiverState(rc *Receiver, now time.Time, lang string) (string, *contract.TabBadge) {
+	online := s.presence.online(rc.ID, now)
+	sub := ""
+	switch {
+	case online:
+	case rc.Seen > 0:
+		sub = tr(lang, "tab.seen", ago(now, rc.Seen, lang))
+	default:
+		sub = tr(lang, "tab.never_seen")
+	}
+	switch {
+	case !rc.Trusted:
+		return sub, &contract.TabBadge{Text: tr(lang, "tab.untrusted"), Tone: contract.ToneWarning}
+	case online:
+		return sub, &contract.TabBadge{Text: tr(lang, "tab.online"), Tone: contract.ToneSuccess}
+	}
+	return sub, &contract.TabBadge{Text: tr(lang, "tab.offline"), Tone: contract.ToneNeutral}
+}
+
+// loginRow is a login's row, in the list and among a pick's candidates: the alias, then "place · hint", and only the
+// badge that says it needs a short name.
+func (st *State) loginRow(rec *Record, lang string) contract.TabRow {
+	row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: cut(loginSubtitle(rec), contract.TabMaxSubtitle)}
+	if st.needsName(rec) {
+		row.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
+	}
+	return row
+}
+
+// loginActions are a login row's actions (swipe and menu): Use next unless it is next already, Show, Edit and
+// Delete; a login that needs a short name has Edit and Delete only, nothing that would be refused.
+func (st *State) loginActions(rec *Record, lang string) []contract.TabAction {
+	edit := contract.TabAction{ID: actEdit, Title: tr(lang, "act.edit"), Form: formEdit}
+	del := contract.TabAction{ID: actDelete, Title: tr(lang, "act.delete"), Style: contract.ActionDestructive,
+		Confirm: tr(lang, "tab.delete_q")}
+	if st.needsName(rec) {
+		return []contract.TabAction{edit, del}
+	}
+	var acts []contract.TabAction
+	if rec.ID != st.Recent {
+		acts = append(acts, contract.TabAction{ID: actUseNext, Title: tr(lang, "act.use_next")})
+	}
+	return append(acts, contract.TabAction{ID: actShow, Title: tr(lang, "act.show")}, edit, del)
+}
+
+// place is where a login is used, for its row: the first origin's host without a leading "www.", and " +N" for the
+// others.
+func place(origins []string) string {
 	if len(origins) == 0 {
 		return ""
 	}
-	h := origin.Host(origins[0])
+	h := strings.TrimPrefix(origin.Host(origins[0]), "www.")
 	if len(origins) > 1 {
 		h += fmt.Sprintf(" +%d", len(origins)-1)
 	}
 	return h
+}
+
+// loginSubtitle is "place · hint", without the place when it only repeats the alias, and without empty parts.
+func loginSubtitle(rec *Record) string {
+	p := place(rec.Origins)
+	if p == rec.Alias {
+		p = ""
+	}
+	return joinDot(p, rec.Hint)
+}
+
+// joinDot joins the non-empty parts with " · ".
+func joinDot(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), " · ")
+}
+
+// recordsByUse are the person's records, the last used first; the ones never used follow, the last added first.
+func (st *State) recordsByUse() []*Record {
+	out := make([]*Record, len(st.Records))
+	for i := range st.Records {
+		out[i] = &st.Records[i]
+	}
+	slices.SortStableFunc(out, func(a, b *Record) int {
+		if c := cmp.Compare(b.Used, a.Used); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.Created, a.Created)
+	})
+	return out
+}
+
+// activityEntry is one row of the activity: the newest of consecutive requests of one kind, and how many there were.
+type activityEntry struct {
+	r     *Request
+	count int
+}
+
+// activity is the requests of the last day, newest first, consecutive ones with the same login, receiver, client and
+// status merged when each came within mergeGap of the one after it.
+func (st *State) activity(now time.Time) []activityEntry {
+	var recent []*Request
+	for i := range st.Requests {
+		if r := &st.Requests[i]; r.open() || now.Sub(time.Unix(r.Created, 0)) < activityAge {
+			recent = append(recent, r)
+		}
+	}
+	slices.SortStableFunc(recent, func(a, b *Request) int { return cmp.Compare(b.Created, a.Created) })
+	var out []activityEntry
+	var prev *Request // the request before r in the list: the oldest one merged into the last entry
+	for _, r := range recent {
+		if prev != nil && sameKind(prev, r) && prev.Created-r.Created <= int64(mergeGap/time.Second) {
+			out[len(out)-1].count++
+		} else {
+			out = append(out, activityEntry{r: r, count: 1})
+		}
+		prev = r
+	}
+	return out
+}
+
+// sameKind reports whether two requests read the same in the activity.
+func sameKind(a, b *Request) bool {
+	return a.target() == b.target() && a.Receiver == b.Receiver && a.Client == b.Client && a.Label == b.Label &&
+		a.word() == b.word()
+}
+
+// target is what a request is about: its record once known, else the alias or the site it asked for.
+func (r *Request) target() string {
+	switch {
+	case r.Record != "":
+		return "rec:" + r.Record
+	case r.Alias != "":
+		return "alias:" + r.Alias
+	}
+	return "site:" + r.Site
+}
+
+// word is the key of the request's status word on the screen.
+func (r *Request) word() string {
+	if r.State == statusDone && r.Detail == "left_origin" {
+		return "status.done_left"
+	}
+	return "status." + r.status()
+}
+
+// asked is what the request asked for, for the person: the alias, or the host of the site.
+func (r *Request) asked() string {
+	if r.Alias != "" {
+		return r.Alias
+	}
+	return strings.TrimPrefix(origin.Host(r.Site), "www.")
+}
+
+// asker is who asked: the assistant's name; for an assistant the vault does not know, the receiver's name for the
+// agent when it gave one.
+func (r *Request) asker(lang string) string {
+	switch r.Client {
+	case "chatgpt", "claude", "app":
+	default:
+		if r.Label != "" {
+			return cut(r.Label, 32)
+		}
+	}
+	return clientName(r.Client, lang)
+}
+
+// activitySection is the activity of the last day: what happened, to which login, for whom and when. No raw failure
+// code shows here.
+func (st *State) activitySection(now time.Time, lang string) contract.TabSection {
+	sec := contract.TabSection{ID: secRequests, Title: tr(lang, "tab.recent"), Footer: tr(lang, "tab.recent_footer")}
+	live := 0
+	for _, rc := range st.Receivers {
+		if rc.Revoked == 0 && !rc.pairing() {
+			live++
+		}
+	}
+	entries := st.activity(now)
+	for _, e := range entries[:min(len(entries), recentShown)] {
+		r := e.r
+		title := r.asked()
+		if rec := st.record(r.Record); rec != nil {
+			title = rec.Alias
+		}
+		word := tr(lang, r.word())
+		if e.count > 1 {
+			word += fmt.Sprintf(" (%d)", e.count)
+		}
+		rcName := ""
+		if rc := st.receiver(r.Receiver); rc != nil && live > 1 {
+			rcName = rc.Name
+		}
+		sec.Rows = append(sec.Rows, contract.TabRow{ID: r.ID, Title: cut(title, 64),
+			Subtitle: cut(joinDot(word, r.asker(lang), rcName), contract.TabMaxSubtitle),
+			Detail:   cut(ago(now, r.Created, lang), contract.TabMaxDetail)})
+	}
+	return sec
+}
+
+// newestRequest is when the newest request was made, 0 without one.
+func (st *State) newestRequest() int64 {
+	var t int64
+	for _, r := range st.Requests {
+		t = max(t, r.Created)
+	}
+	return t
 }
 
 // TabAction runs an action of the screen (POST /hub/v1/tab/action) after checking that it is there for the person
@@ -245,7 +397,8 @@ func (s *Service) TabAction(ctx context.Context, c Caller, req contract.TabActio
 func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, lang string) (string, error) {
 	t := now.Unix()
 	switch {
-	case q.Section == "" && q.Row == "":
+	case q.Section == "" && q.Row == "", q.Section == secReceivers && q.Row == rowPair,
+		q.Section == secLogins && q.Row == rowFirst:
 		switch q.Action {
 		case actAdd, actPair:
 			return "", refUpdateApp // a form action posted by a client that predates forms

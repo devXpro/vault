@@ -1,0 +1,403 @@
+package core
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/devXpro/family-hub/pkg/contract"
+
+	"github.com/devXpro/vault/internal/wire"
+)
+
+// screenFixture is a person's state with three logins, one computer and some activity, at now.
+func screenFixture(now time.Time) *State {
+	t := now.Unix()
+	return &State{
+		Records: []Record{
+			{ID: "rec_shop", Alias: "shop.example", Origins: []string{"https://www.shop.example"}, Created: t - 900},
+			{ID: "rec_bank", Alias: "bank", Origins: []string{"https://ebank.example.com", "https://app.example.com"},
+				Hint: "work", Created: t - 800, Used: t - 600},
+			{ID: "rec_mail", Alias: "mail", Origins: []string{"https://mail.example.org"}, Created: t - 700,
+				Used: t - 60},
+			{ID: "rec_new", Alias: "new.example", Origins: []string{"https://new.example"}, Created: t - 100},
+		},
+		Recent: "rec_mail",
+		Receivers: []Receiver{{ID: "rcv_1", Name: "studio-mac", Mode: wire.ModeKeychain, Trusted: true,
+			Backends: []string{wire.BackendPaseo}, Created: time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC).Unix(),
+			Seen: t - 7200}},
+	}
+}
+
+func rowsOf(doc *contract.TabDocument, sec string) []contract.TabRow {
+	for _, s := range doc.Sections {
+		if s.ID == sec {
+			return s.Rows
+		}
+	}
+	return nil
+}
+
+func sectionOf(doc *contract.TabDocument, sec string) *contract.TabSection {
+	for i := range doc.Sections {
+		if doc.Sections[i].ID == sec {
+			return &doc.Sections[i]
+		}
+	}
+	return nil
+}
+
+// TestLoginsByUse: the logins come by last use; the ones never used follow, the last added first.
+func TestLoginsByUse(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	doc := e.svc.document(screenFixture(now), now, "en")
+	var ids []string
+	for _, r := range rowsOf(doc, secLogins) {
+		ids = append(ids, r.ID)
+		if !r.Page || r.Detail != "" || r.Badge != nil {
+			t.Fatalf("login row %+v", r)
+		}
+	}
+	if !slices.Equal(ids, []string{"rec_mail", "rec_bank", "rec_new", "rec_shop"}) {
+		t.Fatalf("order %v", ids)
+	}
+}
+
+// TestLoginSubtitle: "place · hint": no leading www, no place that only repeats the alias, +N for more origins.
+func TestLoginSubtitle(t *testing.T) {
+	for _, tc := range []struct {
+		alias, hint string
+		origins     []string
+		want        string
+	}{
+		{"shop.example", "", []string{"https://www.shop.example"}, ""},
+		{"shop.example", "", []string{"https://www.shop.example", "https://m.shop.example"}, "shop.example +1"},
+		{"bank", "work", []string{"https://ebank.example.com", "https://app.example.com"}, "ebank.example.com +1 · work"},
+		{"mail", "", []string{"https://mail.example.org:8443"}, "mail.example.org"},
+		{"mail.example.org", "home", []string{"https://mail.example.org"}, "home"},
+	} {
+		if got := loginSubtitle(&Record{Alias: tc.alias, Hint: tc.hint, Origins: tc.origins}); got != tc.want {
+			t.Errorf("%s %v: %q, want %q", tc.alias, tc.origins, got, tc.want)
+		}
+	}
+}
+
+// TestActivity: the last day's requests, newest first, merged by login, receiver, client and status within an hour of
+// each other, with lower-case words, the client's name and no failure code.
+func TestActivity(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	at := func(ago time.Duration) int64 { return now.Add(-ago).Unix() }
+	st.Requests = []Request{
+		{ID: "req_1", Receiver: "rcv_1", Record: "rec_mail", Client: "claude", State: statusDone, Created: at(16 * time.Minute)},
+		{ID: "req_2", Receiver: "rcv_1", Record: "rec_mail", Client: "claude", State: statusExpired, Created: at(20 * time.Minute)},
+		{ID: "req_3", Receiver: "rcv_1", Record: "rec_mail", Client: "claude", State: statusDone, Created: at(33 * time.Minute)},
+		{ID: "req_4", Receiver: "rcv_1", Record: "rec_mail", Client: "claude", State: statusDone, Created: at(80 * time.Minute)},
+		{ID: "req_5", Receiver: "rcv_1", Record: "rec_mail", Client: "claude", State: statusDone, Created: at(130 * time.Minute)},
+		{ID: "req_6", Receiver: "rcv_1", Record: "rec_mail", Client: "claude", State: statusDone, Created: at(300 * time.Minute)},
+		{ID: "req_7", Receiver: "rcv_1", Site: "https://www.other.example", Client: "chatgpt", State: statusFailed,
+			Fail: failBackend, Created: at(6 * time.Hour)},
+		{ID: "req_8", Receiver: "rcv_1", Record: "rec_bank", Client: "", Label: "Pay the bill", State: statusRejected,
+			Created: at(7 * time.Hour)},
+		{ID: "req_old", Receiver: "rcv_1", Record: "rec_bank", Client: "claude", State: statusDone, Created: at(25 * time.Hour)},
+	}
+	sec := sectionOf(e.svc.document(st, now, "ru"), secRequests)
+	if sec == nil || sec.Title != "Активность" || sec.Footer != "За последние 24 часа." {
+		t.Fatalf("section %+v", sec)
+	}
+	type row struct{ id, title, detail, sub string }
+	var got []row
+	for _, r := range sec.Rows {
+		got = append(got, row{r.ID, r.Title, r.Detail, r.Subtitle})
+	}
+	want := []row{
+		{"req_1", "mail", "16 мин назад", "вход выполнен · Claude"},
+		{"req_2", "mail", "20 мин назад", "время вышло · Claude"},
+		{"req_3", "mail", "33 мин назад", "вход выполнен (3) · Claude"}, // 33, 80 and 130 min: each within the hour
+		{"req_6", "mail", "5 ч назад", "вход выполнен · Claude"},
+		{"req_7", "other.example", "6 ч назад", "не удалось · ChatGPT"},
+		{"req_8", "bank", "7 ч назад", "пароль не подошёл · Pay the bill"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("activity\n got %v\nwant %v", got, want)
+	}
+	if strings.Contains(mustJSON(sec), failBackend) {
+		t.Fatal("a failure code is on the screen")
+	}
+
+	// A second live computer: the rows name the computer too.
+	st.Receivers = append(st.Receivers, Receiver{ID: "rcv_2", Name: "server", Mode: wire.ModeMemory, Trusted: true})
+	if r := rowsOf(e.svc.document(st, now, "en"), secRequests)[0]; r.Subtitle != "logged in · Claude · studio-mac" {
+		t.Fatalf("with two computers: %q", r.Subtitle)
+	}
+}
+
+// TestStatusWords: every status reads in lower case in Russian and English, as the activity opens its subtitle with it.
+func TestStatusWords(t *testing.T) {
+	for _, lang := range []string{"en", "ru"} {
+		for key, en := range textsEN {
+			if !strings.HasPrefix(key, "status.") {
+				continue
+			}
+			w := tr(lang, key)
+			if first := []rune(w)[0]; strings.ToLower(string(first)) != string(first) {
+				t.Errorf("%s %s: %q (%q) is not lower case", lang, key, w, en)
+			}
+		}
+	}
+	if tr("ru", "status.receiver_offline") != "компьютер не ответил" || tr("en", "status.denied") != "you declined" {
+		t.Fatal("status words")
+	}
+}
+
+// TestConnections: one row per live computer with its state and a page, no fingerprint and no actions; then the call
+// to action, with its line only while no computer is connected.
+func TestConnections(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	doc := e.svc.document(st, now, "ru")
+	sec := sectionOf(doc, secReceivers)
+	if doc.Sections[0].ID != secReceivers || sec.Title != "Подключения" || len(sec.Rows) != 2 {
+		t.Fatalf("connections %+v", doc.Sections)
+	}
+	rc, pair := sec.Rows[0], sec.Rows[1]
+	if rc.ID != "rcv_1" || rc.Title != "studio-mac" || !rc.Page || len(rc.Actions) != 0 ||
+		rc.Subtitle != "был в сети 2 ч назад" || rc.Badge == nil || rc.Badge.Text != "не в сети" ||
+		rc.Badge.Tone != contract.ToneNeutral {
+		t.Fatalf("computer row %+v", rc)
+	}
+	if pair.ID != rowPair || pair.Title != "Подключить компьютер" || pair.Subtitle != "" || len(pair.Actions) != 1 ||
+		pair.Actions[0] != (contract.TabAction{ID: actPair, Title: "Подключить компьютер", Form: formPair}) {
+		t.Fatalf("pair row %+v", pair)
+	}
+
+	// Online, untrusted, never seen.
+	e.svc.presence.start("rcv_1") // a poll is held
+	if r := rowsOf(e.svc.document(st, now, "ru"), secReceivers)[0]; r.Subtitle != "" || r.Badge.Text != "на связи" ||
+		r.Badge.Tone != contract.ToneSuccess {
+		t.Fatalf("online %+v", r)
+	}
+	st.Receivers[0].Trusted, st.Receivers[0].Seen = false, 0
+	e.svc.presence.end("rcv_1", now.Add(-time.Hour))
+	if r := rowsOf(e.svc.document(st, now, "ru"), secReceivers)[0]; r.Subtitle != "ещё не выходил на связь" ||
+		r.Badge.Text != "ждёт подтверждения" || r.Badge.Tone != contract.ToneWarning {
+		t.Fatalf("untrusted %+v", r)
+	}
+
+	// None connected: the call to action says what it is for.
+	st.Receivers = nil
+	if r := rowsOf(e.svc.document(st, now, "ru"), secReceivers); len(r) != 1 || r[0].Subtitle != "Через него ассистенты входят на сайты" {
+		t.Fatalf("first run %+v", r)
+	}
+}
+
+// TestFirstRun: an empty vault shows the two calls to action and the one header button, and both forms open from
+// their rows.
+func TestFirstRun(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	doc, err := e.svc.Tab(WithLanguage(e.ctx, "ru"), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Actions) != 1 || doc.Actions[0] != (contract.TabAction{ID: actAdd, Title: "Добавить логин", Icon: "plus", Form: formAdd}) {
+		t.Fatalf("header %+v", doc.Actions)
+	}
+	first := rowsOf(&doc, secLogins)
+	if len(first) != 1 || first[0].ID != rowFirst || first[0].Title != "Добавить первый логин" ||
+		first[0].Subtitle != "Хранится только на этом iPhone" || first[0].Actions[0].Form != formAdd {
+		t.Fatalf("first login row %+v", first)
+	}
+	if _, err := e.svc.FormGet(e.ctx, a, formAdd, contract.TabActionRequest{Section: secLogins, Row: rowFirst, Action: actAdd}); err != nil {
+		t.Fatalf("add from the first row: %v", err)
+	}
+	if _, err := e.svc.FormGet(e.ctx, a, formPair, contract.TabActionRequest{Section: secReceivers, Row: rowPair, Action: actPair}); err != nil {
+		t.Fatalf("pair from its row: %v", err)
+	}
+	// The header pair of an old document still opens.
+	if _, err := e.svc.FormGet(e.ctx, a, formPair, contract.TabActionRequest{Action: actPair}); err != nil {
+		t.Fatalf("pair from the old header: %v", err)
+	}
+	if _, err := e.svc.FormGet(e.ctx, a, formAdd, contract.TabActionRequest{Section: secReceivers, Row: rowPair, Action: actAdd}); refusalCode(err) != "gone" {
+		t.Fatalf("add from the pair row: %v", err)
+	}
+	// Posted as plain actions by an app that predates forms.
+	for _, q := range []contract.TabActionRequest{{Section: secLogins, Row: rowFirst, Action: actAdd},
+		{Section: secReceivers, Row: rowPair, Action: actPair}} {
+		if _, err := e.svc.TabAction(e.ctx, a, q); refusalCode(err) != "update_app" {
+			t.Fatalf("%+v: %v", q, err)
+		}
+	}
+	// A pairing from the row is taken.
+	r := e.newReceiver()
+	if _, err := e.svc.FormPost(e.ctx, a, formPair, contract.FormRequest{Section: secReceivers, Row: rowPair,
+		Action: actPair, Values: map[string]string{"code": r.start("mac", wire.ModeKeychain)}}); err != nil {
+		t.Fatalf("pair from its row: %v", err)
+	}
+}
+
+// TestRefresh: 15 s while something waits for the person, 60 s while the newest request is under an hour old, else 300.
+func TestRefresh(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	if d := e.svc.document(st, now, "en"); d.RefreshAfter != 300 {
+		t.Fatalf("idle %d", d.RefreshAfter)
+	}
+	st.Requests = []Request{{ID: "req_1", Receiver: "rcv_1", Record: "rec_mail", State: statusDone, Created: now.Unix() - 3000}}
+	if d := e.svc.document(st, now, "en"); d.RefreshAfter != 60 {
+		t.Fatalf("recent %d", d.RefreshAfter)
+	}
+	st.Requests[0].Created = now.Unix() - 3700
+	if d := e.svc.document(st, now, "en"); d.RefreshAfter != 300 {
+		t.Fatalf("over an hour %d", d.RefreshAfter)
+	}
+	st.Requests = append(st.Requests, Request{ID: "req_2", Receiver: "rcv_1", Site: "https://x.example", State: stPicking,
+		Code: "4821", Client: "claude", Created: now.Unix(), Deadline: now.Unix() + 240})
+	d := e.svc.document(st, now, "ru")
+	if d.RefreshAfter != 15 {
+		t.Fatalf("urgent %d", d.RefreshAfter)
+	}
+	// The pick: who asks for which site, and the code in the footer; candidates read as logins.
+	if d.Sections[0].ID != secPickPrefix+"req_2" || d.Sections[0].Title != "Claude просит войти в x.example" ||
+		d.Sections[0].Footer != "Код 4821 · истекает через 4 мин. Нажмите логин, чтобы подтвердить его через Face ID." {
+		t.Fatalf("pick %+v", d.Sections[0])
+	}
+	if c := d.Sections[0].Rows[1]; c.ID != "rec_bank" || c.Subtitle != "ebank.example.com +1 · work" || c.Detail != "" ||
+		c.Page || c.Actions[0].ID != actPick {
+		t.Fatalf("candidate %+v", c)
+	}
+}
+
+// TestRepairRow: a computer that restarted waits for the person, without its key on the list.
+func TestRepairRow(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	st.Receivers[0].Repair = &Repair{State: repairPending, Code: "1234", Pub: "x"}
+	d := e.svc.document(st, now, "ru")
+	r := rowsOf(d, secRepairs)
+	if len(r) != 1 || r[0].Title != "studio-mac перезапустился" || r[0].Subtitle != "Подтвердите на iPhone · код 1234" {
+		t.Fatalf("re-pair %+v", r)
+	}
+}
+
+// TestLoginPage: the header, the actions in order and the facts.
+func TestLoginPage(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	st.Requests = []Request{
+		{ID: "req_1", Receiver: "rcv_1", Record: "rec_bank", Client: "claude", State: statusDone,
+			Created: now.Unix() - 17*60, Ended: now.Unix() - 16*60},
+		{ID: "req_2", Receiver: "rcv_1", Record: "rec_bank", Client: "chatgpt", State: statusExpired, Created: now.Unix() - 60},
+	}
+	p := st.loginPage(st.record("rec_bank"), now, "ru")
+	if p.Title != "bank" || p.Subtitle != "ebank.example.com" || p.Badge != nil || p.Edit == nil ||
+		*p.Edit != (contract.TabAction{ID: actEdit, Title: "Изменить", Form: formEdit}) {
+		t.Fatalf("header %+v", p)
+	}
+	var acts []string
+	for _, a := range p.Actions {
+		acts = append(acts, a.ID+":"+a.Title)
+	}
+	if !slices.Equal(acts, []string{"show:Показать на iPhone", "use_next:Взять следующим", "delete:Удалить логин"}) ||
+		p.Actions[2].Style != contract.ActionDestructive || p.Actions[2].Confirm == "" {
+		t.Fatalf("actions %v", acts)
+	}
+	want := []contract.TabFact{{Label: "Последний вход", Value: "16 мин назад · Claude"},
+		{Label: "Сайты", Value: "ebank.example.com, app.example.com"}, {Label: "Подсказка", Value: "work"}}
+	if len(p.Blocks) != 1 || p.Blocks[0].Type != contract.BlockFacts || !slices.Equal(p.Blocks[0].Facts, want) {
+		t.Fatalf("facts %+v", p.Blocks)
+	}
+
+	// The next one: no Use next, the fact says so; used long ago: the time only. Never used: says so.
+	p = st.loginPage(st.record("rec_mail"), now, "ru")
+	if len(p.Actions) != 2 || p.Actions[0].ID != actShow ||
+		!slices.Equal(p.Blocks[0].Facts, []contract.TabFact{{Label: "Последний вход", Value: "1 мин назад"},
+			{Label: "Ассистенты возьмут следующим", Value: "Да"}}) {
+		t.Fatalf("next login %+v", p)
+	}
+	if p := st.loginPage(st.record("rec_shop"), now, "en"); p.Subtitle != "www.shop.example" ||
+		!slices.Equal(p.Blocks[0].Facts, []contract.TabFact{{Label: "Last login", Value: "not used yet"}}) {
+		t.Fatalf("unused login %+v", p)
+	}
+	for _, rec := range []string{"rec_bank", "rec_mail", "rec_shop"} {
+		p := st.loginPage(st.record(rec), now, "de")
+		if err := contract.ValidTabPage(&p); err != nil {
+			t.Fatalf("%s: %v", rec, err)
+		}
+	}
+}
+
+// TestComputerPage: the state, when it was connected, through what and its last login; Forget and Disconnect; no
+// fingerprint.
+func TestComputerPage(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	st.Requests = []Request{{ID: "req_1", Receiver: "rcv_1", Record: "rec_mail", Client: "claude", State: statusDone,
+		Created: now.Unix() - 17*60, Ended: now.Unix() - 16*60}}
+	p := e.svc.receiverPage(st, &st.Receivers[0], now, "ru")
+	if p.Title != "studio-mac" || p.Badge == nil || p.Badge.Text != "не в сети" || p.Subtitle != "был в сети 2 ч назад" || p.Edit != nil {
+		t.Fatalf("header %+v", p)
+	}
+	want := []contract.TabFact{{Label: "Подключён", Value: "12 дек 2026"}, {Label: "Работает через", Value: "Paseo"},
+		{Label: "Последний вход", Value: "16 мин назад · mail"}}
+	if !slices.Equal(p.Blocks[0].Facts, want) {
+		t.Fatalf("facts %+v", p.Blocks[0].Facts)
+	}
+	if len(p.Actions) != 2 || p.Actions[0].ID != actForget || p.Actions[0].Title != "Забыть выбор логинов" ||
+		p.Actions[1].ID != actRevoke || p.Actions[1].Title != "Отключить" || p.Actions[1].Style != contract.ActionDestructive ||
+		p.Actions[1].Confirm != "Отключить studio-mac? Ассистенты не смогут входить через него, пока вы не подключите его снова." {
+		t.Fatalf("actions %+v", p.Actions)
+	}
+	if err := contract.ValidTabPage(&p); err != nil {
+		t.Fatal(err)
+	}
+	// This year's day has no year; nothing known about the backends: no fact.
+	st.Receivers[0].Created, st.Receivers[0].Backends = time.Date(2027, 1, 3, 12, 0, 0, 0, time.UTC).Unix(), nil
+	if f := e.svc.receiverPage(st, &st.Receivers[0], now, "en").Blocks[0].Facts; f[0].Value != "Jan 3" || f[1].Label != "Last login" {
+		t.Fatalf("facts %+v", f)
+	}
+}
+
+// TestPages: pages through the service, for the person only, and gone for anything else; their actions run.
+func TestPages(t *testing.T) {
+	e, mac, _ := setup(t)
+	a := e.alice
+	rec := e.state(a).Records[0].ID
+	for _, q := range [][2]string{{secLogins, rec}, {secReceivers, mac.rcv}} {
+		p, err := e.svc.TabPage(e.ctx, a, q[0], q[1])
+		if err != nil {
+			t.Fatalf("%v: %v", q, err)
+		}
+		if err := contract.ValidTabPage(&p); err != nil {
+			t.Fatal(err)
+		}
+		m := contract.Manifest{Forms: map[string]contract.Form{formAdd: {}, formEdit: {}, formPair: {}}}
+		if err := contract.CheckTabPageForms(p, m.Forms); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range [][2]string{{secLogins, "rec_nope"}, {secReceivers, rowPair}, {secRequests, "x"}, {"", ""},
+		{secReceivers, rec}} {
+		if _, err := e.svc.TabPage(e.ctx, a, q[0], q[1]); refusalCode(err) != "gone" {
+			t.Fatalf("%v: %v", q, err)
+		}
+	}
+	if _, err := e.svc.TabPage(e.ctx, Caller{Acc: a.Acc, Sub: "per_bob"}, secLogins, rec); refusalCode(err) != "gone" {
+		t.Fatalf("another person's login: %v", err)
+	}
+	// The page's actions post as row actions.
+	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secReceivers, Row: mac.rcv, Action: actRevoke}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.TabPage(e.ctx, a, secReceivers, mac.rcv); refusalCode(err) != "gone" {
+		t.Fatalf("a disconnected computer's page: %v", err)
+	}
+}

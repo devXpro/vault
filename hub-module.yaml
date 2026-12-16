@@ -56,7 +56,8 @@ tab:
     "zh-Hant": "保險庫"
   icon: wallet
 # Records are added and changed from the iPhone app only: the login and the password are sealed to the phone
-# (seal: device), and the website is bound into that seal (docs/PROTOCOL.md §4.2). The form pair pairs a receiver.
+# (seal: device), and the website is bound into that seal (docs/PROTOCOL.md §4.2). The form pair connects a computer
+# (a receiver). The app's own footer under the sealed fields says they stay on the iPhone, so add has no description.
 forms:
   add:
     title:
@@ -74,21 +75,6 @@ forms:
       ar: "إضافة بيانات دخول"
       "zh-Hans": "添加登录信息"
       "zh-Hant": "新增登入資訊"
-    description:
-      en: "The login and the password are sealed on this iPhone: the hub and the vault never see them. Every use asks you here with Face ID."
-      ru: "Логин и пароль запечатываются на этом iPhone: хаб и сейф их никогда не видят. Каждое использование запрашивает ваше подтверждение здесь через Face ID."
-      uk: "Логін і пароль запечатуються на цьому iPhone: хаб і сейф їх ніколи не бачать. Кожне використання запитує ваше підтвердження тут через Face ID."
-      pl: "Login i hasło są zapieczętowane na tym iPhonie: hub i sejf nigdy ich nie widzą. Każde użycie prosi o twoje potwierdzenie tutaj przez Face ID."
-      de: "Login und Passwort werden auf diesem iPhone versiegelt: Hub und Tresor sehen sie nie. Jede Verwendung fragt dich hier per Face ID."
-      fr: "L’identifiant et le mot de passe sont scellés sur cet iPhone : ni le hub ni le coffre ne les voient jamais. Chaque utilisation vous le demande ici avec Face ID."
-      es: "El usuario y la contraseña se sellan en este iPhone: ni el hub ni la caja fuerte los ven nunca. Cada uso te lo pide aquí con Face ID."
-      it: "Login e password vengono sigillati su questo iPhone: né l’hub né la cassaforte li vedono mai. Ogni uso te lo chiede qui con Face ID."
-      nl: "De login en het wachtwoord worden op deze iPhone verzegeld: de hub en de kluis zien ze nooit. Elk gebruik vraagt het je hier met Face ID."
-      "pt-BR": "O login e a senha são lacrados neste iPhone: o hub e o cofre nunca os veem. Cada uso pede a sua aprovação aqui com o Face ID."
-      tr: "Kullanıcı adı ve parola bu iPhone’da mühürlenir: hub ve kasa bunları asla görmez. Her kullanımda burada Face ID ile onayınız istenir."
-      ar: "يُختم اسم الدخول وكلمة المرور على هذا الـ iPhone: لا يراهما المحور ولا الخزنة أبدًا. كل استخدام يطلب موافقتك هنا بواسطة Face ID."
-      "zh-Hans": "登录名和密码会在这台 iPhone 上加密封存：中枢和保险库都看不到。每次使用都会在这里通过 Face ID 请你确认。"
-      "zh-Hant": "登入名稱和密碼會在這台 iPhone 上加密封存：中樞和保險庫都看不到。每次使用都會在這裡透過 Face ID 請你確認。"
     submit:
       en: "Add"
       ru: "Добавить"
@@ -106,7 +92,7 @@ forms:
       "zh-Hant": "新增"
     fields:
       - key: site
-        label:
+        label: &site
           en: "Website"
           ru: "Сайт"
           uk: "Сайт"
@@ -125,27 +111,27 @@ forms:
         required: true
         autocomplete: url
       - key: login
-        label:
-          en: "Login"
-          ru: "Логин"
-          uk: "Логін"
-          pl: "Login"
-          de: "Login"
-          fr: "Identifiant"
-          es: "Usuario"
-          it: "Login"
-          nl: "Login"
-          "pt-BR": "Login"
+        label: &login
+          en: "Username"
+          ru: "Имя пользователя"
+          uk: "Ім’я користувача"
+          pl: "Nazwa użytkownika"
+          de: "Benutzername"
+          fr: "Nom d’utilisateur"
+          es: "Nombre de usuario"
+          it: "Nome utente"
+          nl: "Gebruikersnaam"
+          "pt-BR": "Nome de usuário"
           tr: "Kullanıcı adı"
-          ar: "اسم الدخول"
-          "zh-Hans": "登录名"
-          "zh-Hant": "登入名稱"
+          ar: "اسم المستخدم"
+          "zh-Hans": "用户名"
+          "zh-Hant": "使用者名稱"
         type: sealed
         seal: device
         required: true
         autocomplete: username
       - key: password
-        label:
+        label: &password
           en: "Password"
           ru: "Пароль"
           uk: "Пароль"
@@ -165,7 +151,7 @@ forms:
         required: true
         autocomplete: current-password
       - key: alias
-        label:
+        label: &alias
           en: "Short name"
           ru: "Короткое имя"
           uk: "Коротка назва"
@@ -182,22 +168,24 @@ forms:
           "zh-Hant": "簡稱"
         type: text
       - key: hint
-        label:
-          en: "Hint shown on your phone"
-          ru: "Подсказка на вашем телефоне"
-          uk: "Підказка на вашому телефоні"
-          pl: "Podpowiedź na twoim telefonie"
-          de: "Hinweis auf deinem Handy"
-          fr: "Indice affiché sur votre téléphone"
-          es: "Pista que se muestra en tu móvil"
-          it: "Suggerimento mostrato sul telefono"
-          nl: "Hint op je telefoon"
-          "pt-BR": "Dica exibida no seu celular"
-          tr: "Telefonunuzda gösterilen ipucu"
-          ar: "تلميح يظهر على هاتفك"
-          "zh-Hans": "显示在手机上的提示"
-          "zh-Hant": "顯示在手機上的提示"
+        label: &hint
+          en: "Hint"
+          ru: "Подсказка"
+          uk: "Підказка"
+          pl: "Podpowiedź"
+          de: "Hinweis"
+          fr: "Indice"
+          es: "Pista"
+          it: "Suggerimento"
+          nl: "Hint"
+          "pt-BR": "Dica"
+          tr: "İpucu"
+          ar: "تلميح"
+          "zh-Hans": "提示"
+          "zh-Hant": "提示"
         type: text
+  # The same fields in the same order. Left empty, the site, the username and the password stay as they are (a
+  # rename); filled, all three replace the sealed ones.
   edit:
     title:
       en: "Change login"
@@ -214,177 +202,92 @@ forms:
       ar: "تعديل بيانات الدخول"
       "zh-Hans": "修改登录信息"
       "zh-Hant": "修改登入資訊"
-    description:
-      en: "Leave website, login and password empty to rename only. To change them, fill in all three: the old ones cannot be kept, the vault cannot read them."
-      ru: "Чтобы только переименовать, оставьте сайт, логин и пароль пустыми. Чтобы изменить их, заполните все три: старые сохранить нельзя, сейф не может их прочитать."
-      uk: "Щоб лише перейменувати, залиште сайт, логін і пароль порожніми. Щоб змінити їх, заповніть усі три: старі зберегти не можна, сейф не може їх прочитати."
-      pl: "Aby tylko zmienić nazwę, zostaw stronę, login i hasło puste. Aby je zmienić, wypełnij wszystkie trzy: starych nie można zachować, sejf nie potrafi ich odczytać."
-      de: "Lass Website, Login und Passwort leer, um nur umzubenennen. Um sie zu ändern, fülle alle drei aus: die alten lassen sich nicht behalten, der Tresor kann sie nicht lesen."
-      fr: "Laissez le site, l’identifiant et le mot de passe vides pour renommer seulement. Pour les changer, remplissez les trois : les anciens ne peuvent pas être conservés, le coffre ne peut pas les lire."
-      es: "Deja el sitio, el usuario y la contraseña vacíos para solo cambiar el nombre. Para cambiarlos, rellena los tres: los antiguos no se pueden conservar, la caja fuerte no puede leerlos."
-      it: "Lascia vuoti sito, login e password per cambiare solo il nome. Per modificarli, compila tutti e tre: i vecchi non si possono mantenere, la cassaforte non può leggerli."
-      nl: "Laat site, login en wachtwoord leeg om alleen de naam te wijzigen. Om ze te wijzigen vul je alle drie in: de oude kunnen niet blijven, de kluis kan ze niet lezen."
-      "pt-BR": "Deixe site, login e senha vazios para apenas renomear. Para alterá-los, preencha os três: os antigos não podem ser mantidos, o cofre não consegue lê-los."
-      tr: "Yalnızca adı değiştirmek için site, kullanıcı adı ve parolayı boş bırakın. Bunları değiştirmek için üçünü de doldurun: eskileri korunamaz, kasa onları okuyamaz."
-      ar: "اترك الموقع واسم الدخول وكلمة المرور فارغة لتغيير الاسم فقط. لتغييرها املأ الثلاثة جميعًا: لا يمكن الإبقاء على القديمة، فالخزنة لا تستطيع قراءتها."
-      "zh-Hans": "网站、登录名和密码都留空则只重命名。要修改它们，请三项都填写：旧的无法保留，保险库无法读取它们。"
-      "zh-Hant": "網站、登入名稱和密碼都留空則只重新命名。要修改它們，請三項都填寫：舊的無法保留，保險庫無法讀取它們。"
     fields:
       - key: site
-        label:
-          en: "Website"
-          ru: "Сайт"
-          uk: "Сайт"
-          pl: "Strona"
-          de: "Website"
-          fr: "Site"
-          es: "Sitio"
-          it: "Sito"
-          nl: "Website"
-          "pt-BR": "Site"
-          tr: "Site"
-          ar: "الموقع"
-          "zh-Hans": "网站"
-          "zh-Hant": "網站"
+        label: *site
         type: text
         autocomplete: url
       - key: login
-        label:
-          en: "Login"
-          ru: "Логин"
-          uk: "Логін"
-          pl: "Login"
-          de: "Login"
-          fr: "Identifiant"
-          es: "Usuario"
-          it: "Login"
-          nl: "Login"
-          "pt-BR": "Login"
-          tr: "Kullanıcı adı"
-          ar: "اسم الدخول"
-          "zh-Hans": "登录名"
-          "zh-Hant": "登入名稱"
+        label: *login
         type: sealed
         seal: device
         autocomplete: username
       - key: password
-        label:
-          en: "Password"
-          ru: "Пароль"
-          uk: "Пароль"
-          pl: "Hasło"
-          de: "Passwort"
-          fr: "Mot de passe"
-          es: "Contraseña"
-          it: "Password"
-          nl: "Wachtwoord"
-          "pt-BR": "Senha"
-          tr: "Parola"
-          ar: "كلمة المرور"
-          "zh-Hans": "密码"
-          "zh-Hant": "密碼"
+        label: *password
         type: sealed
         seal: device
         autocomplete: current-password
       - key: alias
-        label:
-          en: "Short name"
-          ru: "Короткое имя"
-          uk: "Коротка назва"
-          pl: "Krótka nazwa"
-          de: "Kurzname"
-          fr: "Nom court"
-          es: "Nombre corto"
-          it: "Nome breve"
-          nl: "Korte naam"
-          "pt-BR": "Nome curto"
-          tr: "Kısa ad"
-          ar: "اسم قصير"
-          "zh-Hans": "简称"
-          "zh-Hant": "簡稱"
+        label: *alias
         type: text
       - key: hint
-        label:
-          en: "Hint shown on your phone"
-          ru: "Подсказка на вашем телефоне"
-          uk: "Підказка на вашому телефоні"
-          pl: "Podpowiedź na twoim telefonie"
-          de: "Hinweis auf deinem Handy"
-          fr: "Indice affiché sur votre téléphone"
-          es: "Pista que se muestra en tu móvil"
-          it: "Suggerimento mostrato sul telefono"
-          nl: "Hint op je telefoon"
-          "pt-BR": "Dica exibida no seu celular"
-          tr: "Telefonunuzda gösterilen ipucu"
-          ar: "تلميح يظهر على هاتفك"
-          "zh-Hans": "显示在手机上的提示"
-          "zh-Hant": "顯示在手機上的提示"
+        label: *hint
         type: text
-  # Pairing (docs/PROTOCOL.md §8.3): the code the Mac shows, scanned or typed. The iPhone app keeps it for 10 minutes
-  # and checks the key of the trust confirmation that follows against it (pins: receiver).
+  # Pairing (docs/PROTOCOL.md §8.3): the code the computer shows, scanned or typed. The iPhone app keeps it for 10
+  # minutes and checks the key of the trust confirmation that follows against it (pins: receiver).
   pair:
     title:
-      en: "Pair a Mac"
-      ru: "Связать Mac"
-      uk: "Зв’язати Mac"
-      pl: "Sparuj Maca"
-      de: "Mac koppeln"
-      fr: "Appairer un Mac"
-      es: "Emparejar un Mac"
-      it: "Abbina un Mac"
-      nl: "Mac koppelen"
-      "pt-BR": "Parear um Mac"
-      tr: "Mac eşleştir"
-      ar: "اقتران Mac"
-      "zh-Hans": "配对 Mac"
-      "zh-Hant": "配對 Mac"
+      en: "Connect a computer"
+      ru: "Подключить компьютер"
+      uk: "Підключити комп’ютер"
+      pl: "Połącz komputer"
+      de: "Computer verbinden"
+      fr: "Connecter un ordinateur"
+      es: "Conectar un ordenador"
+      it: "Connetti un computer"
+      nl: "Computer verbinden"
+      "pt-BR": "Conectar um computador"
+      tr: "Bilgisayar bağla"
+      ar: "توصيل كمبيوتر"
+      "zh-Hans": "连接电脑"
+      "zh-Hant": "連接電腦"
     description:
-      en: "On the Mac, press Connect in the Vault plugin of Paseo (or run vaultd pair). Scan the QR code it shows, or type its code. Then approve with Face ID."
-      ru: "На Mac нажмите «Подключить» в плагине Vault в Paseo (или запустите vaultd pair). Отсканируйте показанный QR-код или введите код. Затем подтвердите через Face ID."
-      uk: "На Mac натисніть «Підключити» в плагіні Vault у Paseo (або запустіть vaultd pair). Відскануйте показаний QR-код або введіть код. Потім підтвердьте через Face ID."
-      pl: "Na Macu naciśnij „Połącz” we wtyczce Vault w Paseo (albo uruchom vaultd pair). Zeskanuj pokazany kod QR albo wpisz kod. Potem zatwierdź przez Face ID."
-      de: "Drücke auf dem Mac im Vault-Plugin von Paseo auf „Verbinden“ (oder starte vaultd pair). Scanne den angezeigten QR-Code oder gib den Code ein. Bestätige dann mit Face ID."
-      fr: "Sur le Mac, appuyez sur « Connecter » dans le plugin Vault de Paseo (ou lancez vaultd pair). Scannez le code QR affiché ou saisissez le code. Puis approuvez avec Face ID."
-      es: "En el Mac, pulsa «Conectar» en el plugin Vault de Paseo (o ejecuta vaultd pair). Escanea el código QR que muestra o escribe el código. Luego aprueba con Face ID."
-      it: "Sul Mac premi «Connetti» nel plugin Vault di Paseo (o esegui vaultd pair). Scansiona il codice QR mostrato o inserisci il codice. Poi approva con Face ID."
-      nl: "Druk op de Mac op ‘Verbinden’ in de Vault-plug-in van Paseo (of start vaultd pair). Scan de getoonde QR-code of typ de code. Keur daarna goed met Face ID."
-      "pt-BR": "No Mac, toque em “Conectar” no plugin Vault do Paseo (ou rode vaultd pair). Escaneie o código QR mostrado ou digite o código. Depois aprove com o Face ID."
-      tr: "Mac’te Paseo’nun Vault eklentisinde “Bağlan”a basın (ya da vaultd pair çalıştırın). Gösterilen QR kodunu tarayın veya kodu yazın. Ardından Face ID ile onaylayın."
-      ar: "على الـ Mac، اضغط «اتصال» في إضافة Vault في Paseo (أو شغّل vaultd pair). امسح رمز QR المعروض أو اكتب الرمز. ثم وافق باستخدام Face ID."
-      "zh-Hans": "在 Mac 上，点按 Paseo 中 Vault 插件的“连接”（或运行 vaultd pair）。扫描显示的二维码或输入代码，然后用 Face ID 批准。"
-      "zh-Hant": "在 Mac 上，點按 Paseo 中 Vault 外掛的「連接」（或執行 vaultd pair）。掃描顯示的 QR 碼或輸入代碼，然後用 Face ID 核准。"
+      en: "On the computer, open Vault in Paseo and press Connect: a QR code appears."
+      ru: "На компьютере откройте Сейф в Paseo и нажмите «Подключить» — появится QR-код."
+      uk: "На комп’ютері відкрийте Сейф у Paseo й натисніть «Підключити» — з’явиться QR-код."
+      pl: "Na komputerze otwórz Vault w Paseo i naciśnij „Połącz”: pojawi się kod QR."
+      de: "Öffne auf dem Computer Vault in Paseo und drücke „Verbinden“: Ein QR-Code erscheint."
+      fr: "Sur l’ordinateur, ouvrez Vault dans Paseo et appuyez sur « Connecter » : un code QR apparaît."
+      es: "En el ordenador, abre Vault en Paseo y pulsa «Conectar»: aparece un código QR."
+      it: "Sul computer apri Vault in Paseo e premi «Connetti»: appare un codice QR."
+      nl: "Open op de computer Vault in Paseo en druk op ‘Verbinden’: er verschijnt een QR-code."
+      "pt-BR": "No computador, abra o Vault no Paseo e clique em “Conectar”: aparece um código QR."
+      tr: "Bilgisayarda Paseo’da Vault’u açın ve “Bağlan”a basın: bir QR kodu görünür."
+      ar: "على الكمبيوتر، افتح Vault في Paseo واضغط «اتصال»: سيظهر رمز QR."
+      "zh-Hans": "在电脑上打开 Paseo 中的 Vault，按“连接”，就会出现二维码。"
+      "zh-Hant": "在電腦上打開 Paseo 中的 Vault，按「連接」，就會出現 QR 碼。"
     submit:
-      en: "Pair"
-      ru: "Связать"
-      uk: "Зв’язати"
-      pl: "Sparuj"
-      de: "Koppeln"
-      fr: "Appairer"
-      es: "Emparejar"
-      it: "Abbina"
-      nl: "Koppelen"
-      "pt-BR": "Parear"
-      tr: "Eşleştir"
-      ar: "اقتران"
-      "zh-Hans": "配对"
-      "zh-Hant": "配對"
+      en: "Connect"
+      ru: "Подключить"
+      uk: "Підключити"
+      pl: "Połącz"
+      de: "Verbinden"
+      fr: "Connecter"
+      es: "Conectar"
+      it: "Connetti"
+      nl: "Verbinden"
+      "pt-BR": "Conectar"
+      tr: "Bağla"
+      ar: "توصيل"
+      "zh-Hans": "连接"
+      "zh-Hant": "連接"
     fields:
       - key: code
         label:
-          en: "Code from the Mac"
-          ru: "Код с Mac"
-          uk: "Код із Mac"
-          pl: "Kod z Maca"
-          de: "Code vom Mac"
-          fr: "Code du Mac"
-          es: "Código del Mac"
-          it: "Codice dal Mac"
-          nl: "Code van de Mac"
-          "pt-BR": "Código do Mac"
-          tr: "Mac’teki kod"
-          ar: "الرمز من الـ Mac"
-          "zh-Hans": "Mac 上的代码"
-          "zh-Hant": "Mac 上的代碼"
+          en: "Code from the computer"
+          ru: "Код с компьютера"
+          uk: "Код із комп’ютера"
+          pl: "Kod z komputera"
+          de: "Code vom Computer"
+          fr: "Code de l’ordinateur"
+          es: "Código del ordenador"
+          it: "Codice dal computer"
+          nl: "Code van de computer"
+          "pt-BR": "Código do computador"
+          tr: "Bilgisayardaki kod"
+          ar: "الرمز من الكمبيوتر"
+          "zh-Hans": "电脑上的代码"
+          "zh-Hant": "電腦上的代碼"
         type: text
         required: true
         scan: qr

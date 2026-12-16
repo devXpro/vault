@@ -137,11 +137,14 @@ func checkBundle(b string) *Refusal {
 }
 
 // opener checks that the action which opened a form is one that opens it now, and returns the record an edit is of.
+// Add opens from the header and from the logins' first row; pair from the connections' last row, and from the header
+// for an app that still shows a document of v1.1 or older.
 func (st *State) opener(form string, q contract.TabActionRequest) (*Record, *Refusal) {
 	switch {
-	case form == formAdd && q.Section == "" && q.Row == "" && q.Action == formAdd:
+	case form == formAdd && q.Action == actAdd && (q.Section == "" && q.Row == "" ||
+		q.Section == secLogins && q.Row == rowFirst):
 		return nil, nil
-	case form == formPair && q.Section == "" && q.Row == "" && q.Action == actPair:
+	case form == formPair && pairOpener(q):
 		return nil, nil
 	case form == formEdit && q.Section == secLogins && q.Action == formEdit:
 		if rec := st.record(q.Row); rec != nil {
@@ -173,7 +176,7 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 		return contract.FormState{}, nil
 	}
 	v := map[string]string{"alias": rec.Alias}
-	notice := tr(lang, "form.edit_notice")
+	notice := "" // the site's help says how the login and password are kept or replaced
 	if st.needsName(rec) {
 		delete(v, "alias") // empty, to type
 		notice = tr(lang, "form.edit_notice_name")

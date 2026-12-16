@@ -49,7 +49,7 @@ func TestCatalogs(t *testing.T) {
 			case strings.HasPrefix(key, "act."):
 				limit = contract.TabMaxActionTitle
 			case strings.HasPrefix(key, "tab.") && strings.Contains(key, "online") || key == "tab.offline" ||
-				key == "tab.revoked" || key == "tab.untrusted" || key == "tab.recent_badge" || key == "tab.needs_name":
+				key == "tab.revoked" || key == "tab.untrusted" || key == "tab.needs_name":
 				limit = contract.TabMaxBadge
 			case strings.HasPrefix(key, "ref."):
 				limit = contract.FormMaxMessage
@@ -59,6 +59,14 @@ func TestCatalogs(t *testing.T) {
 				limit = contract.TabMaxToast
 			case key == "tab.title":
 				limit = contract.TabMaxTitle
+			case key == "page.needs_name":
+				limit = contract.TabMaxBlockText
+			case strings.HasPrefix(key, "page."):
+				limit = contract.TabMaxFactLabel
+			case key == "tab.pick_title":
+				limit = contract.TabMaxText - 64 - 32 // room for the host and the asker
+			case strings.HasPrefix(key, "status."):
+				limit = 40 // the activity's subtitle opens with it: a phone line holds about 40 characters
 			case strings.HasPrefix(key, "confirm.") && key != "confirm.login_title" && key != "confirm.show_title" &&
 				key != "confirm.repair_title" && key != "confirm.pair_title":
 				limit = contract.ConfirmMaxLine - 40 // room for the value the line carries

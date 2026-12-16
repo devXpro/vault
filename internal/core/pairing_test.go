@@ -61,7 +61,7 @@ func TestPairFlow(t *testing.T) {
 		t.Fatalf("the trust confirmation breaks the contract: %v", err)
 	}
 	if item.Kind != contract.NotifyConfirm || item.Requires != contract.RequiresDevice || item.Bundle != nil ||
-		item.Title != "Pair mac?" || !slices.Equal(item.Lines, []string{"For: Paseo"}) ||
+		item.Title != "Connect mac?" || !slices.Equal(item.Lines, []string{"For: Paseo"}) ||
 		item.Code != wire.PairCode(fp)[:4] || item.Trust == nil ||
 		*item.Trust != (contract.ConfirmTrust{ID: rc.ID, Name: "mac", Identity: r.pub()}) ||
 		item.ExpiresAt != e.clock.now().Add(pairLife).UTC().Format(time.RFC3339) {
@@ -429,7 +429,7 @@ func TestPairForm(t *testing.T) {
 	_, err := e.submitPair(a, "AAAABBBBCCCCDDDD")
 	var ref *Refusal
 	if !asRefusal(err, &ref) || ref.Code != "not_found" || ref.Field != "code" || ref.Status != 422 ||
-		ref.Message != "No Mac is waiting with this code. Press Connect on the Mac again and scan the new code." {
+		ref.Message != "No computer is waiting with this code. Press Connect on the computer again and scan the new code." {
 		t.Fatalf("an unknown code: %+v", err)
 	}
 	// In the person's language.

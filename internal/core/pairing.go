@@ -410,7 +410,7 @@ var (
 // pairForm takes the form pair (PROTOCOL §8.3): the code a person scanned or typed binds the pending pairing with
 // that code to the person, and in one write of the person's state makes the receiver and asks the phone to trust it.
 func (s *Service) pairForm(ctx context.Context, c Caller, req contract.FormRequest, lang string) (contract.TabActionResult, error) {
-	if req.Section != "" || req.Row != "" || req.Action != actPair {
+	if !pairOpener(contract.TabActionRequest{Section: req.Section, Row: req.Row, Action: req.Action}) {
 		return contract.TabActionResult{}, localize(refGone, lang)
 	}
 	code := wire.NormCode(req.Values["code"])
@@ -623,4 +623,10 @@ func (s *Service) dropPending(ctx context.Context) error {
 	s.limits.sweep(now)
 	s.pairSaid.sweep(now)
 	return nil
+}
+
+// pairOpener reports whether the form pair was opened by an action that opens it: the connections' last row, or the
+// header of a document of v1.1 or older that an app may still show.
+func pairOpener(q contract.TabActionRequest) bool {
+	return q.Action == actPair && (q.Section == secReceivers && q.Row == rowPair || q.Section == "" && q.Row == "")
 }

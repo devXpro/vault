@@ -281,17 +281,20 @@ func TestRecentAndScreenActions(t *testing.T) {
 	if r := e.state(a).request(id); r.Pick || r.Record != first {
 		t.Fatal("recent did not name the marked record")
 	}
+	// The list marks nothing and offers no Use next on it; its page says assistants use it next.
 	doc, _ := e.svc.Tab(e.ctx, a)
-	var badge string
 	for _, s := range doc.Sections {
 		for _, r := range s.Rows {
-			if r.ID == first && r.Badge != nil {
-				badge = r.Badge.Text
+			if r.ID == first && (r.Badge != nil || slices.ContainsFunc(r.Actions, func(x contract.TabAction) bool {
+				return x.ID == actUseNext
+			})) {
+				t.Fatalf("the next login's row %+v", r)
 			}
 		}
 	}
-	if badge != "Recent" {
-		t.Fatal("no Recent badge")
+	page, err := e.svc.TabPage(e.ctx, a, secLogins, first)
+	if err != nil || !slices.Contains(page.Blocks[0].Facts, contract.TabFact{Label: "Assistants use it next", Value: "Yes"}) {
+		t.Fatalf("the next login's page %+v %v", page, err)
 	}
 	// Delete: forgotten by receivers, recent cleared, the open request fails.
 	if _, err := act(secLogins, first, actDelete); err != nil {
@@ -377,7 +380,9 @@ func TestScreenDocument(t *testing.T) {
 	e, mac, _ := setup(t)
 	a := e.alice
 	empty, err := e.svc.Tab(e.ctx, Caller{Acc: a.Acc, Sub: "per_new"})
-	if err != nil || empty.Empty == nil || len(empty.Sections) != 0 || len(empty.Actions) != 2 {
+	// The first run: the two calls to action, and one header button.
+	if err != nil || len(empty.Sections) != 2 || len(empty.Actions) != 1 || empty.Actions[0].ID != actAdd ||
+		empty.Sections[0].Rows[0].ID != rowPair || empty.Sections[1].Rows[0].ID != rowFirst {
 		t.Fatalf("empty screen %+v %v", empty, err)
 	}
 	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
@@ -401,14 +406,17 @@ func TestScreenDocument(t *testing.T) {
 	for _, s := range doc.Sections {
 		ids = append(ids, s.ID)
 	}
-	if !slices.Equal(ids, []string{secLogins, secReceivers, secRequests}) {
+	if !slices.Equal(ids, []string{secReceivers, secLogins, secRequests}) {
 		t.Fatalf("sections %v", ids)
 	}
 	if strings.Contains(string(raw), "pending") {
 		t.Fatal("a receiver waiting for the phone is listed")
 	}
-	if !strings.Contains(string(raw), confirm.Fingerprint(confirm.PublicKey(mac.identity))) || !strings.Contains(string(raw), id) {
+	if !strings.Contains(string(raw), mac.rcv) || !strings.Contains(string(raw), id) {
 		t.Fatal("the receivers or the requests are missing")
+	}
+	if strings.Contains(string(raw), confirm.Fingerprint(confirm.PublicKey(mac.identity))) {
+		t.Fatal("the list shows a key fingerprint")
 	}
 	if strings.Contains(string(raw), "dsealed") || strings.Contains(string(raw), mac.cap) {
 		t.Fatal("the screen shows a bundle or a capability")
@@ -490,7 +498,7 @@ func TestNeedsName(t *testing.T) {
 		t.Fatal("the login without an alias should need a name, the other not")
 	}
 
-	// The screen: a badge, the sentence, and Edit and Delete only.
+	// The screen: a badge and Edit and Delete only; the sentence is on its page.
 	doc, err := e.svc.Tab(e.ctx, a)
 	if err != nil {
 		t.Fatal(err)
@@ -504,16 +512,23 @@ func TestNeedsName(t *testing.T) {
 		}
 	}
 	if row == nil || row.Badge == nil || row.Badge.Text != textsEN["tab.needs_name"] ||
-		row.Subtitle != tr("en", "tab.needs_name_sub", "example.com") || len(row.Actions) != 2 ||
+		row.Subtitle != "" || len(row.Actions) != 2 ||
 		row.Actions[0].ID != actEdit || row.Actions[0].Form != formEdit || row.Actions[1].ID != actDelete {
 		t.Fatalf("row %+v", row)
 	}
 	for _, sec := range doc.Sections {
 		for _, r := range sec.Rows {
-			if sec.ID == secLogins && r.ID == home.ID && (len(r.Actions) != 4 || r.Badge != nil && r.Badge.Text == row.Badge.Text) {
+			// home is the login added last, so it is next: Show, Edit and Delete.
+			if sec.ID == secLogins && r.ID == home.ID && (len(r.Actions) != 3 || r.Badge != nil) {
 				t.Fatalf("the other row %+v", r)
 			}
 		}
+	}
+	page, err := e.svc.TabPage(e.ctx, a, secLogins, work.ID)
+	if err != nil || page.Badge == nil || page.Blocks[0].Type != contract.BlockText ||
+		page.Blocks[0].Text != textsEN["page.needs_name"] || len(page.Actions) != 1 || page.Actions[0].ID != actDelete ||
+		page.Edit == nil || page.Edit.Form != formEdit {
+		t.Fatalf("the page of a login that needs a name %+v %v", page, err)
 	}
 
 	// To the model: a login by the alias or by recent is refused with the sentence; nothing is counted.
