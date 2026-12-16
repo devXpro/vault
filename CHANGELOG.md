@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [1.2.0] - unreleased
+## [1.2.0] - 2026-12-16
 
 Needs Family Hub v1.15.0 (leads, previews, taps, field help and confirmations in place): the module sends them,
 and a hub that predates them refuses its tab. No MCP tool changes, so updating keeps every connection.

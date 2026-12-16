@@ -30,7 +30,9 @@ import (
 //
 // The hub passes nothing else for such a form (ValidBundle, the shape of the signature included, and the key id must
 // be the agree key of a device of that person); the module stores the bundle string as it came and cannot open it;
-// the phone opens it again only for a confirmation of the same module (docs/CONTRACT.md, "Confirmations").
+// the phone opens it again only for the same module, account and person, after Face ID: for a confirmation
+// (docs/CONTRACT.md, "Confirmations") or to prefill a form of that module the person opened, next to exactly the text
+// it binds (docs/CONTRACT.md, "Sealed prefill"; Prefill).
 const (
 	DevicePrefix      = "dsealed.v2."
 	BundleVersion     = 1
