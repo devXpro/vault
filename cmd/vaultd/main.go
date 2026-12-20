@@ -3,7 +3,7 @@
 // fills the login form in the agent's own browser tab.
 //
 //	vaultd pair --hub https://hub.example.com
-//	vaultd run [--parent-watch] [--backend paseo] [--paseo http://127.0.0.1:6767] [--paseo-home DIR]
+//	vaultd run [--parent-watch] [--backend paseo] [--paseo-home DIR]
 //	vaultd status
 //	vaultd unpair | vaultd forget
 package main
@@ -41,10 +41,9 @@ Usage:
   vaultd pair --hub URL
                        pair with the vault of a hub: shows a code and its QR code to scan in the Family Hub app
                        (Vault, Pair), then waits for your iPhone
-  vaultd run [--parent-watch] [--mode keychain|memory] [--state DIR] [--backend paseo|browser] [--paseo URL]
-             [--paseo-home DIR]
+  vaultd run [--parent-watch] [--mode keychain|memory] [--state DIR] [--backend paseo|browser] [--paseo-home DIR]
                        the daemon; --parent-watch: exit when stdin closes (run by the Paseo plugin); --paseo-home:
-                       Paseo's home, where it keeps its local credential (default $PASEO_HOME, else ~/.paseo);
+                       Paseo's home, which names Paseo's owner socket (default $PASEO_HOME, else ~/.paseo);
                        memory mode: the first start pairs with VAULTD_HUB and logs the code
   vaultd status        the running daemon's state
   vaultd unpair        tell vault and forget the pairing
@@ -67,7 +66,6 @@ type opts struct {
 	dir, socket, mode, state, logLevel string
 	hub                                string
 	backends                           string
-	paseoURL                           string
 	paseoHome                          string
 	parentWatch                        bool
 }
@@ -80,7 +78,6 @@ func (o *opts) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.logLevel, "log-level", "info", "info or debug")
 	fs.StringVar(&o.hub, "hub", "", "the hub's address, e.g. https://hub.example.com")
 	fs.StringVar(&o.backends, "backend", "paseo", "fill backends, comma-separated: paseo, browser")
-	fs.StringVar(&o.paseoURL, "paseo", paseo.DefaultBase, "the Paseo daemon's address (loopback only)")
 	fs.StringVar(&o.paseoHome, "paseo-home", "",
 		"Paseo's home directory, an absolute path (default $PASEO_HOME when absolute, else ~/.paseo)")
 	fs.BoolVar(&o.parentWatch, "parent-watch", false, "run: exit when stdin reaches its end (the parent is gone)")
@@ -115,7 +112,7 @@ func (o *opts) resolve() error {
 }
 
 // defaultPaseoHome is Paseo's home when --paseo-home is not given: $PASEO_HOME when it is an absolute path, else
-// $HOME/.paseo ("" when there is no home: no local credential is read).
+// $HOME/.paseo ("" when there is no home: the Paseo backend cannot be made).
 func defaultPaseoHome() string {
 	if h := os.Getenv("PASEO_HOME"); filepath.IsAbs(h) {
 		return filepath.Clean(h)
@@ -214,11 +211,10 @@ func newBackends(o *opts, log *slog.Logger) ([]backend.Backend, error) {
 	for name := range strings.SplitSeq(o.backends, ",") {
 		switch strings.TrimSpace(name) {
 		case "paseo":
-			b, err := paseo.New(o.paseoURL, log)
+			b, err := paseo.New(paseo.OwnerSocket(o.paseoHome), log)
 			if err != nil {
 				return nil, err
 			}
-			b.Home = o.paseoHome
 			out = append(out, b)
 		case "browser":
 			out = append(out, browsermodule.Stub{})

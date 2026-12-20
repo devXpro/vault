@@ -156,19 +156,9 @@ export class Runtime implements RuntimeApi {
 
   private async spawnVaultd(): Promise<ChildLike> {
     const bin = this.builder.binary;
-    fs.accessSync(bin, fs.constants.X_OK);
-    const { paseo } = await readPaseoConfig(this.deps.home, this.deps.env);
-    // vaultd reads Paseo's local credential from its home itself; the child's environment carries nothing of Paseo's.
-    const args = [
-      "run",
-      "--backend",
-      "paseo",
-      "--paseo",
-      paseo,
-      "--paseo-home",
-      paseoHome(this.deps.home, this.deps.env),
-      "--parent-watch",
-    ];
+    await fs.promises.access(bin, fs.constants.X_OK);
+    // vaultd finds Paseo's owner socket from Paseo's home itself; the child's environment carries nothing of Paseo's.
+    const args = ["run", "--backend", "paseo", "--paseo-home", paseoHome(this.deps.home, this.deps.env), "--parent-watch"];
     if (this.socket !== path.join(this.paths.support, "control.sock")) args.push("--socket", this.socket);
     fs.mkdirSync(this.paths.logs, { recursive: true, mode: 0o700 });
     try {
@@ -184,10 +174,13 @@ export class Runtime implements RuntimeApi {
     }
   }
 
-  /** vaultd's environment: the user's basics only, nothing of Paseo's (its password, tokens). */
+  /**
+   * vaultd's environment: the user's basics only, nothing of Paseo's (its password, tokens). TMPDIR, TMP, TEMP and
+   * XDG_RUNTIME_DIR name the directory of Paseo's owner socket, so vaultd gets them as Paseo has them.
+   */
   private childEnv(): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { HOME: this.deps.home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
-    for (const k of ["USER", "LOGNAME", "TMPDIR", "LANG"] as const) {
+    for (const k of ["USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR", "LANG"] as const) {
       const v = this.deps.env[k];
       if (v) env[k] = v;
     }

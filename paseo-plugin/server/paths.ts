@@ -37,26 +37,26 @@ export function pathsFor(home: string): Paths {
   };
 }
 
-/** Paseo's default address (its `127.0.0.1:6767`). */
-export const DEFAULT_PASEO = "http://127.0.0.1:6767";
-
 export interface PaseoConfig {
   /** The plugin's directory, from `plugins.vault.path` of a directory install; "" when unknown. */
   pluginDir: string;
-  /** Paseo's address for vaultd's `--paseo`: always a loopback http URL. */
-  paseo: string;
 }
 
-/** Paseo's home directory: `$PASEO_HOME` when it is an absolute path, else `<home>/.paseo`. */
+/**
+ * Paseo's home directory, as Paseo resolves it (its daemon names its owner socket by this path): `$PASEO_HOME`, else
+ * `~/.paseo`, with `~` or a leading `~/` meaning `<home>`, resolved to an absolute path (a relative one against the
+ * working directory the plugin shares with Paseo's daemon).
+ */
 export function paseoHome(home: string, env: NodeJS.ProcessEnv): string {
-  return env.PASEO_HOME && path.isAbsolute(env.PASEO_HOME) ? env.PASEO_HOME : path.join(home, ".paseo");
+  const raw = env.PASEO_HOME ?? "~/.paseo";
+  return path.resolve(raw === "~" ? home : raw.replace(/^~\//u, `${home}/`));
 }
 
 /**
  * Reads Paseo's config (`$PASEO_HOME/config.json`, default `~/.paseo/config.json`). A plugin cannot find its own
  * directory otherwise: Paseo compiles it to a bundle without `import.meta` or `__dirname`, and its working directory
- * is Paseo's. Paseo writes the directory down as `plugins.<id>.path`, in a file of the same user. Only that field and
- * `daemon.listen` are read; nothing of the file is logged.
+ * is Paseo's. Paseo writes the directory down as `plugins.<id>.path`, in a file of the same user. Only that field is
+ * read; nothing of the file is logged.
  */
 export async function readPaseoConfig(home: string, env: NodeJS.ProcessEnv): Promise<PaseoConfig> {
   let text = "";
@@ -65,11 +65,11 @@ export async function readPaseoConfig(home: string, env: NodeJS.ProcessEnv): Pro
   } catch {
     // No config: Paseo's defaults.
   }
-  return parsePaseoConfig(text, env);
+  return parsePaseoConfig(text);
 }
 
 /** The pure part of readPaseoConfig. */
-export function parsePaseoConfig(text: string, env: NodeJS.ProcessEnv): PaseoConfig {
+export function parsePaseoConfig(text: string): PaseoConfig {
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(text);
@@ -82,23 +82,5 @@ export function parsePaseoConfig(text: string, env: NodeJS.ProcessEnv): PaseoCon
   const entry = obj(obj(root.plugins)[PLUGIN_ID]);
   const pluginDir =
     entry.source === "directory" && typeof entry.path === "string" && path.isAbsolute(entry.path) ? entry.path : "";
-  // Paseo's own order: PASEO_LISTEN, then daemon.listen, then the default.
-  const listen = env.PASEO_LISTEN ?? obj(root.daemon).listen;
-  return { pluginDir, paseo: paseoURL(typeof listen === "string" ? listen : "") };
-}
-
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
-
-/**
- * Turns Paseo's listen address into vaultd's `--paseo`. vaultd talks to Paseo over loopback TCP only, so a Unix
- * socket, a non-loopback host or junk gives the default.
- */
-export function paseoURL(listen: string): string {
-  const first = listen.split(",")[0]?.trim() ?? "";
-  const m = /^(?:\[([^\]]+)\]|([^:/\s]+)):(\d{1,5})$/.exec(first);
-  if (!m) return DEFAULT_PASEO;
-  const host = m[1] ?? m[2] ?? "";
-  const port = Number(m[3]);
-  if (!LOOPBACK.has(host) || port < 1 || port > 65535) return DEFAULT_PASEO;
-  return host === "::1" ? `http://[::1]:${port}` : `http://${host}:${port}`;
+  return { pluginDir };
 }

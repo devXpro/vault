@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-20
+
+The module does not change (updating it is optional); update the Paseo plugin to 1.2.1 (it rebuilds `vaultd`: macOS
+asks once more for the Keychain item, click Always Allow).
+
+- **Logins work again with Paseo 0.22.** Paseo 0.22 moved its agent MCP endpoint to `/_internal/mcp/agents`; the old
+  `/mcp/agents` answered `vaultd` 404, and every fill ended `target_gone`/`list_tabs` with the tab still open.
+  `vaultd` now calls the new endpoint on Paseo's owner socket (`$TMPDIR/paseo-<uid>/owner-<hash of Paseo's
+  home>.sock`, or under `$XDG_RUNTIME_DIR/paseo`), where Paseo takes a caller without an Authorization header as the
+  owner acting for `?callerAgentId=`. No credential is read or sent any more.
+- **The socket is checked before every fill and before every connection:** a socket of the user with no access for
+  group or others, in a directory of the user with none either, neither of them a link. A missing socket (Paseo not
+  running) or one that fails a check ends the fill `backend_unavailable`/`paseo_socket`; the status says
+  `paseo_unavailable`.
+- **A 404 from Paseo is a refusal** (`backend_unavailable`/`paseo_auth`, the plugin says to update it), no longer
+  `target_gone`: it means the agent endpoint is turned off or moved, not that the tab is gone. An agent Paseo does not
+  know (closed or archived) still ends `target_gone`.
+- `vaultd run` loses `--paseo`: `--paseo-home` names the socket. The plugin resolves Paseo's home as Paseo does
+  (`PASEO_HOME` with `~` expanded, resolved; else `~/.paseo`) and passes `TMPDIR`, `TMP`, `TEMP` and
+  `XDG_RUNTIME_DIR` to `vaultd` as Paseo has them.
+
 ## [1.2.0] - 2026-12-16
 
 Needs Family Hub v1.15.0 (leads, previews, taps, field help and confirmations in place): the module sends them,

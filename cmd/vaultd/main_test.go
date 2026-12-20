@@ -185,7 +185,7 @@ func TestParentWatch(t *testing.T) {
 }
 
 // --paseo-home: an absolute path, cleaned; by default $PASEO_HOME when it is absolute, else $HOME/.paseo; the Paseo
-// backend gets it.
+// backend reaches Paseo through the owner socket that home names.
 func TestPaseoHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -201,7 +201,7 @@ func TestPaseoHome(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("PASEO_HOME", c.env)
-			o := opts{mode: "keychain", paseoHome: c.flag, backends: "paseo", paseoURL: "http://127.0.0.1:6767"}
+			o := opts{mode: "keychain", paseoHome: c.flag, backends: "paseo"}
 			if err := o.resolve(); err != nil || o.paseoHome != c.want {
 				t.Fatalf("paseo home %q (%v), want %q", o.paseoHome, err, c.want)
 			}
@@ -209,8 +209,8 @@ func TestPaseoHome(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if b, ok := bs[0].(*paseo.Backend); !ok || b.Home != c.want {
-				t.Fatalf("the backend's home: %+v", bs[0])
+			if b, ok := bs[0].(*paseo.Backend); !ok || b.Socket() != paseo.OwnerSocket(c.want) {
+				t.Fatalf("the backend's socket: %+v", bs[0])
 			}
 		})
 	}

@@ -52,7 +52,7 @@ uses, when, from which receiver); availability (being able to log in at all).
 | Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's bodies as it forwards them, with each receiver's capability in clear (4.6) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd` |
 | Push relay, Apple | sealed push payloads (hub docs/PUSH.md) | anything of vault |
 | `vault` module | aliases, sites, hints, which receiver used which login when, receiver public keys and fingerprints, capability and ticket **hashes**, bundles and envelopes as ciphertext; a new receiver's capability and ticket in clear from its pairing until the receiver fetched them (it makes them; at rest only in the sealed person state, PROTOCOL §8.3) | values; any private key |
-| `vaultd` | its identity key and capability; the values of **one** login for the seconds of its fill; the record's login page and the agent tab's URL; the pinned device keys; the targets agents made with `vault_target`; Paseo's local credential (Paseo 0.21) for the seconds of a fill (4.19) | records at rest; any other login |
+| `vaultd` | its identity key and capability; the values of **one** login for the seconds of its fill; the record's login page and the agent tab's URL; the pinned device keys; the targets agents made with `vault_target`; owner access to Paseo through its owner socket during a fill (4.19) | records at rest; any other login |
 | Paseo daemon | the fill script's text (origins and a one-time file key, no values), the path of the drop file, the tab `vaultd` opens for the fill | the values (they travel in the file) |
 | Browser and the login page | the values while the form is filled and sent; then the session | other logins |
 | Phone | everything of the person's own records (after Face ID) | — |
@@ -455,8 +455,8 @@ only logins the person approves to that receiver.
 A program running as the owner can drive any Paseo tab (the agent endpoint, below), read the DOM of `vaultd`'s tab
 while it fills, or, against an unsigned or ad-hoc `vaultd`, read its memory or load code into it. It gets the login
 being filled and the session. Accepted residual risk; the defences are not having one, a signed `vaultd` with the
-hardened runtime, and logging out after use (a Paseo daemon password does not help: any program of the owner can read
-Paseo's local credential, 4.19). Agents with a shell make this case reachable from a web page: 4.19.
+hardened runtime, and logging out after use (a Paseo daemon password does not help: any program of the owner can use
+Paseo's owner socket, 4.19). Agents with a shell make this case reachable from a web page: 4.19.
 
 ### 4.11 A compromised or hostile login page
 
@@ -539,7 +539,7 @@ person's phone, not the assistant; the assistant sees only the outcome.
 ### 4.16 Leaks through logs, files and memory
 
 - No value, capability, ticket, pairing code, private key, envelope, file content, page URL or origin in any log of
-  vault, `vaultd` or the plugin (§9.8), and not Paseo's local credential either. Report details are fixed codes.
+  vault, `vaultd` or the plugin (§9.8), and not the path of Paseo's owner socket either. Report details are fixed codes.
 - `vaultd` writes no value to disk; the drop file holds ciphertext (4.2).
 - Memory: values are kept as byte slices and overwritten after use. Go may still leave copies (decoder buffers, the
   garbage collector) until the memory is reused, and JavaScript strings in the page cannot be wiped. A memory dump of
@@ -582,22 +582,25 @@ A Paseo coding agent runs commands as the owner. A page that injects it ("run th
 4.10's compromised session, and what the person sees on the phone is the normal flow. Open boundaries, as of this
 version:
 
-- **Paseo's agent endpoint** (`127.0.0.1:6767/mcp/agents`). Up to Paseo 0.20.3 it was open to any local process when
-  no daemon password was set. Since 0.21 every call must authenticate, but the credential that makes a caller Paseo's
-  owner is a `0600` file of the user (`~/.paseo/local-credential`, PROTOCOL §9.6), and an owner caller may act as any
-  agent: any program of the user can still read it and drive any tab as any agent, including `vaultd`'s tab during a
-  fill (it is in that agent's workspace). A daemon password does not close this (Paseo checks the local credential
-  first). Agents get a capability token of their own that only acts as themselves.
-- **`vaultd` holds Paseo's local credential during a fill** (v1.1.2): owner-level access to Paseo, sent with every
-  call of the fill so that it can still act as the agent the target names. This is the same trust as before, not
-  more: `vaultd` runs as the user and could read the `0600` file anyway, and with Paseo 0.20 it acted as any agent
-  without one. It reads the file fresh before each fill (a regular file of the user, not a link, with one link, in a
-  Paseo home no one else may write), keeps it only in that fill's client, never logs it or puts it in an error, a detail
-  code, a report or the status, and sends it only to the loopback address it already requires, and only when Paseo's
-  pid file says the daemon that wrote it listens there (SR5 M1): another local account that binds the port while Paseo
-  listens elsewhere gets nothing. After a refusal (`401`, `403`, `429`) the fill sends no more requests, so a stale
-  credential does not burn the attempts of Paseo's password limiter. A memory dump of `vaultd` during a fill gets it,
-  as 4.10 says of the values (its copies are dropped, not wiped); Paseo writes a new one at its next start.
+- **Paseo's agent endpoint** (`/_internal/mcp/agents` since Paseo 0.22; `127.0.0.1:6767/mcp/agents` before). Up to
+  Paseo 0.20.3 it was open to any local process when no daemon password was set. Paseo 0.21 made every call
+  authenticate, with a `0600` local-credential file of the user as the owner's key; Paseo 0.22 takes the owner on its
+  **owner socket** (`0600`, in a `0700` directory of the user, PROTOCOL §9.6) without any header, and an owner caller
+  may act as any agent: any program of the user can still connect to it and drive any tab as any agent, including
+  `vaultd`'s tab during a fill (it is in that agent's workspace). A daemon password does not close this (the owner
+  socket needs none). Agents get a capability token of their own that only acts as themselves.
+- **`vaultd` calls Paseo as the owner through the owner socket** (v1.2.1; v1.1.2 to v1.2.0 sent the local
+  credential): owner-level access to Paseo for every call of the fill, so that it can still act as the agent the
+  target names. This is the same trust as before, not more: `vaultd` runs as the user, who may use the socket anyway.
+  It holds no credential now. Before each fill it checks the socket as Paseo makes it (a socket of the user with no
+  group or other access, in a directory of the user with none either, neither of them a link), so the drop file and
+  the page functions that hold its key never go to a socket another local account made, for example in a `/tmp`
+  directory it created first: Paseo refuses to start there, and `vaultd` refuses to call it. It checks again before
+  every connection it opens during the fill. Left: between a check and its connect another account could swap the
+  socket's directory only when the directory above it is one that account may write without the sticky bit (a
+  `TMPDIR` or `XDG_RUNTIME_DIR` set into a shared folder); macOS's per-user `TMPDIR`, the sticky `/tmp` and
+  `/run/user/<uid>` leave no such gap. A program of the user itself can replace the socket at any time, even while
+  Paseo runs: the same-user case above. After a refusal (`401`, `403`, `404`, `429`) the fill sends no more requests.
 - **`vaultd`'s control socket** takes `pair`, `pair_cancel`, `unpair` and `target` from any process of the user:
   `unpair` then `pair` with another hub points `vaultd` at a hub the attacker runs. Its fills then
   carry values the attacker chose (the attacker's accounts), never the person's: the person's logins stay sealed to the

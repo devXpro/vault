@@ -584,7 +584,7 @@ func TestNoLeak(t *testing.T) {
 	state := t.TempDir()
 	fp := paseotest.New(cwd)
 	defer fp.Close()
-	pb, err := paseo.New(fp.Server.URL, nil)
+	pb, err := paseo.New(fp.Socket, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,23 +671,20 @@ func waitLastError(t *testing.T, d *daemon.Daemon, want string) {
 	}
 }
 
-// Paseo 0.21 refuses vaultd without its local credential: the fill ends backend_unavailable/paseo_auth and the status
-// says paseo_auth. Once the credential is in Paseo's home the next fill works and clears it; a Paseo that is down
-// then says paseo_unavailable. The credential appears in no log line and not in the status.
+// Paseo refuses vaultd (here its agent endpoint is turned off, 404): the fill ends backend_unavailable/paseo_auth and
+// the status says paseo_auth. Once Paseo takes vaultd again the next fill works and clears it; a Paseo that is down
+// then says paseo_unavailable, and so does a missing owner socket (Paseo not running).
 func TestPaseoAuth(t *testing.T) {
 	fp := paseotest.New(t.TempDir())
 	defer fp.Close()
-	tok := strings.Repeat("Ab3_-", 8) + "xyz" // a made-up credential of Paseo's form
-	fp.Token = tok
-	home := t.TempDir()
+	fp.Disabled = true
 	blogs := &syncBuf{} // the backend's own debug log
-	pb, err := paseo.New(fp.Server.URL, slog.New(slog.NewTextHandler(blogs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	pb, err := paseo.New(fp.Socket, slog.New(slog.NewTextHandler(blogs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	if err != nil {
 		t.Fatal(err)
 	}
 	pb.PageWait, pb.Watch, pb.ResultWait, pb.Step, pb.UploadWait = 300*time.Millisecond, 300*time.Millisecond,
 		200*time.Millisecond, 5*time.Millisecond, 200*time.Millisecond
-	pb.Home = home
 	e := newEnv(t, store.NewMemory(""), pb)
 	r := e.pair(t)
 	e.start(t)
@@ -702,15 +699,15 @@ func TestPaseoAuth(t *testing.T) {
 	}
 
 	if rep := fillOnce("lr_MMMMMMMMMMMMMMMMMMMMMM"); rep.Outcome != "backend_unavailable" || rep.Detail != "paseo_auth" {
-		t.Fatalf("without the credential: %+v", rep)
+		t.Fatalf("refused: %+v", rep)
 	}
 	waitLastError(t, e.d, "paseo_auth")
 
-	if err := fp.WriteHome(home, tok); err != nil {
-		t.Fatal(err)
-	}
+	fp.Lock()
+	fp.Disabled = false
+	fp.Unlock()
 	if rep := fillOnce("lr_NNNNNNNNNNNNNNNNNNNNNN"); rep.Outcome != "done" {
-		t.Fatalf("with the credential: %+v", rep)
+		t.Fatalf("taken: %+v", rep)
 	}
 	waitLastError(t, e.d, "")
 
@@ -723,16 +720,17 @@ func TestPaseoAuth(t *testing.T) {
 		t.Fatalf("Paseo down: %+v", rep)
 	}
 	waitLastError(t, e.d, "paseo_unavailable")
+
+	if err := os.Remove(fp.Socket); err != nil {
+		t.Fatal(err)
+	}
+	if rep := fillOnce("lr_QQQQQQQQQQQQQQQQQQQQQQ"); rep.Outcome != "backend_unavailable" || rep.Detail != "paseo_socket" {
+		t.Fatalf("no socket: %+v", rep)
+	}
+	waitLastError(t, e.d, "paseo_unavailable")
 	e.halt()
 
-	status, _ := json.Marshal(e.d.Status())
-	for where, s := range map[string]string{"logs": e.logs.String(), "backend logs": blogs.String(),
-		"status": string(status)} {
-		if strings.Contains(s, tok) {
-			t.Errorf("the credential leaked into the %s", where)
-		}
-	}
-	if !strings.Contains(e.logs.String(), "fill finished") || !strings.Contains(blogs.String(), "auth=local_credential") {
+	if !strings.Contains(e.logs.String(), "fill finished") || !strings.Contains(blogs.String(), "paseo fill ended") {
 		t.Fatal("the logs are not captured")
 	}
 }

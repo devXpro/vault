@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,12 +17,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
-	"time"
 )
 
 // maxAnswer bounds a tool answer (a snapshot of a large page).
@@ -28,7 +27,9 @@ const maxAnswer = 4 << 20
 
 // callError is a failed tool call, by kind only: the text of Paseo's errors is never logged (it may hold page text).
 type callError struct {
-	kind string // "unavailable", "gone", "stale", "tool", "auth" (Paseo refused the caller: HTTP 401, 403 or 429)
+	// "unavailable", "gone", "stale", "tool", "auth" (Paseo refused the caller: HTTP 401, 403, 404 or 429), "socket"
+	// (the owner socket failed its check when the call dialed it)
+	kind string
 	code string // Paseo's browser error code when it gave one
 }
 
@@ -69,23 +70,24 @@ type toolContext struct {
 	WorkspaceID string `json:"workspaceId"`
 }
 
-// mcpClient calls tools of Paseo's agent MCP endpoint as one agent: stateless JSON-RPC tools/call over HTTP POST,
-// the answer as JSON or as server-sent events. It lives for one fill.
+// EndpointPath is the Paseo daemon's agent MCP endpoint (Paseo 0.22 and later). On the daemon's owner socket a caller
+// without an Authorization header is the owner, and ?callerAgentId= makes it act as that agent.
+const EndpointPath = "/_internal/mcp/agents"
+
+// mcpClient calls tools of Paseo's agent MCP endpoint as one agent, through the daemon's owner socket (the backend's
+// http client dials it): stateless JSON-RPC tools/call over HTTP POST, the answer as JSON or as server-sent events.
+// It lives for one fill.
 type mcpClient struct {
-	base  string // http://127.0.0.1:6767
 	http  *http.Client
 	agent string
 	seq   *atomic.Int64
-	// token is Paseo's local credential read for this fill ("" when there is none): every call carries it as a bearer
-	// token. It is never logged and never put in an error.
-	token string
-	// refused is set once Paseo refused a call (HTTP 401, 403, or 429 for too many failed attempts): every later call of
-	// the fill fails the same way without a request, so a refused credential is not sent again and again (SR5 L1).
+	// refused is set once Paseo refused a call (HTTP 401, 403, 404 or 429): every later call of the fill fails the same
+	// way without a request (SR5 L1).
 	refused bool
 }
 
 func (c *mcpClient) endpoint() string {
-	return c.base + "/mcp/agents?callerAgentId=" + url.QueryEscape(c.agent)
+	return "http://127.0.0.1" + EndpointPath + "?callerAgentId=" + url.QueryEscape(c.agent)
 }
 
 type rpcRequest struct {
@@ -124,25 +126,25 @@ func (c *mcpClient) call(ctx context.Context, tool string, args map[string]any) 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", "2025-06-18")
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	// No Authorization header: on the owner socket Paseo takes a caller without one as the owner, and answers 401 to
+	// one that carries a bearer it does not know.
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if errors.Is(err, errSocketCheck) {
+			return nil, &callError{kind: "socket"}
+		}
 		return nil, &callError{kind: "unavailable"}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// 429: Paseo's limiter of failed authentications ("Too many authentication attempts"), a refusal too.
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden ||
-		resp.StatusCode == http.StatusTooManyRequests {
+	// Refusals: 401 and 403 (Paseo would not take the caller), 404 (the agent endpoint is turned off in Paseo, or is
+	// not where this vaultd looks: a Paseo it does not know yet) and 429 (Paseo's limiter of failed authentications).
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
 		c.refused = true
 		return nil, &callError{kind: "auth", code: fmt.Sprintf("http_%d", resp.StatusCode)}
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, &callError{kind: "gone", code: "http_404"}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, &callError{kind: "unavailable", code: fmt.Sprintf("http_%d", resp.StatusCode)}
@@ -158,6 +160,10 @@ func (c *mcpClient) call(ctx context.Context, tool string, args map[string]any) 
 		return nil, &callError{kind: "unavailable", code: "rpc_error"}
 	}
 	var tr toolResult
+	if len(msg.Result.StructuredContent) == 0 && msg.Result.IsError {
+		// A tool error of text only: Paseo 0.22's answer for an agent it does not know (closed or archived).
+		return nil, &callError{kind: "tool", code: "text_error"}
+	}
 	if len(msg.Result.StructuredContent) == 0 || json.Unmarshal(msg.Result.StructuredContent, &tr) != nil {
 		return nil, &callError{kind: "tool", code: "no_structured"}
 	}
@@ -247,151 +253,95 @@ func readRPC(resp *http.Response, id int64) (*rpcResponse, error) {
 	return nil, errors.New("no answer in the event stream")
 }
 
-// CredentialFile is the file in Paseo's home where the Paseo daemon (0.21 and later) keeps its local credential while
-// it runs: one line of 43 base64url characters, mode 0600, a new one at every start.
-const CredentialFile = "local-credential" //nolint:gosec // G101: a file name, not a credential
+// maxSocketPath is the longest Unix socket path Paseo binds where it would: sockaddr_un.sun_path is 104 bytes on
+// macOS (103 path bytes and the NUL); a longer path moves to /tmp.
+const maxSocketPath = 103
 
-// maxCredentialFile is the largest local credential file vaultd reads.
-const maxCredentialFile = 128
-
-var credentialRe = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
-
-// PidFile is the file in Paseo's home where the running Paseo daemon (0.21 writes it while it runs) records itself as
-// JSON; its "listen" is the address the daemon holds.
-const PidFile = "paseo.pid"
-
-// maxPidFile is the largest pid file vaultd reads.
-const maxPidFile = 4096
-
-// pidTries and pidRetry: the running Paseo daemon rewrites its pid file in place every 30 s (its heartbeat), so a read
-// can find it empty or cut; an unreadable pid file is read again, twice, before a fill goes without the credential.
-const (
-	pidTries = 3
-	pidRetry = 50 * time.Millisecond
-)
-
-// localCredential reads Paseo's local credential from home for the Paseo daemon at target (vaultd's --paseo address,
-// normalized by normalizeTarget); "" when there is none. As Paseo's own CLI does (readLocalCredentialForTarget), the
-// credential goes only to the daemon that wrote it (SR5 M1): home's pid file must say that the daemon running from
-// home listens on target. home must be a directory of this user that neither group nor others may write, and the
-// credential file a regular file (not a link) of this user with one link (SR5 L2), at most maxCredentialFile bytes,
-// whose content without surrounding white space has the credential's form. Nothing of it is logged.
-func localCredential(home, target string) string {
-	if home == "" || target == "" || !privateDir(home) {
-		return ""
-	}
-	listen, ok := pidListen(home)
-	for i := 1; !ok && i < pidTries; i++ {
-		time.Sleep(pidRetry) // Paseo rewrites the pid file in place (its heartbeat): a read may meet it half-written
-		listen, ok = pidListen(home)
-	}
-	if !ok || normalizeTarget(listen) != target {
-		return ""
-	}
-	buf, ok := readOwnFile(filepath.Join(home, CredentialFile), maxCredentialFile, true)
-	if !ok {
-		return ""
-	}
-	defer clear(buf)
-	token := strings.TrimSpace(string(buf))
-	if !credentialRe.MatchString(token) {
-		return ""
-	}
-	return token
+// OwnerSocket is the path of the owner socket of the Paseo daemon whose home is home, found as Paseo 0.22 finds it
+// (resolveUnixOwnerSocketPath): the directory $XDG_RUNTIME_DIR/paseo when that is an absolute path, else
+// <tmp>/paseo-<uid> (tmp as Node's os.tmpdir: $TMPDIR, $TMP, $TEMP, else /tmp), and in it the file
+// owner-<the first 16 hex digits of the SHA-256 of home>.sock; a path over 103 bytes moves to /tmp/paseo-<uid>. ""
+// when home is not an absolute path, or when the path would not be one (a relative temporary directory).
+func OwnerSocket(home string) string {
+	return ownerSocket(home, os.Getuid(), os.Getenv("XDG_RUNTIME_DIR"), nodeTmpDir())
 }
 
-// privateDir tells whether dir (followed when it is a link) is a directory of this user that neither group nor
-// others may write: no one else can put a file or a link into it.
-func privateDir(dir string) bool {
-	fi, err := os.Stat(dir)
-	return err == nil && fi.IsDir() && ownedByMe(fi) == nil && fi.Mode().Perm()&0o022 == 0
+// ownerSocket is OwnerSocket for a user id, an $XDG_RUNTIME_DIR and a temporary directory.
+func ownerSocket(home string, uid int, xdg, tmp string) string {
+	if !filepath.IsAbs(home) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(home)))
+	file := "owner-" + hex.EncodeToString(sum[:])[:16] + ".sock"
+	dir := filepath.Join(tmp, "paseo-"+strconv.Itoa(uid))
+	if x := strings.TrimSpace(xdg); filepath.IsAbs(x) {
+		dir = filepath.Join(x, "paseo")
+	}
+	p := filepath.Join(dir, file)
+	if len(p) > maxSocketPath {
+		p = filepath.Join("/tmp", "paseo-"+strconv.Itoa(uid), file)
+	}
+	if !filepath.IsAbs(p) {
+		return ""
+	}
+	return p
 }
 
-// pidListen reads the "listen" of Paseo's pid file in home: a regular file (not a link) of this user, at most
-// maxPidFile bytes, a JSON object whose "listen" is a string and whose "uid", when it has one, is this user's. Other
-// keys are ignored.
-func pidListen(home string) (string, bool) {
-	buf, ok := readOwnFile(filepath.Join(home, PidFile), maxPidFile, false)
-	if !ok {
-		return "", false
-	}
-	var lock struct {
-		Listen *string          `json:"listen"`
-		UID    *json.RawMessage `json:"uid"`
-	}
-	if json.Unmarshal(buf, &lock) != nil || lock.Listen == nil {
-		return "", false
-	}
-	if lock.UID != nil {
-		var uid int64
-		if json.Unmarshal(*lock.UID, &uid) != nil || uid != int64(os.Getuid()) {
-			return "", false
+// nodeTmpDir is Node's os.tmpdir() on macOS and Linux: $TMPDIR, $TMP, $TEMP, else /tmp.
+func nodeTmpDir() string {
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		if v := os.Getenv(k); v != "" {
+			return v
 		}
 	}
-	return *lock.Listen, true
+	return "/tmp"
 }
 
-// readOwnFile reads a small file of this user: a regular file (not a link) owned by the user, at most limit bytes, with
-// exactly one link when oneLink is set. Anything else, or an error, is false. The caller clears the bytes it gets.
-func readOwnFile(path string, limit int, oneLink bool) ([]byte, bool) {
+// errSocketCheck marks a dial refused because the owner socket failed its check.
+var errSocketCheck = errors.New("paseo: the owner socket failed its check")
+
+// checkOwnerSocket checks the owner socket at path as Paseo makes it (startOwnerListener): a socket, not a link, of
+// this user that group and others may not use, in a directory, not a link, of this user that group and others may
+// not use either. Only a process of this user can have put it there, so the fill's calls (the drop file, the page
+// functions that hold its key) reach the user's own Paseo daemon. The error names the failed check, never the path.
+func checkOwnerSocket(path string) error { return checkOwnerSocketAs(path, os.Getuid()) }
+
+// checkOwnerSocketAs is checkOwnerSocket for the user uid.
+func checkOwnerSocketAs(path string, uid int) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("no socket path")
+	}
+	di, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !di.IsDir() || ownedBy(di, uid) != nil || di.Mode().Perm()&0o077 != 0 {
+		return errors.New("socket directory")
+	}
 	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > int64(limit) || ownedByMe(fi) != nil {
-		return nil, false
-	}
-	// O_NOFOLLOW and the same-file check: a link or another file put there after the Lstat is not read; O_NONBLOCK:
-	// a pipe put there does not hang the fill.
-	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: Paseo's home, checked above
-	if err != nil {
-		return nil, false
-	}
-	defer func() { _ = fh.Close() }()
-	gi, err := fh.Stat()
-	if err != nil || !os.SameFile(fi, gi) || oneLink && !singleLink(gi) {
-		return nil, false
-	}
-	buf := make([]byte, limit+1)
-	n, _ := io.ReadFull(fh, buf)
-	if n > limit {
-		clear(buf)
-		return nil, false
-	}
-	return buf[:n], true
-}
-
-// singleLink tells whether a file has exactly one link: a hard link to another file of the user has two.
-func singleLink(fi fs.FileInfo) bool {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && st.Nlink == 1
-}
-
-// normalizeTarget is Paseo's normalizeTarget (local-credential.js) for TCP addresses: "tcp://host:port" and
-// "host:port" give "host:port", a port alone "localhost:<port>", and the loopback hosts 127.0.0.1, ::1 and localhost
-// become "localhost". A Unix socket or a pipe (unix://, pipe://, an absolute path), or anything that is not a host and
-// a port, gives "": it never matches.
-func normalizeTarget(s string) string {
-	s = strings.TrimSpace(s)
 	switch {
-	case strings.HasPrefix(s, "tcp://"):
-		s = strings.TrimPrefix(s, "tcp://")
-	case strings.HasPrefix(s, "unix://"), strings.HasPrefix(s, "pipe://"), strings.HasPrefix(s, "/"),
-		strings.HasPrefix(s, `\\.\pipe\`):
-		return ""
-	case validPort(s):
-		return "localhost:" + s
+	case errors.Is(err, fs.ErrNotExist):
+		return errors.New("no socket") // Paseo is not running
+	case err != nil || fi.Mode().Type() != fs.ModeSocket || ownedBy(fi, uid) != nil || fi.Mode().Perm()&0o077 != 0:
+		return errors.New("socket")
 	}
-	host, port, err := net.SplitHostPort(s)
-	if err != nil || host == "" || !validPort(port) {
-		return ""
-	}
-	switch host = strings.ToLower(host); host {
-	case "127.0.0.1", "::1", "localhost":
-		host = "localhost"
-	}
-	return net.JoinHostPort(host, port)
+	return nil
 }
 
-// validPort tells whether s is a port number in its plain decimal form (1-65535, no sign, no leading zero).
-func validPort(s string) bool {
-	p, err := strconv.Atoi(s)
-	return err == nil && p >= 1 && p <= 65535 && strconv.Itoa(p) == s
+// socketClient is an HTTP client that dials the Unix socket at path, whatever the URL's host, and checks the socket
+// (checkOwnerSocket) again before every dial: a connection opened later in a fill (after Paseo closed an idle one, or
+// restarted) goes only to a socket that passes too. An idle connection a restarted Paseo daemon left dead is dialed
+// again: a request written on none of it is retried (its body rewinds).
+func socketClient(path string) *http.Client {
+	var d net.Dialer
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy: nil,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				if err := checkOwnerSocket(path); err != nil {
+					return nil, errSocketCheck
+				}
+				return d.DialContext(ctx, "unix", path)
+			},
+			MaxIdleConnsPerHost: 2,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }

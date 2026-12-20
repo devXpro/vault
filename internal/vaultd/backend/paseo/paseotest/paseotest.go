@@ -5,8 +5,9 @@
 // with Popup; NoTextbox leaves the page's text boxes out of the snapshot), decrypts the uploaded drop file with
 // the key of the armed function as the page would, and records every call so that tests can check that
 // no value ever travels in a tool argument and that nothing but a list, a reload and the close of the agent's login
-// tab (the hand-over after a login) touches the agent's tab. With Token set it authenticates every call as Paseo 0.21
-// does with its local credential; WriteHome writes the Paseo home that goes with it (the credential and the pid file).
+// tab (the hand-over after a login) touches the agent's tab. It serves, as Paseo 0.22 does, the agent endpoint
+// /_internal/mcp/agents on an owner socket (Socket: mode 0600 in a 0700 directory of the user) and answers 401 to a
+// request that carries an Authorization header.
 package paseotest
 
 import (
@@ -15,6 +16,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -77,6 +79,8 @@ type Received struct {
 // Fake is the fake Paseo daemon with one agent, its tab, and the tabs vaultd opens.
 type Fake struct {
 	Server *httptest.Server
+	// Socket is the owner socket the fake serves on, the only file in its directory SocketDir.
+	Socket, SocketDir string
 
 	mu            sync.Mutex
 	Agent         string
@@ -116,15 +120,13 @@ type Fake struct {
 	URLAfter string
 	// ListFailAfterSend makes browser_list_tabs answer a Paseo error once the page sent.
 	ListFailAfterSend bool
-	// Token, when set, is the running Paseo daemon's local credential (Paseo 0.21): a request without the header
-	// "Authorization: Bearer <Token>" is answered 401 {"error":"Unauthorized"} before anything else is looked at.
-	// Empty: Paseo 0.20, which takes any local caller.
-	Token string
 	// Forbid answers every request 403 (Paseo's answer to a caller whose agent token names another agent).
 	Forbid bool
-	// RefuseAfter, when above 0, answers 401 to every request after that many (Paseo restarted mid-fill with a new
-	// credential).
+	// RefuseAfter, when above 0, answers 401 to every request after that many (Paseo stopped taking the caller
+	// mid-fill).
 	RefuseAfter int
+	// Disabled answers every request 404 {"error":"Agent MCP endpoint disabled"} (Paseo with the agent endpoint off).
+	Disabled bool
 	// TooMany answers every request 429 {"error":"Too many authentication attempts"} (Paseo's limiter of failed
 	// password attempts).
 	TooMany bool
@@ -187,8 +189,38 @@ func New(cwd string) *Fake {
 		tabs:        map[string]string{},
 		slots:       map[string]map[string]any{},
 	}
-	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	// A short directory: a Unix socket's path has at most 103 bytes on macOS, and t.TempDir's paths can be longer.
+	dir, err := os.MkdirTemp("", "vdpt")
+	if err != nil {
+		panic("paseotest: " + err.Error())
+	}
+	f.SocketDir, f.Socket = dir, filepath.Join(dir, "owner.sock")
+	f.listen()
 	return f
+}
+
+// listen serves the fake on its socket, mode 0600 as Paseo makes its owner socket.
+func (f *Fake) listen() {
+	ln, err := net.Listen("unix", f.Socket)
+	if err == nil {
+		err = os.Chmod(f.Socket, 0o600)
+	}
+	if err != nil {
+		_ = os.RemoveAll(f.SocketDir)
+		panic("paseotest: " + err.Error())
+	}
+	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
+	_ = f.Server.Listener.Close()
+	f.Server.Listener = ln
+	f.Server.Start()
+}
+
+// Restart stops the fake and serves it again on a new socket at the same path, as a Paseo daemon that restarted: the
+// connections to the old one are closed.
+func (f *Fake) Restart() {
+	f.Server.Close()
+	_ = os.Remove(f.Socket)
+	f.listen()
 }
 
 // AgentTabOpen tells whether the agent's own tab is still open.
@@ -212,8 +244,11 @@ func (f *Fake) TabIDs() []string {
 // Target is the vault target of the fake's tab.
 func (f *Fake) Target() string { return "paseo:" + f.Agent + "/" + f.Browser }
 
-// Close stops the server.
-func (f *Fake) Close() { f.Server.Close() }
+// Close stops the server and removes its socket's directory.
+func (f *Fake) Close() {
+	f.Server.Close()
+	_ = os.RemoveAll(f.SocketDir)
+}
 
 // Lock guards the fake's fields for tests that read them while a fill runs.
 func (f *Fake) Lock() { f.mu.Lock() }
@@ -252,7 +287,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "down", http.StatusServiceUnavailable)
 		return
 	}
-	if r.URL.Path != "/mcp/agents" {
+	if r.URL.Path != "/_internal/mcp/agents" {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -262,13 +297,19 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "{\"error\":%q}\n", msg)
 		return
 	}
-	if r.URL.Query().Get("callerAgentId") != f.Agent {
-		http.Error(w, "no such agent", http.StatusNotFound)
-		return
-	}
 	var req rpcReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Method != "tools/call" {
 		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if agent := r.URL.Query().Get("callerAgentId"); agent != f.Agent {
+		// Paseo 0.22's answer for an agent it does not know: a tool error with text only.
+		data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "Parent agent " + agent + " not found"}},
+			"isError": true,
+		}})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(data)
 		return
 	}
 	raw, _ := json.Marshal(req.Params.Arguments)
@@ -299,18 +340,20 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // authenticate records a request's Authorization header and answers the status of a refusal (0 when the request
-// may go on) and its error text.
+// may go on) and its error text. On the owner socket Paseo 0.22 takes a caller without the header as the owner; one
+// with a bearer that is no agent token of it, on a daemon without a password, is unauthorized.
 func (f *Fake) authenticate(header string) (int, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Auths = append(f.Auths, header)
 	switch {
+	case f.Disabled:
+		return http.StatusNotFound, "Agent MCP endpoint disabled"
 	case f.TooMany:
 		return http.StatusTooManyRequests, "Too many authentication attempts"
 	case f.Forbid:
 		return http.StatusForbidden, "callerAgentId does not match token"
-	case f.RefuseAfter > 0 && len(f.Auths) > f.RefuseAfter,
-		f.Token != "" && header != "Bearer "+f.Token:
+	case f.RefuseAfter > 0 && len(f.Auths) > f.RefuseAfter, header != "":
 		return http.StatusUnauthorized, "Unauthorized"
 	}
 	return 0, ""
@@ -722,23 +765,4 @@ func (f *Fake) ReopenAgentTab() {
 	f.mu.Lock()
 	f.agentGone = false
 	f.mu.Unlock()
-}
-
-// WriteHome makes home the home of this fake as a running Paseo 0.21 keeps it: the local credential (0600, with a
-// newline) and the pid file, whose "listen" is the fake's address and "uid" the current user's.
-func (f *Fake) WriteHome(home, credential string) error {
-	if err := os.WriteFile(filepath.Join(home, "local-credential"), []byte(credential+"\n"), 0o600); err != nil {
-		return err
-	}
-	return WritePid(home, strings.TrimPrefix(f.Server.URL, "http://"))
-}
-
-// WritePid writes Paseo's pid file into home (0600) as Paseo 0.21 writes it, with listen and the current user's uid.
-func WritePid(home, listen string) error {
-	lock, err := json.Marshal(map[string]any{"pid": os.Getpid(), "startedAt": time.Now().UTC().Format(time.RFC3339Nano),
-		"hostname": "alice-laptop", "uid": os.Getuid(), "listen": listen, "heartbeat": true})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(home, "paseo.pid"), lock, 0o600)
 }

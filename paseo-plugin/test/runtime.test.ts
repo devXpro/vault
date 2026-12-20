@@ -78,10 +78,9 @@ function fakeVaultd(sock: string): Promise<void> {
 }
 
 describe("the runtime", () => {
-  it("builds vaultd, then runs it as a child with the parent watch and Paseo's address", async () => {
+  it("builds vaultd, then runs it as a child with the parent watch and Paseo's home", async () => {
     const { d, spawned } = deps();
     paseoConfig(home, {
-      daemon: { listen: "127.0.0.1:7777" },
       plugins: { vault: { source: "directory", path: path.join(home, "src", "vault", "paseo-plugin") } },
     });
     runtime = new Runtime(d);
@@ -93,8 +92,6 @@ describe("the runtime", () => {
       "run",
       "--backend",
       "paseo",
-      "--paseo",
-      "http://127.0.0.1:7777",
       "--paseo-home",
       path.join(home, ".paseo"),
       "--parent-watch",
@@ -107,10 +104,10 @@ describe("the runtime", () => {
     expect(runtime.childState({ running: false })).toBe("starting");
   });
 
-  it("passes PASEO_HOME as --paseo-home when it is absolute, and ignores a relative one", async () => {
+  it("passes Paseo's home as --paseo-home, resolved from PASEO_HOME as Paseo does", async () => {
     for (const [paseoHomeEnv, want] of [
       [path.join(home, "elsewhere"), path.join(home, "elsewhere")],
-      ["relative/paseo", path.join(home, ".paseo")],
+      ["~/tilde", path.join(home, "tilde")],
     ] as const) {
       const { d, spawned, pluginDir } = deps();
       const cfg = { plugins: { vault: { source: "directory", path: pluginDir } } };
@@ -129,6 +126,27 @@ describe("the runtime", () => {
         await r.stop();
       }
     }
+  });
+
+  it("hands vaultd TMPDIR, TMP, TEMP and XDG_RUNTIME_DIR, which name the directory of Paseo's owner socket", async () => {
+    const { d, spawned, pluginDir } = deps();
+    paseoConfig(home, { plugins: { vault: { source: "directory", path: pluginDir } } });
+    d.env.TMPDIR = "/var/folders/ab/cd/T/";
+    d.env.TMP = "/tmp/a";
+    d.env.TEMP = "/tmp/b";
+    d.env.XDG_RUNTIME_DIR = "/run/user/501";
+    runtime = new Runtime(d);
+    await runtime.prepareAndRun();
+    await until(() => spawned.length === 1);
+    expect(spawned[0]?.env).toEqual({
+      HOME: home,
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      USER: "alice",
+      TMPDIR: "/var/folders/ab/cd/T/",
+      TMP: "/tmp/a",
+      TEMP: "/tmp/b",
+      XDG_RUNTIME_DIR: "/run/user/501",
+    });
   });
 
   it("uses a vaultd that already answers on the socket and starts none", async () => {

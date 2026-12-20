@@ -1,5 +1,5 @@
 // Package paseo is vaultd's fill backend for a Paseo browser tab (docs/PROTOCOL.md §9.6, "The Paseo backend"). It
-// works through the Paseo daemon's agent MCP endpoint on 127.0.0.1, as the agent the target names, with the method
+// works through the Paseo daemon's agent MCP endpoint on its owner socket, as the agent the target names, with the method
 // proven in the spike: a hidden file input added by a page function, an encrypted file in the agent's workspace
 // uploaded into it, and a page function that decrypts, fills and sends. No login value ever travels in a tool
 // argument; the file holds AES-GCM ciphertext whose key is only in the page function's text.
@@ -26,9 +26,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"math/big"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -42,18 +40,19 @@ import (
 	"github.com/devXpro/vault/internal/wire"
 )
 
-// DefaultBase is the Paseo daemon's address.
-const DefaultBase = "http://127.0.0.1:6767"
-
 // DropDir is the directory in the agent's workspace that holds the encrypted file for the seconds of a hand-over.
 const DropDir = ".vaultd-drop"
 
 // DetailAgentTabOpen is the log detail code of a hand-over whose agent login tab could not be closed.
 const DetailAgentTabOpen = "agent_tab_open"
 
-// DetailAuth is the detail of a fill that ends backend_unavailable because Paseo refused vaultd's calls (HTTP 401 or
-// 403): no local credential, or not the one the running Paseo daemon wrote.
+// DetailAuth is the detail of a fill that ends backend_unavailable because Paseo refused vaultd's calls (HTTP 401, 403,
+// 404 or 429): its agent endpoint is turned off or is not where this vaultd looks for it.
 const DetailAuth = "paseo_auth"
+
+// DetailSocket is the detail of a fill that ends backend_unavailable before any call: Paseo's owner socket is not
+// there (Paseo is not running) or failed its checks (checkOwnerSocket).
+const DetailSocket = "paseo_socket"
 
 var (
 	//go:embed js/arm.js
@@ -105,16 +104,10 @@ var lineRe = regexp.MustCompile(`^\s*- ([a-z]+)(?: ("(?:[^"\\]|\\.)*"))? \[(?:[^
 
 // Backend fills logins in Paseo browser tabs.
 type Backend struct {
-	base   string
-	target string // base as Paseo's pid file names an address (normalizeTarget): its local credential goes only there
+	socket string // the Paseo daemon's owner socket
 	http   *http.Client
 	log    *slog.Logger
 	seq    atomic.Int64
-
-	// Home is Paseo's home directory (--paseo-home): before each fill the backend reads Paseo's local credential from
-	// it (CredentialFile) and sends it as a bearer token with every call of that fill, when Paseo's pid file (PidFile)
-	// says that the daemon running from it listens on the backend's address. "" reads none.
-	Home string
 
 	// Timings; New sets the protocol's, tests shorten them.
 	PageWait time.Duration // the most to wait for vaultd's tab on an allowed origin, and then for the page to be loaded
@@ -136,26 +129,18 @@ type Backend struct {
 // watchReserve is the time a watch leaves before the fill's deadline: for the clear, the hand-over and the report.
 const watchReserve = 3 * time.Second
 
-// New is a Paseo backend for the daemon at base, which must be a loopback http address.
-func New(base string, log *slog.Logger) (*Backend, error) {
-	u, err := url.Parse(base)
-	if err != nil || u.Scheme != "http" || u.Path != "" && u.Path != "/" || u.User != nil {
-		return nil, errors.New("paseo: the address must be http://127.0.0.1:<port>")
-	}
-	ip := net.ParseIP(u.Hostname())
-	if u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		return nil, errors.New("paseo: vaultd reaches Paseo only on the loopback address")
+// New is a Paseo backend that reaches the Paseo daemon through its owner socket at socket (OwnerSocket of Paseo's
+// home), an absolute path.
+func New(socket string, log *slog.Logger) (*Backend, error) {
+	if !filepath.IsAbs(socket) {
+		return nil, errors.New("paseo: no owner socket path: Paseo's home, TMPDIR or XDG_RUNTIME_DIR is not an absolute path")
 	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Backend{
-		base:   strings.TrimRight(base, "/"),
-		target: normalizeTarget(u.Host),
-		http: &http.Client{
-			Transport:     &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 2},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		socket:     filepath.Clean(socket),
+		http:       socketClient(filepath.Clean(socket)),
 		log:        log,
 		PageWait:   10 * time.Second,
 		PageGrace:  3 * time.Second,
@@ -169,6 +154,9 @@ func New(base string, log *slog.Logger) (*Backend, error) {
 
 // Prefix is "paseo".
 func (b *Backend) Prefix() string { return "paseo" }
+
+// Socket is the owner socket the backend reaches Paseo through.
+func (b *Backend) Socket() string { return b.socket }
 
 // ValidTarget checks the syntax "paseo:<agentId>/<browserId>".
 func (b *Backend) ValidTarget(target string) bool { return targetRe.MatchString(target) }
@@ -193,14 +181,14 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	// Paseo 0.21 lets only an authenticated caller act as an agent: its local credential makes vaultd an owner caller
-	// that may name the agent. Without one the calls go as Paseo 0.20 takes them. The credential lives in this fill's
-	// client only.
-	c := &mcpClient{base: b.base, http: b.http, agent: m[1], seq: &b.seq, token: localCredential(b.Home, b.target)}
-	auth := "none"
-	if c.token != "" {
-		auth = "local_credential"
+	// Paseo 0.22 lets a caller name an agent only on its owner socket. The socket is checked here, before any work, and
+	// again before every dial of the fill (socketClient), so that nothing of the fill goes to a socket another account
+	// made (THREATS.md 4.19 has what is left: a socket directory under a parent others may write, without the sticky bit).
+	if err := checkOwnerSocket(b.socket); err != nil {
+		b.log.Warn("paseo: the owner socket failed its check", "check", err.Error())
+		return result(backend.BackendUnavailable, DetailSocket)
 	}
+	c := &mcpClient{http: b.http, agent: m[1], seq: &b.seq}
 	f := &fill{b: b, c: c, agentTab: m[2],
 		origins: req.Origins, fields: req.Fields, loginURL: req.URL, mark: "data-vd-" + randHex(6), deadline: deadline}
 	res := f.run(ctx)
@@ -214,7 +202,7 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 		res = result(backend.Timeout, "deadline")
 	}
 	f.finish(ctx, &res)
-	b.log.Debug("paseo fill ended", "outcome", string(res.Outcome), "detail", res.Detail, "auth", auth)
+	b.log.Debug("paseo fill ended", "outcome", string(res.Outcome), "detail", res.Detail)
 	return res
 }
 
@@ -386,6 +374,8 @@ func fail(err error, step string) backend.FillResult {
 		return result(backend.NoLoginForm, "stale_ref")
 	case "auth":
 		return result(backend.BackendUnavailable, DetailAuth)
+	case "socket":
+		return result(backend.BackendUnavailable, DetailSocket)
 	default:
 		return result(backend.BackendUnavailable, step)
 	}
@@ -406,6 +396,9 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 	// 1. Resolve: the tab is the agent's, on an allowed origin; the workspace comes from Paseo, never from vault.
 	tr, err := f.c.call(ctx, "browser_list_tabs", map[string]any{})
 	if err != nil {
+		if ce := (*callError)(nil); errors.As(err, &ce) && ce.code == "text_error" {
+			return result(backend.TargetGone, "list_tabs") // Paseo knows no such agent: it was closed or archived
+		}
 		return fail(err, "list_tabs")
 	}
 	var lt struct {
@@ -1039,9 +1032,12 @@ func checkWorkspace(cwd string) error {
 	return ownedByMe(fi)
 }
 
-func ownedByMe(fi fs.FileInfo) error {
+func ownedByMe(fi fs.FileInfo) error { return ownedBy(fi, os.Getuid()) }
+
+// ownedBy tells whether a file belongs to the user uid.
+func ownedBy(fi fs.FileInfo, uid int) error {
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != os.Getuid() {
+	if !ok || int(st.Uid) != uid {
 		return errors.New("paseo: not owned by this user")
 	}
 	return nil

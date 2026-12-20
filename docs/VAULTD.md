@@ -29,7 +29,7 @@ An unsigned or ad-hoc build works but gives up both protections; use it for deve
 | Command | What it does |
 |---|---|
 | `vaultd pair --hub https://hub.example.com` | Pairing v2. Shows a code (the new identity key's fingerprint, `ABCD EFGH IJKL MNOP`) and the same code as a QR code; scan it in the Family Hub app (Vault, Pair) or type it there, then approve on the iPhone with Face ID. At that moment the phone pins this Mac's key and `vaultd` pins the phone's key. The receiver's name is the computer's name (cleaned; vault adds `-2`, `-3` when it is taken). Ctrl-C cancels; a code lapses after 10 minutes. When a daemon runs, the pairing runs in it through its control socket; otherwise in this process. |
-| `vaultd run [--parent-watch] [--backend paseo] [--paseo http://127.0.0.1:6767] [--paseo-home DIR]` | The daemon. Unpaired, it waits for a pairing over its socket. `--parent-watch` is child mode (below). `--paseo-home` is Paseo's home, an absolute path (default `$PASEO_HOME` when it is absolute, else `~/.paseo`): where the Paseo daemon keeps the local credential `vaultd` needs with Paseo 0.21 (below). |
+| `vaultd run [--parent-watch] [--backend paseo] [--paseo-home DIR]` | The daemon. Unpaired, it waits for a pairing over its socket. `--parent-watch` is child mode (below). `--paseo-home` is Paseo's home, an absolute path (default `$PASEO_HOME` when it is absolute, else `~/.paseo`): it names the Paseo daemon's owner socket, which `vaultd` calls (below). |
 | `vaultd run --mode memory [--state DIR]` | Memory mode (the server). The first start pairs with the hub in `VAULTD_HUB` and writes the code to its log and its status; later starts re-pair with the ticket at once: the person approves on the phone (§8.7). |
 | `vaultd status` | The running daemon's status: state, hub, name, fingerprint, online, the pinned phone's fingerprint, a pairing in progress, the last error, recent fills. |
 | `vaultd unpair` | Tells vault (best effort) and forgets the pairing; the hub stays known for the next pairing. |
@@ -82,7 +82,6 @@ within 8 s (vault waits 10 s for each), no 429. A 429 holds every call, urgent o
 | Control socket | `<dir>/control.sock` (0600) | no |
 | Memory mode: hub, issuer, name, receiver id, the pinned device key (public); the re-pair ticket | `<state>/state.json`, `<state>/ticket` (0600) | the ticket only asks the phone |
 | Short-lived keys, envelopes, values | memory only, for one request | yes |
-| Paseo's local credential (Paseo 0.21) | `<Paseo's home>/local-credential` (Paseo writes it, 0600); `vaultd` reads it before each fill and keeps it in memory for that fill only | yes: owner access to Paseo |
 | The drop file of a Paseo fill | `<agent workspace>/.vaultd-drop/<random>.json` (0600, directory 0700 with a `.gitignore` of `*`), for well under a second | AES-GCM ciphertext; the key is only in the page function |
 | Logs | stderr; under launchd `~/Library/Logs/vaultd/vaultd.log` | never a value, capability, ticket, private key, envelope, URL or origin (the pairing code is a public fingerprint) |
 
@@ -124,9 +123,8 @@ answer carried `hub` falls back to the typed address.
 
 INFO: state changes, request ids, outcome and detail codes, key ids, fingerprints, receiver ids, and a report a vault
 from before v1.1.1 refused as an unknown outcome and that went again as the nearest one it knows (`report refused: vault
-does not know the outcome`, [PROTOCOL.md](PROTOCOL.md) §9.8). DEBUG adds the Paseo backend's step outcomes, and in its
-`paseo fill ended` line how the fill authenticated to Paseo (`auth=local_credential` or `auth=none`). The page
-functions' text, snapshots, Paseo's error texts and Paseo's local credential are never logged.
+does not know the outcome`, [PROTOCOL.md](PROTOCOL.md) §9.8). DEBUG adds the Paseo backend's step outcomes (`paseo
+fill ended`). The page functions' text, snapshots, Paseo's error texts and the owner socket's path are never logged.
 
 ## Fills (the Paseo backend)
 
@@ -171,21 +169,20 @@ field kept in the DOM) is not visible, for the fill and the watch alike; a butto
 Passkey") never counts as the form's only button, and the opener never clicks an element holding an iframe. A login
 form in a cross-origin frame is still out of reach: `no_login_form`.
 
-**Paseo 0.21 and its local credential (v1.1.2).** Paseo 0.21 answers `401` to every call of its agent endpoint that does
-not authenticate; until 0.20.3 a local process could act as an agent by naming it. Before each fill `vaultd` reads
-Paseo's local credential, `<--paseo-home>/local-credential` (a regular file of this user, not a link, with one link, at
-most 128 bytes, 43 base64url characters, in a home directory of this user that neither group nor others may write;
-Paseo writes a new one at every start and deletes it when it stops), and sends it as `Authorization: Bearer …` with
-every call of that fill, still naming the agent with `?callerAgentId=`. It reads it only when Paseo's pid file,
-`<--paseo-home>/paseo.pid`, says the running daemon listens on the `--paseo` address (both normalized as Paseo's own CLI
-does, `127.0.0.1`, `::1` and `localhost` alike; PROTOCOL.md §9.6), so the credential never goes to a program that holds
-the port in Paseo's place. No usable file: the calls go without it, which Paseo 0.20 accepts. When Paseo refuses (`401`,
-`403`, or `429` after too many failed password attempts) the fill sends nothing more; before a value could reach the
-page, it ends `backend_unavailable` with detail `paseo_auth` and `vaultd status` shows `last error: paseo_auth` until a
-later fill reaches Paseo; the Paseo plugin says to update it and restart Paseo. Typical causes: a `vaultd` older than
-v1.1.2 (it sends no credential), a `--paseo-home` that is not the running Paseo's home, a Paseo that listens elsewhere
-than `--paseo` (another port, all interfaces, a Unix socket), or a Paseo restarted during the fill (the next fill reads
-the new credential).
+**Paseo 0.22 and its owner socket (v1.2.1).** Paseo 0.22 serves its agent endpoint at `/_internal/mcp/agents` and
+takes a caller that names an agent with `?callerAgentId=` only with that agent's capability token, the daemon password,
+or on the daemon's **owner socket** without an Authorization header; the old `/mcp/agents` answers `404`. `vaultd`
+calls the owner socket: `owner-<the first 16 hex digits of the SHA-256 of --paseo-home>.sock` in
+`$XDG_RUNTIME_DIR/paseo` when that is an absolute path, else in `$TMPDIR/paseo-<uid>` (a path over 103 bytes moves to
+`/tmp/paseo-<uid>`), as Paseo finds it (PROTOCOL.md §9.6). Before each fill it checks the socket as Paseo makes it: a
+socket of this user that group and others may not use, in a directory of this user that they may not use either,
+neither of them a link, before each fill and again before every connection; so only a process of this user can have put it there (THREATS.md 4.19 has what is left). No socket (Paseo not running) or a
+failed check ends the fill `backend_unavailable` with detail `paseo_socket` before any call, and `vaultd status` shows
+`last error: paseo_unavailable`. No credential is read or sent. When Paseo refuses (`401`, `403`, `404` or `429`) the
+fill sends nothing more; before a value could reach the page, it ends `backend_unavailable` with detail `paseo_auth` and
+`vaultd status` shows `last error: paseo_auth` until a later fill reaches Paseo; the Paseo plugin says to update it and
+restart Paseo. Typical causes: Paseo's agent endpoint turned off, or a Paseo that moved it again (as 0.22 did to
+v1.2.0 and older, whose fills ended `target_gone`/`list_tabs`).
 
 ## Tests
 
@@ -207,11 +204,11 @@ a simulated login page that decrypts the drop file as the page function does, wi
 `vaultd` opens; the probe's readings can be scripted as a sequence before round 1 and after each round, which
 `TestWatch` uses for every row of the watch's table, the real-bank regression first: a login-only round whose login
 field stays is `login_rejected`, never `done`; `TestRoundType` pins the round's type to the arm answer and the
-login-only drop file without the password; `TestURLBackstop` the URL check before a hand-over; `TestLocalCredential`,
-`TestPaseo020`, `TestRefusedAtAnyStep` (no request after a refusal, a 403 and a 429 too) and `TestCredentialOnlyToItsPaseo`
-(the pid file's `listen` against `--paseo`, the hard link and the writable home; `TestNormalizeTarget` the address
-forms) the local credential, with the fake's `Token` and `WriteHome` playing Paseo 0.21, and the
-daemon's `TestPaseoAuth` the `paseo_auth` last error). No Go
+login-only drop file without the password; `TestURLBackstop` the URL check before a hand-over; the fake serves on an
+owner socket as Paseo 0.22 does, and `TestNoAuthorizationHeader`, `TestRefusedAtAnyStep` (no request after a refusal, a
+403, a 404 and a 429 too), `TestOwnerSocketChecks` (no socket, open modes, links, a file), `TestOwnerSocketOfAnotherUser`, `TestDialChecksTheSocket`, `TestPaseoRestartBetweenFills` and `TestOwnerSocketPath`
+(Paseo's path rule) pin the transport, and the daemon's `TestPaseoAuth` the `paseo_auth` and `paseo_unavailable` last
+errors). No Go
 test calls the real Paseo daemon or opens a browser. `make pagetest` (`internal/vaultd/backend/paseo/pagetest`) runs the
 real `open.js`, `arm.js`, `probe.js`, `clear.js` and `read.js` in a headless Chromium of its own (a temporary profile, two local
 origins, fake credentials): the SR2 C1 attacks (a popup watching `window.opener`, a form moved to another origin, a
