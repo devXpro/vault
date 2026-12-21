@@ -13,12 +13,20 @@ connection.
   offline and needs approval read as for every receiver.
 - **Tripwire rule 5 and a stable instance id.** A sealed receiver sends one instance id for good, kept in its sealed
   state, so a restart or a swap of its process is one instance; another id calling in turns with it still revokes the
-  receiver. A copy of the sealed state made with the module's key carries the same id and is caught only by two keys
-  for one request (rule 1): accepted, and written down (PROTOCOL §8.10, THREATS 4.17). Two processes of one sealed
-  receiver must not poll at once.
+  receiver. A copy of the sealed state made with the module's KEK (the hub's deployer holds it, and so may a server
+  backup that holds the module's volume and the deployer's secrets) carries the same id, is caught only by two keys
+  for one request (rule 1), and receives the logins the person approves while it runs, not only the sealed data:
+  accepted, and written down (PROTOCOL §8.10, THREATS 4.17). Two processes of one sealed receiver must not poll at
+  once.
 - **`vault_wait`'s `done` without a tab** now says `Logged in: the receiver filled and sent the form in the browser.
   Check the page. Log out of the site when you are done.` It said "in a tab of its own and reloaded your tab", which
   is wrong for a receiver that fills in the agent's own tab, such as the browser module.
+- **`needs_code` and `login_sent` without a tab on a `browser:` target** say that the page stays open in the owner's
+  browser session: continue in that tab, ask the owner for the code or call `browser_handoff`, and do not open the site
+  again. Paseo targets keep today's sentences (the receiver closed its tab; open the site again).
+- **Both ways to a target in the assistant's texts:** the tool descriptions of `vault_aliases` and `vault_login`, their
+  argument help, `target_invalid`, `target_gone` and the "no receiver is paired" text name Paseo's `vault_target` and
+  the browser module's `browser_login` (and its Browser tab, Connect to Vault).
 - **Keychain and memory receivers are unchanged**: a memory receiver still gets its ticket and re-pairs, a keychain
   one never does.
 - Docs: PROTOCOL §8.10 (sealed receivers), §9.1 (memory mode is for tests or a server that keeps nothing sealed; the

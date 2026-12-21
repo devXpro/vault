@@ -443,7 +443,8 @@ Input: `{"receiver"?: string}` (receiver-name syntax).
 
 - Without `receiver`: `{"receivers":[{"name":"mac","online":true}]}`, text `Receivers: mac (online), server (offline).
   Call vault_aliases with a receiver to see the logins it can use.` No receivers: text `No receiver is paired. The
-  owner pairs one from the Mac (the Vault plugin of Paseo, or vaultd pair) and the Family Hub app on the iPhone.`
+  owner pairs one with the Family Hub app on the iPhone: a Mac from the Vault plugin of Paseo (or vaultd pair), the
+  browser module from its Browser tab in the Family Hub app (Connect to Vault).`
 - With `receiver`: `{"receiver":"mac","online":true,"aliases":["bank.example","mail.example"],"recent":true}`.
   `aliases` are the receiver's `known` records' aliases, sorted. `recent` is `true` when the person has a `recent`
   record (whether or not it is known to the receiver; the alias is not given). Text: `mac can use: bank.example,
@@ -465,7 +466,9 @@ Exactly one of `alias` (alias syntax, or `recent`) and `site` (at most 2048 byte
 person; `target` has the target syntax (§3). For a Paseo tab the agent calls the Paseo tool `vault_target(browserId)`
 (§10) and passes the `target` it returns; the tool description says so. `vaultd` fills a Paseo target only when the
 agent it names made it with `vault_target` in the last 30 minutes (§9.6, SR2 L6): a hand-built string ends as
-`target_gone` (detail `unbound`).
+`target_gone` (detail `unbound`). For the browser module (§8.10) the assistant calls the module's `browser_login` on
+the open login page, which answers the `site`, `receiver` and `target` (`browser:<session>/<tab>`) to pass; the module
+fills only a target its `browser_login` made in the last 30 minutes. The tool description names both.
 
 Order of checks (each failure is an error of §6.6, and none but the last looks at records): shape → receiver exists
 and is not revoked (`receiver_unknown`) → the receiver is online (`receiver_offline`, §8.5) → the target's backend
@@ -507,8 +510,8 @@ which it handed to the agent. `message` = the text content:
 |---|---|
 | `waiting` | `Waiting for the owner to approve on the phone (code 4821). Call vault_wait again.` |
 | `done` | with `tab`: `The password was sent and the site no longer asks for it, in a new tab of yours: <tab>. Your login tab was closed; continue in the new one. Check the page: some sites (banks) still wait for a confirmation in their app. Log out of the site when you are done.` Without (no tab was handed over: a receiver that fills in the tab the target names, as the browser module does, §8.10, or a `vaultd` that could not hand its own tab over, §9.6 step 9; the sentence names no tab of the receiver's, so it fits every receiver): `Logged in: the receiver filled and sent the form in the browser. Check the page. Log out of the site when you are done.` (until this version: `…in a tab of its own and reloaded your tab…`) |
-| `needs_code` | with `tab`: `The site asks for a one-time code, in your tab <tab> (your login tab was closed). Ask the owner for the code and type it there. Log out of the site when you are done.` Without (the receiver could not empty the fields, so it closed its tab, §9.6 step 9): `The form was sent and the site now asks for a one-time code, but the receiver could not hand you that page safely and closed it. Open the site in your tab again and see whether you are logged in; if not, ask the owner whether to try vault_login again. Log out of the site when you are done.` |
-| `login_sent` | with `tab`: `The login was sent and the site moved on without asking for a password, in your tab <tab> (your login tab was closed). It may wait for an e-mail link or a confirmation in an app: check the tab and ask the owner. Log out of the site when you are done.` Without (the receiver could not hand the page over safely): `The login was sent and the site moved on without asking for a password, but the receiver could not hand you that page safely and closed it. Open the site in your tab again: it may wait for an e-mail link or a confirmation in an app. Ask the owner. Log out of the site when you are done.` |
+| `needs_code` | with `tab`: `The site asks for a one-time code, in your tab <tab> (your login tab was closed). Ask the owner for the code and type it there. Log out of the site when you are done.` Without (the receiver could not empty the fields, so it closed its tab, §9.6 step 9): `The form was sent and the site now asks for a one-time code, but the receiver could not hand you that page safely and closed it. Open the site in your tab again and see whether you are logged in; if not, ask the owner whether to try vault_login again. Log out of the site when you are done.` Without, on a `browser:` target (the browser module filled in the agent's own tab, which stays open, §8.10): `The form was sent and the site now asks for a one-time code. The page stays open in the owner's browser session: continue in that tab. Ask the owner for the code and type it there, or call browser_handoff so the owner types it themselves. Do not open the site again. Log out of the site when you are done.` |
+| `login_sent` | with `tab`: `The login was sent and the site moved on without asking for a password, in your tab <tab> (your login tab was closed). It may wait for an e-mail link or a confirmation in an app: check the tab and ask the owner. Log out of the site when you are done.` Without (the receiver could not hand the page over safely): `The login was sent and the site moved on without asking for a password, but the receiver could not hand you that page safely and closed it. Open the site in your tab again: it may wait for an e-mail link or a confirmation in an app. Ask the owner. Log out of the site when you are done.` Without, on a `browser:` target: `The login was sent and the site moved on without asking for a password. The page stays open in the owner's browser session: continue in that tab. It may wait for an e-mail link or a confirmation in an app: check the page and ask the owner, or call browser_handoff so the owner finishes it themselves. Do not open the site again. Log out of the site when you are done.` |
 | `rejected` | `The password was sent, but the site still asks for it. Nothing more was tried, so retries cannot lock the account. Tell the owner.` |
 | `login_rejected` | `The login was sent, but the site did not go on to the password step. The password was not sent. Nothing more was tried. Tell the owner.` |
 | `not_accepted` | `The site's form did not take the login, so nothing was sent. Nothing more was tried. Tell the owner.` |
@@ -516,7 +519,7 @@ which it handed to the agent. `message` = the text content:
 | `expired` | `Nobody approved in time. Ask the owner whether to try again.` |
 | `wrong_site` | `The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.` |
 | `no_login_form` | `No login form was found, so nothing was filled. Open the site's login page itself (not a pop-up) in that tab and try again.` |
-| `target_gone` | `The tab is gone, or its target was not made with vault_target in the last 30 minutes, so nothing was filled. Get the target from vault_target again and call vault_login with it.` |
+| `target_gone` | `The tab is gone, or its target was not made in the last 30 minutes (for Paseo with vault_target, for the browser module with browser_login), so nothing was filled. Get the target again the same way and call vault_login with it.` |
 | `receiver_offline` | `The receiver did not answer, so nothing was filled. Ask the owner to check that it is running.` |
 | `no_device` | `No phone of the owner can approve logins. The owner needs the current Family Hub app on an iPhone with approvals on.` |
 | `failed` | `The login could not be completed (<code>). Nothing more was tried. Tell the owner.` |
@@ -573,7 +576,7 @@ that phone, after one Face ID, into the form's own fields, and only beside the e
 | `invalid` | `The arguments are not valid: <what>.` (only shape: e.g. `give exactly one of alias and site`) |
 | `receiver_unknown` | `No receiver named “<receiver>”. Call vault_aliases to see the receivers.` |
 | `receiver_offline` | `Receiver “<receiver>” is offline. Ask the owner to start it, then try again.` |
-| `target_invalid` | `That target is not one receiver “<receiver>” can use. Get the target from the Paseo tool vault_target.` |
+| `target_invalid` | `That target is not one receiver “<receiver>” can use. For Paseo, get the target from the Paseo tool vault_target; for the browser module, pass the receiver and the target that browser_login returns.` |
 | `busy` | `Another login is already waiting on this tab or receiver. Wait for it with vault_wait first.` |
 | `rate_limited` | `Too many login requests. Wait a few minutes and try again.` (`vault_login`); `The owner's phone already got the most approval requests the Family Hub sends in 10 minutes. Try again in <n> min.` (`vault_login`, the confirmation budget, §6.4); `Too many vault_wait calls at once. Wait for the ones already running.` (`vault_wait`, §6.3) |
 | `request_unknown` | `No such login request.` |
@@ -1020,14 +1023,17 @@ itself, with the backend `browser` (targets `browser:<session>/<tab>`).
   (and finishes its fill or lets it fail) before the incoming one polls.
 - **On the screen** its row and its page have the lead `server` (§5); its states (online, offline, last seen, needs
   approval) are those of every receiver.
-- **A copy of the sealed state** made with the key that seals it (a backup of the volume together with the module's
-  KEK, or the server's root) is the receiver itself: the same keys, capability and instance id. The tripwire is
-  weaker against it than against a copied Keychain item: rule 5 cannot tell it from a restart, rules 3 and 4 concern
-  re-pairs, which a sealed receiver never makes, and only rule 1 trips, when both copies publish a key for one
-  request and round. A copy that polls alongside can be the first to answer a `key_needed` (the first key is the
-  round's: the other copy's next poll no longer sees it) and then receives that login's envelope once the person
-  approves it. Accepted (THREATS 4.17): whoever holds the volume and that key holds everything the module seals, and
-  is the server the fill runs on anyway.
+- **For the assistant** the browser module's targets come from its `browser_login` (§6.2), and on a `browser:` target
+  `vault_wait` says that a page asking for a code, or one that moved on after the login, stays open in the person's
+  browser session, to go on there (§6.3).
+- **A copy of the sealed state** made with the key that seals it is the receiver itself: the same keys, capability and
+  instance id. Whoever holds the module's volume and its KEK can make one: the hub's deployer, which made the KEK and
+  runs the volume, the server's root, and anyone with a backup that holds the volume and the deployer's secrets. The
+  tripwire is weaker against it than against a copied Keychain item: rule 5 cannot tell it from a restart, rules 3
+  and 4 concern re-pairs, which a sealed receiver never makes, and only rule 1 trips, when both copies publish a key
+  for one request and round. A copy that polls alongside can be the first to answer a `key_needed` (the first key is
+  the round's: the other copy's next poll no longer sees it) and then receives that login's envelope once the person
+  approves it, and opens it: approved logins leak to it, not only the module's sealed data. Accepted (THREATS 4.17).
 
 ## 9. vaultd
 
@@ -1571,7 +1577,7 @@ now continues, which it handed to the agent (it closed the agent's login tab); f
 browserId. Syntax `^[A-Za-z0-9._:-]{1,96}$` (`wire.TabSyntax`); an opaque id, never a URL. A `tab` that does not match
 is an `invalid` report (the request stays open until a valid one or its deadline). vault keeps a valid `tab` of a `done`,
 `needs_code` or `login_sent` report on the request and `vault_wait` answers it as `"tab"` with the sentences of §6.3;
-with any other outcome (`not_accepted` and `login_rejected` included: nothing is handed over) the field is ignored. A receiver that sends none (a v1.0 `vaultd`; a receiver that fills in the tab the target names, as the browser module does, §8.10) gets the sentences without a tab.
+with any other outcome (`not_accepted` and `login_rejected` included: nothing is handed over) the field is ignored. A receiver that sends none (a v1.0 `vaultd`; a receiver that fills in the tab the target names, as the browser module does, §8.10) gets the sentences without a tab; on a `browser:` target `needs_code` and `login_sent` say that the page stays open in the person's browser session (§6.3).
 
 | `outcome` | Meaning | Password sent? | `vaultd`'s tab | vault status |
 |---|---|---|---|---|
