@@ -21,8 +21,14 @@ gives a stable Developer ID signature). [docs/THREATS.md](docs/THREATS.md) §1 a
 | Part | What | Where |
 |---|---|---|
 | `vault` | The hub module: logins, receivers, login requests, MCP tools, a public API for receivers, its screen | repo root (`hub-module.yaml`, `Dockerfile`, `cmd/vault`) |
-| `vaultd` | The receiver daemon. Fill backends: a Paseo browser tab (Mac), a browser module's fill API (server, later) | `cmd/vaultd` |
+| `vaultd` | The receiver daemon. Fill backend: a Paseo browser tab (Mac) | `cmd/vaultd` |
 | Paseo plugin | Builds `vaultd` from this checkout and runs it, pairs it with a QR on a compact screen, and gives agents the `vault_target` tool that names the calling agent's tab | `paseo-plugin/` |
+
+A receiver declares a mode when it pairs: `keychain` (`vaultd` on a Mac, its identity in a Keychain item), `memory`
+(`vaultd` keeping nothing sealed, e.g. in tests: it re-pairs after a restart, with the person's approval) or `sealed`
+(a receiver on a server that keeps its identity sealed at rest, such as the Family Hub browser module's main process,
+one receiver per person: no re-pair ticket, no re-pair, the same receiver across restarts and updates).
+[docs/PROTOCOL.md](docs/PROTOCOL.md) §8.10 and [docs/THREATS.md](docs/THREATS.md) 4.17 say what that means.
 
 ## Quick start (v1.1)
 

@@ -351,7 +351,8 @@ Everything of 4.4, plus:
     with the app's device list;
   - drop or stall the pairing (availability).
 
-  It cannot read a value, or reach a receiver paired before or after the compromise.
+  It cannot read a value, or reach a receiver paired before or after the compromise; the one exception is the
+  browser module's sealed receiver, whose KEK and volume the hub's deployer holds (4.17).
 - **The sealed prefill** (PROTOCOL §4.2). It forwards the edit form's bundle to the app's session only (never to a
   browser) and checks only its shape. It can do what 4.4 says of vault (offer any authentic bundle of the person with
   any texts: the phone's text check keeps every secret beside the text it was sealed with), drop the bundle
@@ -405,6 +406,7 @@ Everything of 4.4, plus:
 | capability alone (every hop sees it: the hub and Cloudflare forward bodies that carry it in clear, L2, and the `pair_wait` answer that hands it over) | nothing: every call also needs the identity key's signature. A correct capability with a wrong signature is denied and alerts the person once an hour ("a forged call"); it no longer revokes the receiver, since anyone on the path could otherwise revoke it at will |
 | identity key alone | nothing: every call also needs the capability |
 | both (the Keychain item read on a compromised Mac session, or a backup of it) | the attacker can poll and publish keys, and receives envelopes **only for logins the person approves to that receiver**. Its calls spend its own limits, never the real `vaultd`'s (they are kept per `vaultd` process), and as soon as the real `vaultd` calls again after it, the two instances calling in turns trip the wire (§8.9 rule 5) and revoke the receiver; a second key for one request trips it too. The person revokes the receiver on the vault screen. |
+| a sealed receiver's state with the key that seals it (the browser module's volume and its KEK, 4.17) | what "both" gives, and more quietly: the copy carries the receiver's one instance id, so rule 5 never trips on it, and only a second key for one request does (4.17) |
 | the re-pair ticket (memory mode) | only a request to the person's phone to re-pair, at a moment they did not expect; if the real receiver calls vault while that re-pair is pending it trips the wire; a denied or expired re-pair revokes the receiver (§8.7). Two holders asking at once cause at most 3 re-pair confirmations in 10 minutes; the newest names the key it replaced and an urgent alert says two copies asked (M4) |
 | the hash of a revoked receiver's capability (kept 30 days, §8.8) | nothing: it is SHA-256 of 256 random bits, and it only lets vault answer `revoked` to a fresh call that has the capability and the signature; an old body replayed is only denied (L1) |
 
@@ -428,7 +430,9 @@ after another id called is a second copy). A restart of the one real receiver ne
 and its id never comes back); a clone that polls while the original runs does, at the original's next call. A copy
 cannot starve the original either: limits are per instance, and at most 6 instances of one receiver are served within
 10 minutes. A copy that stays silent until the real one stops is not caught until the real one returns; it still gets
-only logins the person approves to that receiver.
+only logins the person approves to that receiver. A sealed receiver (the browser module, 4.17) sends one instance id
+for good: its restarts and swaps never trip rule 5 and another id calling in turns with it still does, but a copy of
+its sealed state carries that id and is caught only by two keys for one request.
 
 ### 4.8 Lost or stolen phone
 
@@ -548,12 +552,38 @@ person's phone, not the assistant; the assistant sees only the outcome.
   to vault, every Paseo tool argument, the status and every file left behind (`TestNoLeak`, and the log checks of the
   module's core tests); the live leak check (PROTOCOL §13) repeats it on the real system.
 
-### 4.17 The server receiver (stage 4)
+### 4.17 The server receiver (the browser module)
 
-`vaultd` runs as an extra process of the browser module, memory only; `/data` is shared with the browser module's
-other containers. It writes only the hub address, its name, its receiver id and the re-pair ticket there; none of it
-opens anything (4.6). After a restart the person approves a re-pair on the phone. The browser module sees the values at
-fill time, like the browser on the Mac.
+On the server the receiver is the browser module's main process, one receiver per person who connects it, in mode
+`sealed` (PROTOCOL §8.10); no `vaultd` runs there. Its identity key, its capability, the pinned phone's key and its
+instance id are kept in the person's state on the module's volume (`/data`), sealed under a key derived from the
+module's KEK and the person. A restart or an update of the module goes on with the same receiver: the person connects
+it once and never approves a re-pair.
+
+- **What the module sees** is what `vaultd` sees (§2): its identity key and capability, a short-lived key per login
+  (in memory only), and the values of one login for the seconds of its fill, which the person's browser fills on the
+  login's origins and the module overwrites after. The browser worker that fills holds no module key and no volume.
+  Between logins nothing on the volume opens a login: no value, no envelope, no short-lived key, and the bundles stay
+  sealed to the phone (§3).
+- **No re-pair door.** A sealed receiver gets no re-pair ticket and vault refuses its `repair` (PROTOCOL §8.7,
+  §8.10): nobody can put a re-pair confirmation on the person's phone in its name, and no denial or expiry of one
+  revokes it (what a memory-mode ticket allows, 4.6). A lost volume or KEK leaves the person unpaired: they connect it
+  again, a new receiver.
+- **A copy of its sealed state.** Whoever holds the volume together with the module's KEK holds the receiver: a backup
+  of the server that has both, the server's root, or the hub's deployer, which made that KEK and runs the volume. The
+  copy has the same identity key, capability and instance id. Like a copied Keychain item (4.6) it can poll, publish
+  keys and receive the envelopes of the logins the person approves to that receiver, never a stored login; unlike
+  one, it hardly trips the wire. Rule 5 cannot tell it from a restart (the same instance id), rules 3 and 4 concern
+  re-pairs, which a sealed receiver never makes, and only rule 1 trips: when both copies publish a key for one
+  request and round. A copy that polls alongside the real receiver can answer a request's `key_needed` first and then
+  gets that login's envelope while the real receiver sees nothing wrong; one that runs while the real one is stopped
+  is not seen at all. **Accepted:** that holder already has everything the module seals (every person's browser
+  profile with its site sessions, their files), and has the server, where every fill of this receiver runs anyway
+  (§5). The person still sees every login on the phone, with its site and the receiver's name, and can disconnect
+  the receiver; a backup that holds the volume and the KEK is as sensitive as the server itself.
+- **Swaps.** For a moment the old and the new main process of an update may both run. With the one instance id they
+  are one instance to rule 5. Two processes that both answered one `key_needed` would publish two keys and rule 1
+  would revoke the receiver, so the module polls from one process at a time (PROTOCOL §8.10).
 
 ### 4.18 Denial of service
 
@@ -638,6 +668,9 @@ this residual stated, as now.
   then log that Mac's agents into accounts it controls without a prompt on the phone; no value of the person's, and
   the real phone is refused, visibly.
 - After a login is handed over, what the site keeps in page memory (4.2, §1).
+- A copy of the browser module's sealed receiver, made from its volume and KEK (a backup that holds both, the server's
+  root, the hub's deployer): the logins the person approves to that receiver; the tripwire catches it only when both
+  copies answer one request (4.17).
 - An assistant can tell from the time to `expired` of a login nobody answers whether an alias or a unique site exists
   (4.15): a name, never a value.
 - Cross-origin login iframes in the Paseo browser (filled by the stage-4 server browser only).

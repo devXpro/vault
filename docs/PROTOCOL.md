@@ -87,11 +87,12 @@ vault/
 - The hub builds the repository root as the Docker build context; the `Dockerfile` builds `./cmd/vault` only, from
   `vendor/` (`CGO_ENABLED=0`, distroless static, `USER 65532:65532`). `.dockerignore` drops `paseo-plugin/`, `deploy/`
   and `docs/`.
-- `vaultd` is built on the Mac with cgo (Keychain) and, for the server (stage 4), statically without it
-  (`CGO_ENABLED=0` gives the memory store only).
+- `vaultd` is built on the Mac with cgo (Keychain) and, elsewhere (tests), statically without it (`CGO_ENABLED=0`
+  gives the memory store only).
 - `internal/wire` and `internal/origin` are the only code both binaries share: there is one copy of each. Origin
   parsing is pinned by `internal/origin/testdata/vectors.json` (`parse`, `alias` and `allowed` cases); the JSON shapes
-  of the receiver API by `internal/wire/wire_test.go`; and `internal/interop` runs the two real halves against each
+  of the receiver API by `internal/wire/wire_test.go` (the browser module, a receiver of its own, §8.10, keeps copies
+  of both packages and runs the same vectors and shapes); and `internal/interop` runs the two real halves against each
   other (pairing v2 with the phone's check of the code, a denied and an expired pairing, a restart during a pairing,
   direct logins with the hand-over tab, a quick restart and its re-pair, an envelope from another phone, a clone).
 
@@ -364,12 +365,12 @@ Sections, in order, each only when it has a row:
    confirm item carries the decision, and the key).
 2. **Connections** (id `receivers`): one row per receiver that is not revoked and not waiting for its pairing's
    approval (§8.3), row id = receiver id, `page: true`, no actions (they are on its page): lead `laptop` (`server` for
-   memory mode), title the name, badge `online` (success), `offline` (neutral) or `needs approval` (warning: a
-   generation a re-pair made, §8.7, before the phone has pinned it), and, when not online, the subtitle `last seen 2 h
-   ago` or `not connected yet`. No key fingerprint. Revoked by the tripwire: badge `disconnected` (danger) for 7 days,
-   subtitle `Two copies used it. Connect it again if this was you.` The section always ends with the row `pair`: lead
-   `link` in tone accent, title `Connect a computer`, subtitle `Assistants log in to sites through it` only while no
-   computer is connected, `tap` `pair` and the action `pair` (icon `link`, form `pair`).
+   memory and sealed mode, §8.10), title the name, badge `online` (success), `offline` (neutral) or `needs approval`
+   (warning: a generation a re-pair made, §8.7, before the phone has pinned it), and, when not online, the subtitle
+   `last seen 2 h ago` or `not connected yet`. No key fingerprint. Revoked by the tripwire: badge `disconnected`
+   (danger) for 7 days, subtitle `Two copies used it. Connect it again if this was you.` The section always ends with
+   the row `pair`: lead `link` in tone accent, title `Connect a computer`, subtitle `Assistants log in to sites through
+   it` only while no computer is connected, `tap` `pair` and the action `pair` (icon `link`, form `pair`).
 3. **Logins** (id `logins`, `preview` 4): one row per record, the last used first, then the ones never used, the last
    added first. Lead a monogram: the alias's first letter, upper-cased, keyed on the registrable domain of the first
    origin (two logins of one site share its colour). Title the alias; subtitle `place · hint`, where place is the first
@@ -505,7 +506,7 @@ which it handed to the agent. `message` = the text content:
 | `status` | Text |
 |---|---|
 | `waiting` | `Waiting for the owner to approve on the phone (code 4821). Call vault_wait again.` |
-| `done` | with `tab`: `The password was sent and the site no longer asks for it, in a new tab of yours: <tab>. Your login tab was closed; continue in the new one. Check the page: some sites (banks) still wait for a confirmation in their app. Log out of the site when you are done.` Without: `Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.` |
+| `done` | with `tab`: `The password was sent and the site no longer asks for it, in a new tab of yours: <tab>. Your login tab was closed; continue in the new one. Check the page: some sites (banks) still wait for a confirmation in their app. Log out of the site when you are done.` Without (no tab was handed over: a receiver that fills in the tab the target names, as the browser module does, §8.10, or a `vaultd` that could not hand its own tab over, §9.6 step 9; the sentence names no tab of the receiver's, so it fits every receiver): `Logged in: the receiver filled and sent the form in the browser. Check the page. Log out of the site when you are done.` (until this version: `…in a tab of its own and reloaded your tab…`) |
 | `needs_code` | with `tab`: `The site asks for a one-time code, in your tab <tab> (your login tab was closed). Ask the owner for the code and type it there. Log out of the site when you are done.` Without (the receiver could not empty the fields, so it closed its tab, §9.6 step 9): `The form was sent and the site now asks for a one-time code, but the receiver could not hand you that page safely and closed it. Open the site in your tab again and see whether you are logged in; if not, ask the owner whether to try vault_login again. Log out of the site when you are done.` |
 | `login_sent` | with `tab`: `The login was sent and the site moved on without asking for a password, in your tab <tab> (your login tab was closed). It may wait for an e-mail link or a confirmation in an app: check the tab and ask the owner. Log out of the site when you are done.` Without (the receiver could not hand the page over safely): `The login was sent and the site moved on without asking for a password, but the receiver could not hand you that page safely and closed it. Open the site in your tab again: it may wait for an e-mail link or a confirmation in an app. Ask the owner. Log out of the site when you are done.` |
 | `rejected` | `The password was sent, but the site still asks for it. Nothing more was tried, so retries cannot lock the account. Tell the owner.` |
@@ -717,7 +718,7 @@ Payload fields common to every op but `pair_start`, `pair_wait` and `repair`:
 | `cap` | the capability |
 | `ts` | Unix seconds; accepted within ±120 s of vault's clock |
 | `n` | 16 random bytes, base64url; a `(rcv, n)` seen in the last 5 minutes is refused |
-| `inst` | optional: the random id of the `vaultd` process (16 to 32 base64url characters), new at every start. Limits are kept per `(rcv, inst)` and two instances calling in turns trip the wire (§8.9 rule 5). A receiver that sends none counts as the instance `""`. |
+| `inst` | optional: the random id of the `vaultd` process (16 to 32 base64url characters), new at every start; a sealed receiver sends one id for good, kept in its sealed state (§8.10). Limits are kept per `(rcv, inst)` and two instances calling in turns trip the wire (§8.9 rule 5). A receiver that sends none counts as the instance `""`. |
 
 vault authorizes a call when: `rcv` names a receiver of this vault that is not revoked; SHA-256(`cap`) equals the
 stored hash (constant-time); the signature verifies with the **current** identity key of that receiver; `ts` and `n`
@@ -741,8 +742,8 @@ minute while idle (one held poll every ~25 s) and 2–3 more per login.
 
 | op | Payload (besides the common fields) | Answer 200 |
 |---|---|---|
-| `pair_start` | `pub` (the new identity key, X9.63), `name` (a suggestion: the computer's name), `backends` (e.g. `["paseo"]`), `mode` (`keychain` or `memory`), `ts`, `n`, `inst`? — no `rcv`/`cap`; signed by the key in `pub` | `{"code","expires_at","hub"}` |
-| `pair_wait` | `pub`, `wait` (0–25 s), `ts`, `n`, `inst`? — signed by the key in `pub` | `{"status":"waiting"}` / `{"status":"confirming","name"}` / `{"status":"paired","name","rcv","cap","fingerprint","hub","device","ticket"?}` / `{"status":"denied"}` / `{"status":"expired"}` / `403 denied` |
+| `pair_start` | `pub` (the new identity key, X9.63), `name` (a suggestion: the computer's name), `backends` (e.g. `["paseo"]`), `mode` (`keychain`, `memory` or `sealed`, §8.10, §9.1), `ts`, `n`, `inst`? — no `rcv`/`cap`; signed by the key in `pub` | `{"code","expires_at","hub"}` |
+| `pair_wait` | `pub`, `wait` (0–25 s), `ts`, `n`, `inst`? — signed by the key in `pub` | `{"status":"waiting"}` / `{"status":"confirming","name"}` / `{"status":"paired","name","rcv","cap","fingerprint","hub","device","ticket"?}` (`ticket` in memory mode only) / `{"status":"denied"}` / `{"status":"expired"}` / `403 denied` |
 | `poll` | `wait` (0–25 s) | `{"events":[…]}` |
 | `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6) | `{}` |
 | `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done`, `needs_code` or `login_sent`, `wire.TabSyntax`) | `{}` |
@@ -763,11 +764,12 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
 
 1. **`pair_start`.** `vaultd` makes a new identity key (in memory until the pairing ends) and calls `pair_start` with
    it, a suggested name (the computer's name), its backends and its mode. vault checks the signature (proof of
-   possession), `ts` and `n`, the mode, and that `backends` is a non-empty list of known prefixes (`paseo`,
-   `browser`) without repeats (`400 invalid` otherwise). It keeps a **pending pairing** under the code
-   `wire.PairCode(confirm.Fingerprint(pub))`: the key, the suggestion cleaned to the receiver-name syntax (lower case,
-   any other character a dash, cut to 32 characters, starting with a letter; `receiver` when nothing is left), the
-   backends and the mode, sealed (§4.1); no person; expiry **10 minutes**. It answers `{"code","expires_at","hub"}`.
+   possession), `ts` and `n`, the mode (`keychain`, `memory` or `sealed`), and that `backends` is a non-empty list of
+   known prefixes (`paseo`, `browser`) without repeats (`400 invalid` otherwise). It keeps a **pending pairing** under
+   the code `wire.PairCode(confirm.Fingerprint(pub))`: the key, the suggestion cleaned to the receiver-name syntax
+   (lower case, any other character a dash, cut to 32 characters, starting with a letter; `receiver` when nothing is
+   left), the backends and the mode, sealed (§4.1); no person; expiry **10 minutes**. It answers
+   `{"code","expires_at","hub"}`.
    The same key again refreshes the expiry and answers the same code (a pairing already bound answers its code and
    changes nothing). At most **500** pending pairings that have not expired exist in the whole module: past that a new
    key makes the **oldest unbound** one (by its first `pair_start`; a refresh does not make it younger) expire at once,
@@ -796,7 +798,8 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
    - the receiver: a new id, the name (the cleaned suggestion, or with `-2`, `-3`… when a live receiver of the person
      has it, cut to stay within 32 characters), identity = `pub`, the backends, the mode, `trusted: false`, a new
      32-byte capability (its hash in the receiver; the capability itself, and for `mode: memory` a re-pair ticket,
-     kept in clear in the sealed state until the receiver fetched them, step 5);
+     kept in clear in the sealed state until the receiver fetched them, step 5; a keychain or sealed receiver gets no
+     ticket);
    - the trust confirmation (hub contract A1, `OutboxItem.Trust`, no bundle): id `vault:pair:<rcv>`, kind `confirm`,
      `requires: device`, title `Pair <name>?` in the person's language, one line `For: Paseo` (the backends; no
      code line: the phone checks the code itself, A5), `code` the first 4 characters of the fingerprint, 5 minutes,
@@ -908,9 +911,9 @@ confirmation as `Agent: <label>`, and drops an invalid one.
 
 ### 8.7 Re-pairing after a restart (memory mode)
 
-A `vaultd` in memory mode (the server) keeps nothing useful on disk: only the **re-pair ticket** and the non-secret
-`{hub, issuer, name, receiver id}`. After a restart it has a new identity key and no capability. It re-pairs at once,
-with no waiting period.
+A `vaultd` in memory mode (tests, or a server where nothing can be kept sealed, §9.1) keeps nothing useful on disk:
+only the **re-pair ticket** and the non-secret `{hub, issuer, name, receiver id}`. After a restart it has a new
+identity key and no capability. It re-pairs at once, with no waiting period.
 
 1. `vaultd` calls `repair` with the old receiver id, the ticket and the new public key, signed by the new key.
 2. vault checks the ticket's hash against that receiver and that it is not revoked. It does **not** look at whether the
@@ -941,7 +944,8 @@ with no waiting period.
 
 A ticket is useless alone: it can only ask the person, at a moment they did not expect, and it trips the wire while the
 real receiver runs (§8.9, rule 4). A quick restart of the one real receiver never trips it: the old process is gone and
-makes no call. Keychain mode gets no ticket and never re-pairs: its identity survives restarts.
+makes no call. Keychain and sealed receivers (§8.10) get no ticket and never re-pair: their identity survives
+restarts, and their `repair` is answered `403 denied` (nothing is asked, nothing is revoked).
 
 ### 8.8 Revoking
 
@@ -980,10 +984,50 @@ you.`, when:
 5. **two instances call in turns**: an instance id (`inst`, §8.1) that calls again after another instance of the same
    receiver called, within 10 minutes. One `vaultd` calls strictly in turn from one instance, and a restarted one
    never comes back to its old id, so this is a second copy running alongside (M2). A copy that spent its own limits
-   cannot hide this: the real receiver's next call trips it.
+   cannot hide this: the real receiver's next call trips it. A sealed receiver (§8.10) sends one id for good: its
+   restarts and swaps are one instance, and another id that calls in turns with it trips this rule as for any
+   receiver. A copy made from its sealed state carries the same id, and this rule cannot tell it (§8.10).
 
 The request in flight ends as `failed` (`receiver_revoked`) and its envelope, if any, is deleted. The alert and the
 `revoked` badge stay on the screen for 7 days.
+
+### 8.10 Sealed receivers (a server)
+
+A **sealed** receiver runs on a server and keeps its identity sealed at rest: its identity key, its capability, the
+pinned phone's key (§9.5) and its instance id, encrypted on its own storage under a key it holds. It survives restarts
+and swaps of its program without re-pairing. The browser module's main process is one, a receiver per person who
+connects it: it keeps that pairing in the person's state on the module's volume (`/data`), sealed under keys derived
+from the module's key-encryption key and the person (THREATS 4.17). It does not run `vaultd`; it speaks this API
+itself, with the backend `browser` (targets `browser:<session>/<tab>`).
+
+- **Pairing** as §8.3, with `mode: "sealed"` in `pair_start`. The `paired` answer carries no `ticket`, and vault keeps
+  no ticket hash for it.
+- **A restart or a swap** loads the sealed state and goes on with the same receiver id, capability, identity key,
+  pinned phone and instance id: nothing to approve, no new generation, the same `known` logins.
+- **No re-pair.** `repair` naming a sealed receiver is answered `403 denied`, whatever it carries: nothing is asked
+  and nothing is revoked. There is no ticket to steal, and no re-pair confirmation that a stranger could raise and a
+  denial of which would revoke the receiver (§8.7 step 5). A sealed receiver that lost its state is unpaired: the
+  person connects it again (a new receiver; the old one stays on the screen until it is disconnected).
+- **The instance id** (`inst`, §8.1) is made once and kept in the sealed state with the pairing (it may be the one
+  its `pair_start` sent), the same in every process and on every call. vault remembers an instance for 10 minutes
+  after its last call (§8.9 rule 5), so two processes with ids of their own that call in turns, as the old and the
+  new process may for a moment during a swap, would trip the wire; with the one id they are one instance. Another
+  id that calls in turns with it still trips rule 5. Limits are per `(rcv, inst)` (§8.8), so the processes of one
+  sealed receiver share one budget.
+- **One process polls at a time.** A sealed receiver MUST NOT poll from two processes at once. Two processes that
+  poll together end each other's held poll in turns (§8.5) and may both see a request's `key_needed`; when both
+  publish a key for one round, rule 1 revokes the receiver (§8.9). During a swap the outgoing process stops polling
+  (and finishes its fill or lets it fail) before the incoming one polls.
+- **On the screen** its row and its page have the lead `server` (§5); its states (online, offline, last seen, needs
+  approval) are those of every receiver.
+- **A copy of the sealed state** made with the key that seals it (a backup of the volume together with the module's
+  KEK, or the server's root) is the receiver itself: the same keys, capability and instance id. The tripwire is
+  weaker against it than against a copied Keychain item: rule 5 cannot tell it from a restart, rules 3 and 4 concern
+  re-pairs, which a sealed receiver never makes, and only rule 1 trips, when both copies publish a key for one
+  request and round. A copy that polls alongside can be the first to answer a `key_needed` (the first key is the
+  round's: the other copy's next poll no longer sees it) and then receives that login's envelope once the person
+  approves it. Accepted (THREATS 4.17): whoever holds the volume and that key holds everything the module seals, and
+  is the server the fill runs on anyway.
 
 ## 9. vaultd
 
@@ -992,7 +1036,10 @@ The request in flight ends as `failed` (`receiver_revoked`) and its envelope, if
 | Mode | Where | Keeps | Restart |
 |---|---|---|---|
 | `keychain` | the Mac, under the owner's macOS user (R3): a child process of the Paseo plugin (`run --parent-watch`) or a LaunchAgent | one generic-password Keychain item: `{hub, issuer, name, rcv, cap, identity key (PKCS#8), the pinned device key}`; a non-secret `config.json` says which item, and keeps the last hub after an unpair | loads the item, goes on |
-| `memory` | the server (stage 4), or tests | everything in memory; on disk only `{hub, issuer, name, rcv, backends, the pinned device key}` (`state.json`, public data) and the ticket (file `0600`) | re-pair at once (§8.7); the re-pair answer's `device` (the phone that approved it) replaces the pin, none keeps it |
+| `memory` | tests, or a server where nothing can be kept sealed | everything in memory; on disk only `{hub, issuer, name, rcv, backends, the pinned device key}` (`state.json`, public data) and the ticket (file `0600`) | re-pair at once (§8.7); the re-pair answer's `device` (the phone that approved it) replaces the pin, none keeps it |
+
+`vaultd` has no `sealed` mode: the server receiver is the browser module's main process, a receiver of its own in mode
+`sealed` (§8.10), and does not run `vaultd`.
 
 `hub` is the address typed at pairing (it only reaches the hub); `issuer` is what `pair_start` and the paired answer
 named, the string statements and envelopes are bound to (§3). The pinned device key is the signing key of the phone
@@ -1024,8 +1071,7 @@ Nothing else of `vaultd` is written to disk: no envelopes, no short-lived keys, 
   outlives the plugin holding the pipe. `--paseo-home` (v1.1.2): Paseo's home directory, an absolute path, which names
   the Paseo daemon's owner socket (§9.6, v1.2.1); default `$PASEO_HOME` when it is an absolute path, else
   `$HOME/.paseo`. Only the Paseo backend uses it. (v1.2.1 dropped `--paseo <address>`.) In memory mode: `--state <dir>` for the state and the ticket; the first start pairs with the hub in
-  `VAULTD_HUB` and writes the code to its log and its status (stage 4: the browser module shows it); later starts
-  re-pair with the ticket, without any wait.
+  `VAULTD_HUB` and writes the code to its log and its status; later starts re-pair with the ticket, without any wait.
 - `vaultd status`: asks the running daemon over the control socket and prints its status (below).
 - `vaultd unpair`: calls `unpair`, deletes the Keychain item or the state files; the hub stays in `config.json` for the
   next pairing. `vaultd forget` does that without telling vault (vault keeps the receiver until it is revoked on the
@@ -1507,13 +1553,13 @@ credential first, and it makes `vaultd` an owner caller either way (THREATS 4.19
 Same-origin login frames are filled since v1.1.6 (steps 2–4). Cross-origin login iframes stay out of reach (the page
 functions cannot read them): they end as `no_login_form` (stage 4's server browser covers them).
 
-#### The browser-module backend (server, stage 4: interface only)
+#### The browser-module backend (interface only)
 
-Target `browser:<session>/<tab>`. `Fill` sends `{target, origins, login, password}` to the browser module's internal
-fill API (a socket of that module, not reachable from the internet or other modules) and maps its answer to the
-outcomes below. The browser module checks the origins inside its own browser and never puts password fields' values in
-snapshots. Its transport, authentication between the two containers, and the pairing code as a sealed setup field are
-stage-4 work; this package holds the interface and a stub that answers `backend_unavailable`.
+Target `browser:<session>/<tab>`. This package holds the interface and a stub that answers `backend_unavailable`
+(detail `not_implemented`). The browser module does not use it: the plan of a `vaultd` process beside the module,
+sending fills to an internal fill API of it, was dropped. The module's main process is a Vault receiver itself, in
+mode `sealed` (§8.10): it opens the envelope, checks it as §9.5 does and fills in the person's own browser, which
+checks the origins there and never puts password fields' values in snapshots.
 
 ### 9.7 Reports and outcome codes
 
@@ -1525,7 +1571,7 @@ now continues, which it handed to the agent (it closed the agent's login tab); f
 browserId. Syntax `^[A-Za-z0-9._:-]{1,96}$` (`wire.TabSyntax`); an opaque id, never a URL. A `tab` that does not match
 is an `invalid` report (the request stays open until a valid one or its deadline). vault keeps a valid `tab` of a `done`,
 `needs_code` or `login_sent` report on the request and `vault_wait` answers it as `"tab"` with the sentences of §6.3;
-with any other outcome (`not_accepted` and `login_rejected` included: nothing is handed over) the field is ignored. A receiver that sends none (a v1.0 `vaultd`) gets the v1.0 sentences.
+with any other outcome (`not_accepted` and `login_rejected` included: nothing is handed over) the field is ignored. A receiver that sends none (a v1.0 `vaultd`; a receiver that fills in the tab the target names, as the browser module does, §8.10) gets the sentences without a tab.
 
 | `outcome` | Meaning | Password sent? | `vaultd`'s tab | vault status |
 |---|---|---|---|---|
@@ -1777,3 +1823,9 @@ LaunchAgent, pairing by QR and by code, and a first login with no extra question
     shows the phone "Log in to X?" with its code and nothing else (no pick, no trust step for the Mac); Face ID fills.
     A login approved from another phone of the person (or after a Face ID reset) is refused on the Mac:
     `device_changed`, **Pair again** on the screen.
+15. A sealed receiver (§8.10), with the browser module: connected once (its code in Vault's pair form, one Face ID),
+    its row and page show the server icon and no re-pair ever waits on the screen. A restart of the module and an
+    update (a swap of its container) keep the receiver: no confirmation on the phone, no `disconnected` badge, no
+    tripwire alert, and a login right after works. Whether the old and the new process of a swap ever poll at the
+    same moment (they must not, §8.10): watch vault's log for a tripwire with `signal` 1 during a swap with a login
+    in flight.

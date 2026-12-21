@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+The module changes; `vaultd` and the Paseo plugin do not. No MCP tool is added or removed, so updating keeps every
+connection.
+
+- **Receiver mode `sealed`** for a receiver on a server whose identity key, capability, pinned phone and instance id
+  are sealed at rest: the browser module's main process, one receiver per person, which must survive restarts and
+  updates without asking anyone again. `pair_start` takes `mode: "sealed"`; its pairing hands out no re-pair ticket
+  and `repair` is refused for it (`403 denied`, nothing asked, nothing revoked), so there is no re-pair confirmation a
+  ticket holder could raise and no denial that could revoke it. Its row and page show the server icon; online,
+  offline and needs approval read as for every receiver.
+- **Tripwire rule 5 and a stable instance id.** A sealed receiver sends one instance id for good, kept in its sealed
+  state, so a restart or a swap of its process is one instance; another id calling in turns with it still revokes the
+  receiver. A copy of the sealed state made with the module's key carries the same id and is caught only by two keys
+  for one request (rule 1): accepted, and written down (PROTOCOL §8.10, THREATS 4.17). Two processes of one sealed
+  receiver must not poll at once.
+- **`vault_wait`'s `done` without a tab** now says `Logged in: the receiver filled and sent the form in the browser.
+  Check the page. Log out of the site when you are done.` It said "in a tab of its own and reloaded your tab", which
+  is wrong for a receiver that fills in the agent's own tab, such as the browser module.
+- **Keychain and memory receivers are unchanged**: a memory receiver still gets its ticket and re-pairs, a keychain
+  one never does.
+- Docs: PROTOCOL §8.10 (sealed receivers), §9.1 (memory mode is for tests or a server that keeps nothing sealed; the
+  browser module does not run `vaultd`), §9.6 (the browser-module backend stays a stub), THREATS 4.17 rewritten to
+  the built design (the browser module's main process is the receiver, sealed under its KEK, no re-pair after a
+  restart), 4.5, 4.6, 4.7 and §5 (a copy of the sealed state).
+
 ## [1.2.1] - 2026-12-20
 
 The module does not change (updating it is optional); update the Paseo plugin to 1.2.1 (it rebuilds `vaultd`: macOS
