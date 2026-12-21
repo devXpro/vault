@@ -256,9 +256,9 @@ func monogram(rec *Record) *contract.TabLead {
 	return nil
 }
 
-// receiverIcon is a receiver's symbol: a server for one that keeps its keys in memory, else a laptop.
+// receiverIcon is a receiver's symbol: a server for one in memory or sealed mode (a server's), else a laptop.
 func receiverIcon(rc *Receiver) string {
-	if rc.Mode == wire.ModeMemory {
+	if rc.Mode == wire.ModeMemory || rc.Mode == wire.ModeSealed {
 		return "server"
 	}
 	return "laptop"

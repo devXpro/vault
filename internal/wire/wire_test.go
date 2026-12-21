@@ -67,6 +67,13 @@ func TestJSONShapes(t *testing.T) {
 		{wire.Report{Common: wire.Common{Rcv: "r", Cap: "c", TS: 1, N: "n"}, Req: "lr_x", Outcome: wire.OutcomeDone},
 			`{"rcv":"r","cap":"c","ts":1,"n":"n","req":"lr_x","outcome":"done"}`},
 		{wire.RepairAnswer{Status: wire.RepairPending}, `{"status":"pending"}`},
+		// A sealed receiver (§8.10): its pair_start, with its instance id, and the paired answer, which has no ticket.
+		{wire.PairStart{Pub: "k", Name: "browser", Backends: []string{wire.BackendBrowser}, Mode: wire.ModeSealed, TS: 1,
+			N: "n", Inst: "i"},
+			`{"pub":"k","name":"browser","backends":["browser"],"mode":"sealed","ts":1,"n":"n","inst":"i"}`},
+		{wire.PairWaitAnswer{Status: wire.PairPaired, Name: "browser", Rcv: "r", Cap: "c", Fingerprint: "f",
+			Hub: "https://hub.example.com", Device: "d"},
+			`{"status":"paired","name":"browser","rcv":"r","cap":"c","fingerprint":"f","hub":"https://hub.example.com","device":"d"}`},
 	} {
 		got, err := json.Marshal(c.v)
 		if err != nil || string(got) != c.want {

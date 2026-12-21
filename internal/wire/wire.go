@@ -35,10 +35,14 @@ const (
 	OpPairWait  = "pair_wait"
 )
 
-// Modes of a receiver (§9.1).
+// Modes of a receiver (§8.10, §9.1): how it keeps its identity across a restart.
 const (
 	ModeKeychain = "keychain"
 	ModeMemory   = "memory"
+	// ModeSealed is a receiver on a server whose identity key, capability, pinned phone and instance id are sealed at
+	// rest (the browser module's main process): it gets no re-pair ticket, never re-pairs, and sends one instance id
+	// for good (§8.10).
+	ModeSealed = "sealed"
 )
 
 // Backends a receiver may declare at pairing: the prefix of a target ("paseo:<agent>/<tab>").
@@ -116,9 +120,10 @@ type Common struct {
 	Cap string `json:"cap"`
 	TS  int64  `json:"ts"`
 	N   string `json:"n"`
-	// Inst is the random id of the vaultd process that makes the call (InstanceID syntax), new at every start. vault
-	// keeps limits per instance, so one copy of a receiver cannot spend another's, and two instances calling in turns
-	// trip the wire (§8.9 rule 5). Absent from a receiver older than it.
+	// Inst is the random id of the vaultd process that makes the call (InstanceID syntax), new at every start; a
+	// receiver in ModeSealed keeps one for good, the same in every process (§8.10). vault keeps limits per instance, so
+	// one copy of a receiver cannot spend another's, and two instances calling in turns trip the wire (§8.9 rule 5).
+	// Absent from a receiver older than it.
 	Inst string `json:"inst,omitempty"`
 }
 

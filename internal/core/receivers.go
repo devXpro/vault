@@ -415,7 +415,8 @@ func (s *Service) key(ctx context.Context, a authed, p wire.Key) (any, error) {
 }
 
 // repair re-pairs a receiver in memory mode after a restart, once the person approves on the phone (PROTOCOL §8.7).
-// The call is held up to wait seconds while the approval is pending.
+// The call is held up to wait seconds while the approval is pending. A keychain or sealed receiver has no ticket and
+// never re-pairs (§8.10): its repair is denied, and nothing is asked.
 func (s *Service) repair(ctx context.Context, b wire.Body) (any, error) {
 	raw, sig, err := wire.Open(b)
 	if err != nil {

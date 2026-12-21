@@ -117,7 +117,7 @@ func TestHandOverTab(t *testing.T) {
 		t.Fatalf("needs_code: %+v", w)
 	}
 
-	// Without a tab: the v1.0 texts and no "tab" key.
+	// Without a tab: the sentences for a report without one, and no "tab" key.
 	id, err = fillAndReport(e, mac, LoginIn{Alias: "example.com"}, wire.OutcomeDone, "")
 	if err != nil {
 		t.Fatal(err)

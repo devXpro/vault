@@ -25,7 +25,7 @@ const (
 
 var waitText = map[string]string{
 	statusWaiting:         "Waiting for the owner to approve on the phone (code %s). Call vault_wait again.",
-	statusDone:            "Logged in: the receiver filled and sent the form in a tab of its own and reloaded your tab. Check the page. Log out of the site when you are done.",
+	statusDone:            "Logged in: the receiver filled and sent the form in the browser. Check the page. Log out of the site when you are done.",
 	statusNeedsCode:       "The form was sent and the site now asks for a one-time code, but the receiver could not hand you that page safely and closed it. Open the site in your tab again and see whether you are logged in; if not, ask the owner whether to try vault_login again. Log out of the site when you are done.",
 	statusLoginSent:       "The login was sent and the site moved on without asking for a password, but the receiver could not hand you that page safely and closed it. Open the site in your tab again: it may wait for an e-mail link or a confirmation in an app. Ask the owner. Log out of the site when you are done.",
 	statusRejected:        "The password was sent, but the site still asks for it. Nothing more was tried, so retries cannot lock the account. Tell the owner.",

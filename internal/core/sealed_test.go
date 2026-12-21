@@ -1,0 +1,295 @@
+package core
+
+// Sealed receivers (PROTOCOL §8.10): a receiver on a server whose identity key, capability, pinned phone and instance
+// id are sealed at rest, such as the browser module's main process. It pairs like any receiver, gets no re-pair ticket,
+// is refused repair, shows as a server, and calls with one instance id for good.
+
+import (
+	"crypto/ecdh"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/devXpro/family-hub/pkg/contract"
+
+	"github.com/devXpro/vault/internal/wire"
+)
+
+// browserTarget is a target of the browser module's receiver: browser:<session>/<tab>.
+const browserTarget = "browser:ses_1/tab_1"
+
+// sealedReceiver pairs a receiver as the browser module does: the name browser, mode sealed, the one backend browser.
+func (e *env) sealedReceiver(c Caller) *receiver {
+	e.t.Helper()
+	r := e.newReceiver()
+	r.backends = []string{wire.BackendBrowser}
+	r.pair(c, "browser", wire.ModeSealed)
+	return r
+}
+
+// restarted is the receiver's sealed state loaded by a new process: the same identity key, capability and instance
+// id, and no short-lived key (those live in memory).
+func (r *receiver) restarted() *receiver {
+	next := *r
+	next.keys = map[string]*ecdh.PrivateKey{}
+	return &next
+}
+
+// TestSealedPairing: pair_start takes mode sealed; the trust confirmation is the usual one; the pairing hands out no
+// ticket and vault keeps none; the row and the page draw a server, with the usual states.
+func TestSealedPairing(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	r := e.newReceiver()
+	r.backends = []string{wire.BackendBrowser}
+	code := r.start("browser", wire.ModeSealed)
+	p, err := e.store.GetPairing(e.ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := e.svc.openPending(p); err != nil || info.Mode != wire.ModeSealed {
+		t.Fatalf("pending %+v %v", info, err)
+	}
+	if _, err := e.submitPair(a, code); err != nil {
+		t.Fatal(err)
+	}
+	item := e.trustItem(a, code)
+	if item.Title != "Connect browser?" || !slices.Equal(item.Lines, []string{"For: Browser"}) || item.Trust == nil ||
+		item.Trust.Identity != r.pub() {
+		t.Fatalf("trust confirmation %+v", item)
+	}
+	if err := e.svc.Result(e.ctx, a, e.phone.decide(item, contract.ResultApproved, "", "", e.clock.now())); err != nil {
+		t.Fatal(err)
+	}
+	ans, err := r.waitPair(0)
+	if err != nil || ans.Status != wire.PairPaired || ans.Ticket != "" || ans.Cap == "" || ans.Device == "" {
+		t.Fatalf("pair_wait: %+v %v", ans, err)
+	}
+	r.rcv, r.cap = ans.Rcv, ans.Cap
+	rc := e.state(a).receiver(r.rcv)
+	if rc.Mode != wire.ModeSealed || rc.Ticket != "" || rc.Pair == nil || rc.Pair.Ticket != "" || !rc.Trusted ||
+		!slices.Equal(rc.Backends, []string{wire.BackendBrowser}) {
+		t.Fatalf("receiver %+v", rc)
+	}
+	r.poll()
+
+	doc, err := e.svc.Tab(e.ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := rowsOf(&doc, secReceivers)[0]
+	if row.ID != r.rcv || row.Lead == nil || row.Lead.Symbol != "server" || row.Badge == nil ||
+		row.Badge.Text != tr("en", "tab.online") {
+		t.Fatalf("row %+v", row)
+	}
+	page, err := e.svc.TabPage(e.ctx, a, secReceivers, r.rcv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Lead == nil || page.Lead.Symbol != "server" || page.Badge == nil || page.Badge.Text != tr("en", "tab.online") ||
+		!strings.Contains(mustJSON(page.Blocks), `"value":"Browser"`) {
+		t.Fatalf("page %s", mustJSON(page))
+	}
+	// Offline once its polls stop, as every receiver.
+	e.clock.add(onlineGrace + time.Second)
+	doc, err = e.svc.Tab(e.ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := rowsOf(&doc, secReceivers)[0]; row.Lead.Symbol != "server" || row.Badge.Text != tr("en", "tab.offline") {
+		t.Fatalf("offline row %+v", row)
+	}
+}
+
+// TestSealedNoRepair: a sealed receiver has no ticket, so whatever a repair call brings is denied, and nothing is
+// asked, written or revoked: no re-pair door, and no denial of one that could revoke it.
+func TestSealedNoRepair(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	r := e.sealedReceiver(a)
+	r.poll()
+	confirms := len(e.state(a).Confirms)
+	newKey := e.newReceiver()
+	for name, ticket := range map[string]string{"a made-up ticket": newSecret(), "its capability": r.cap} {
+		if _, err := newKey.call(wire.OpRepair, wire.Repair{Old: r.rcv, Ticket: ticket, Name: "browser",
+			Pub: newKey.pub(), Wait: 0, TS: e.clock.now().Unix(), N: wire.Nonce()}); apiCode(err) != wire.ErrDenied {
+			t.Fatalf("repair with %s: %v", name, err)
+		}
+	}
+	st := e.state(a)
+	if rc := st.receiver(r.rcv); rc.Revoked != 0 || rc.Repair != nil || len(st.Confirms) != confirms {
+		t.Fatalf("after the refused repairs: %+v, %d confirmations", rc, len(st.Confirms))
+	}
+	for _, it := range e.outbox() {
+		if strings.HasPrefix(it.ID, "vault:rp") {
+			t.Fatalf("a re-pair item %s", it.ID)
+		}
+	}
+	doc, err := e.svc.Tab(e.ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sectionOf(&doc, secRepairs) != nil {
+		t.Fatal("a re-pair waits on the screen")
+	}
+	r.poll() // it goes on as before
+}
+
+// TestSealedRestart: restarts and swaps of the module load the sealed state, so every process calls with the same
+// instance id, also while the old one still calls for a moment, also across vault's own restart: rule 5 sees one
+// instance. A login whose rounds two processes answer in turn ends done, and vault_wait's sentence for a report
+// without a tab names no tab of the receiver's own.
+func TestSealedRestart(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	r := e.sealedReceiver(a)
+	r.poll()
+	for _, gap := range []time.Duration{time.Second, 5 * time.Minute, instWindow + time.Minute} {
+		e.clock.add(gap)
+		next := r.restarted()
+		next.poll()
+		r.poll() // the old process, during a swap
+		next.poll()
+		r = next
+	}
+	// vault restarts too: what it remembers of instances is in memory.
+	svc, err := New(Config{Store: e.store, KEK: e.svc.kek, Hub: hub, Now: e.clock.now, Log: e.svc.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc = svc
+	r.poll()
+	if rc := e.state(a).receiver(r.rcv); rc.Revoked != 0 {
+		t.Fatalf("restarts revoked the receiver (%s)", rc.Why)
+	}
+
+	e.addRecord(a, "https://example.com", "example.com", "u", "p")
+	r.poll()
+	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "browser", Target: browserTarget})
+	r.answer(r.poll()) // the probe
+	next := r.restarted()
+	next.answer(next.poll()) // the new process publishes the round's key
+	if err := e.svc.Result(e.ctx, a, e.phone.approve(e.item(confirmID(id)), e.clock.now())); err != nil {
+		t.Fatal(err)
+	}
+	if ev := next.poll(); len(ev) != 1 || ev[0].Type != wire.EventEnvelope {
+		t.Fatalf("events %+v", ev)
+	}
+	next.report(id, wire.OutcomeDone)
+	w := e.wait(a, id)
+	want := "Logged in: the receiver filled and sent the form in the browser. Check the page. Log out of the site " +
+		"when you are done."
+	if _, has := w["tab"]; has || w["status"] != statusDone || w["message"] != want || w["alias"] != "example.com" {
+		t.Fatalf("done without a tab: %+v", w)
+	}
+	if rc := e.state(a).receiver(r.rcv); rc.Revoked != 0 || !slices.Contains(rc.Known, e.state(a).Records[0].ID) {
+		t.Fatalf("receiver %+v", rc)
+	}
+}
+
+// TestSealedTwoInstancesTrip: a sealed receiver's instance id never changes, so another id calling in turns with it is
+// a second copy, as for any receiver: rule 5 revokes.
+func TestSealedTwoInstancesTrip(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	r := e.sealedReceiver(a)
+	r.poll()
+	other := r.restarted()
+	other.inst = randomB64(16) // its keys and capability, an instance id of its own
+	other.poll()
+	if _, err := r.call(wire.OpPoll, wire.Poll{Common: r.common()}); apiCode(err) != wire.ErrDenied {
+		t.Fatalf("the first instance came back: %v", err)
+	}
+	if rc := e.state(a).receiver(r.rcv); rc.Revoked == 0 || rc.Why != whyTripwire || !e.hasTripAlert(r.rcv) {
+		t.Fatal("two instance ids calling in turns did not trip the wire")
+	}
+}
+
+// TestSealedCopyOfTheState pins the accepted limit (THREATS 4.17): a copy of the sealed state, made with the module's
+// KEK, carries the instance id, so rule 5 cannot tell it from the receiver itself. Rule 1 still trips once both
+// answer one key_needed with keys of their own.
+func TestSealedCopyOfTheState(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	r := e.sealedReceiver(a)
+	e.addRecord(a, "https://example.com", "example.com", "u", "p")
+	r.poll()
+	cp := r.restarted()
+	for range 3 {
+		cp.poll()
+		r.poll()
+	}
+	if rc := e.state(a).receiver(r.rcv); rc.Revoked != 0 {
+		t.Fatalf("revoked (%s): rule 5 is not expected to tell a copy with the same instance id", rc.Why)
+	}
+	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "browser", Target: browserTarget})
+	ev, evCopy := r.poll(), cp.poll()
+	if len(ev) != 1 || len(evCopy) != 1 || evCopy[0].Type != wire.EventKeyNeeded {
+		t.Fatalf("events %+v %+v", ev, evCopy)
+	}
+	r.answer(ev)
+	if err := cp.publish(id, evCopy[0].Round, evCopy[0].NotAfter); apiCode(err) != wire.ErrDenied {
+		t.Fatalf("a second key for the round: %v", err)
+	}
+	st := e.state(a)
+	if rc := st.receiver(r.rcv); rc.Why != whyTripwire || !e.hasTripAlert(r.rcv) ||
+		st.request(id).Fail != failReceiverRevoked {
+		t.Fatal("two keys for one round did not trip the wire")
+	}
+}
+
+// TestReceiverModes: what the mode changes, side by side, keychain and memory as before. Only memory mode gets a
+// re-pair ticket and re-pairs; keychain and sealed are refused. Memory and sealed receivers are servers on the screen,
+// keychain ones laptops. Nothing else is a mode.
+func TestReceiverModes(t *testing.T) {
+	for _, tc := range []struct {
+		mode   string
+		ticket bool
+		icon   string
+	}{
+		{wire.ModeKeychain, false, "laptop"},
+		{wire.ModeMemory, true, "server"},
+		{wire.ModeSealed, false, "server"},
+	} {
+		e := newEnv(t)
+		a := e.alice
+		r := e.newReceiver()
+		r.pair(a, "rcv", tc.mode) // the harness checks the ticket of the pair_wait answer too
+		r.poll()
+		rc := e.state(a).receiver(r.rcv)
+		if rc.Mode != tc.mode || (rc.Ticket != "") != tc.ticket || (r.ticket != "") != tc.ticket {
+			t.Fatalf("%s: receiver %+v", tc.mode, rc)
+		}
+		doc, err := e.svc.Tab(e.ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rowsOf(&doc, secReceivers)[0].Lead.Symbol; got != tc.icon {
+			t.Fatalf("%s: icon %s, want %s", tc.mode, got, tc.icon)
+		}
+		ticket := r.ticket
+		if ticket == "" {
+			ticket = newSecret()
+		}
+		newKey := e.newReceiver()
+		res, err := newKey.call(wire.OpRepair, wire.Repair{Old: r.rcv, Ticket: ticket, Name: "rcv", Pub: newKey.pub(),
+			TS: e.clock.now().Unix(), N: wire.Nonce()})
+		switch {
+		case tc.ticket && (err != nil || res.(wire.RepairAnswer).Status != wire.RepairPending):
+			t.Fatalf("%s: repair %+v %v", tc.mode, res, err)
+		case !tc.ticket && apiCode(err) != wire.ErrDenied:
+			t.Fatalf("%s: repair %v", tc.mode, err)
+		}
+	}
+
+	e := newEnv(t)
+	r := e.newReceiver()
+	for _, mode := range []string{"", "Sealed", "disk", "sealed "} {
+		if _, err := r.call(wire.OpPairStart, wire.PairStart{Pub: r.pub(), Name: "browser",
+			Backends: []string{wire.BackendBrowser}, Mode: mode, TS: e.clock.now().Unix(),
+			N: wire.Nonce()}); apiCode(err) != wire.ErrInvalid {
+			t.Errorf("mode %q: %v", mode, err)
+		}
+	}
+}

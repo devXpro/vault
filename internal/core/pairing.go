@@ -136,6 +136,10 @@ func checkBackends(backends []string) bool {
 
 var knownBackends = []string{wire.BackendPaseo, wire.BackendBrowser}
 
+// knownModes are the modes a receiver may declare at pairing (PROTOCOL §8.10, §9.1). Only memory mode gets a re-pair
+// ticket: a keychain or sealed receiver keeps its identity across restarts.
+var knownModes = []string{wire.ModeKeychain, wire.ModeMemory, wire.ModeSealed}
+
 // backendNames are the backends as the trust confirmation names them.
 func backendNames(backends []string) string {
 	names := make([]string, 0, len(backends))
@@ -172,7 +176,7 @@ func (s *Service) pairStart(ctx context.Context, b wire.Body) (any, error) {
 	if !s.freshCall(p.Pub, p.TS, p.N, now) {
 		return nil, apiDenied
 	}
-	if p.Inst != "" && !wire.InstanceID.MatchString(p.Inst) || p.Mode != wire.ModeKeychain && p.Mode != wire.ModeMemory ||
+	if p.Inst != "" && !wire.InstanceID.MatchString(p.Inst) || !slices.Contains(knownModes, p.Mode) ||
 		!checkBackends(p.Backends) {
 		return nil, apiInvalid
 	}
@@ -471,7 +475,7 @@ func (s *Service) pairForm(ctx context.Context, c Caller, req contract.FormReque
 		rc := Receiver{ID: rcv, Name: st.freeName(info.Name), Identity: info.Pub, Cap: hashHex(capability),
 			Backends: info.Backends, Mode: info.Mode, Created: t}
 		open := &PairOpen{Code: code, Cap: capability, Deadline: deadline}
-		if info.Mode == wire.ModeMemory {
+		if info.Mode == wire.ModeMemory { // the only mode that re-pairs (§8.7): keychain and sealed get no ticket
 			ticket := newSecret()
 			rc.Ticket, open.Ticket = hashHex(ticket), ticket
 		}

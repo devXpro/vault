@@ -191,6 +191,7 @@ type receiver struct {
 	inst     string                      // the vaultd process id it calls with (wire.Common.Inst)
 	label    string                      // the name it gives targets in its keys (wire.Key.Label)
 	keys     map[string]*ecdh.PrivateKey // req/round -> short-lived key
+	backends []string                    // the backends it declares at pairing; nil: paseo
 }
 
 func (e *env) newReceiver() *receiver {
@@ -254,7 +255,11 @@ func (r *receiver) pair(c Caller, name, mode string) {
 // start calls pair_start and returns the code.
 func (r *receiver) start(name, mode string) string {
 	r.e.t.Helper()
-	res, err := r.call(wire.OpPairStart, wire.PairStart{Pub: r.pub(), Name: name, Backends: []string{"paseo"},
+	backends := r.backends
+	if backends == nil {
+		backends = []string{"paseo"}
+	}
+	res, err := r.call(wire.OpPairStart, wire.PairStart{Pub: r.pub(), Name: name, Backends: backends,
 		Mode: mode, TS: r.e.clock.now().Unix(), N: wire.Nonce(), Inst: r.inst})
 	if err != nil {
 		r.e.t.Fatalf("pair_start: %v", err)
