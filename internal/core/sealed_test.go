@@ -293,3 +293,97 @@ func TestReceiverModes(t *testing.T) {
 		}
 	}
 }
+
+// reportOn drives a direct login by the alias example.com through receiver r, named name, on tgt, up to r's report.
+func reportOn(e *env, r *receiver, name, tgt, outcome, tab string) (string, error) {
+	e.t.Helper()
+	e.clock.add(confirmWindow + time.Second) // a fresh budget of confirmations and of the receiver's calls
+	r.poll()
+	id, _ := e.login(e.alice, LoginIn{Alias: "example.com", Receiver: name, Target: tgt})
+	if err := e.svc.Result(e.ctx, e.alice, e.phone.approve(confirmed(e, r, id), e.clock.now())); err != nil {
+		e.t.Fatal(err)
+	}
+	r.poll() // the envelope
+	_, err := r.call(wire.OpReport, wire.Report{Common: r.common(), Req: id, Outcome: outcome, Tab: tab})
+	return id, err
+}
+
+// TestBrowserWaitSentences: needs_code and login_sent without a tab tell the assistant that the page stays open in
+// the owner's browser session when the request's target is the browser module's, and keep the Paseo wording for a
+// Paseo target, also on one receiver that declares both backends. done without a tab reads the same for both, and a
+// report with a tab keeps the hand-over sentences.
+func TestBrowserWaitSentences(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	browser := e.sealedReceiver(a)
+	both := e.newReceiver()
+	both.backends = []string{wire.BackendPaseo, wire.BackendBrowser}
+	both.pair(a, "both", wire.ModeKeychain)
+	e.addRecord(a, "https://example.com", "example.com", "u", "p")
+
+	needsCode := "The form was sent and the site now asks for a one-time code. The page stays open in the owner's " +
+		"browser session: continue in that tab. Ask the owner for the code and type it there, or call browser_handoff " +
+		"so the owner types it themselves. Do not open the site again. Log out of the site when you are done."
+	loginSent := "The login was sent and the site moved on without asking for a password. The page stays open in the " +
+		"owner's browser session: continue in that tab. It may wait for an e-mail link or a confirmation in an app: " +
+		"check the page and ask the owner, or call browser_handoff so the owner finishes it themselves. Do not open " +
+		"the site again. Log out of the site when you are done."
+	for _, tc := range []struct {
+		name     string
+		r        *receiver
+		rcv, tgt string
+		outcome  string
+		tab      string
+		want     string
+	}{
+		{"browser needs_code", browser, "browser", browserTarget, wire.OutcomeNeedsCode, "", needsCode},
+		{"browser login_sent", browser, "browser", browserTarget, wire.OutcomeLoginSent, "", loginSent},
+		{"browser done", browser, "browser", browserTarget, wire.OutcomeDone, "", waitText[statusDone]},
+		{"browser needs_code with a tab", browser, "browser", browserTarget, wire.OutcomeNeedsCode, "tab_9",
+			"The site asks for a one-time code, in your tab tab_9 (your login tab was closed). Ask the owner for the " +
+				"code and type it there. Log out of the site when you are done."},
+		{"both, a browser target", both, "both", "browser:ses_2/tab_2", wire.OutcomeNeedsCode, "", needsCode},
+		{"both, a Paseo target: needs_code", both, "both", target, wire.OutcomeNeedsCode, "", waitText[statusNeedsCode]},
+		{"both, a Paseo target: login_sent", both, "both", target, wire.OutcomeLoginSent, "", waitText[statusLoginSent]},
+	} {
+		id, err := reportOn(e, tc.r, tc.rcv, tc.tgt, tc.outcome, tc.tab)
+		if err != nil {
+			t.Fatalf("%s: report: %v", tc.name, err)
+		}
+		w := e.wait(a, id)
+		if _, has := w["tab"]; w["status"] != tc.outcome || w["message"] != tc.want || has != (tc.tab != "") {
+			t.Errorf("%s: %+v", tc.name, w)
+		}
+	}
+	// The Paseo sentences are today's: the receiver closed its tab, the agent opens the site again.
+	for _, s := range []string{waitText[statusNeedsCode], waitText[statusLoginSent]} {
+		if !strings.Contains(s, "could not hand you that page safely and closed it") ||
+			!strings.Contains(s, "Open the site in your tab again") {
+			t.Errorf("a Paseo sentence changed: %q", s)
+		}
+	}
+}
+
+// TestTextsNameBothPaths: the assistant's texts that told only Paseo's way to a target name the browser module's too.
+func TestTextsNameBothPaths(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	res, err := e.svc.Aliases(e.ctx, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "Vault plugin of Paseo") || !strings.Contains(res.Text, "Browser tab") {
+		t.Fatalf("no receivers: %q", res.Text)
+	}
+	mac := e.newReceiver()
+	mac.pair(a, "mac", wire.ModeKeychain)
+	mac.poll()
+	_, err = e.svc.Login(e.ctx, a, LoginIn{Alias: "example.com", Receiver: "mac", Target: browserTarget})
+	if toolCode(err) != errTargetInvalid || !strings.Contains(err.Error(), "vault_target") ||
+		!strings.Contains(err.Error(), "browser_login") {
+		t.Fatalf("target_invalid: %v", err)
+	}
+	if s := waitText[statusTargetGone]; !strings.Contains(s, "vault_target") || !strings.Contains(s, "browser_login") {
+		t.Fatalf("target_gone: %q", s)
+	}
+}

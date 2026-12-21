@@ -10,8 +10,9 @@ import (
 // The sentences of the MCP tools (PROTOCOL §6). They never depend on whether an alias or a site that the receiver does
 // not know exists among the person's records.
 const (
-	txtNoReceivers = "No receiver is paired. The owner pairs one from the Mac (the Vault plugin of Paseo, or vaultd " +
-		"pair) and the Family Hub app on the iPhone."
+	txtNoReceivers = "No receiver is paired. The owner pairs one with the Family Hub app on the iPhone: a Mac from the " +
+		"Vault plugin of Paseo (or vaultd pair), the browser module from its Browser tab in the Family Hub app (Connect " +
+		"to Vault)."
 	txtRevealSent = "If a login named “%s” exists, the owner's phone asks to show it there. You will not see it."
 	// txtConfirmLimit: the hub sends a person at most contract.ConfirmMaxPer10Min approvals of one module in 10 minutes.
 	txtConfirmLimit = "The owner's phone already got the most approval requests the Family Hub sends in 10 minutes."
@@ -35,7 +36,7 @@ var waitText = map[string]string{
 	statusExpired:         "Nobody approved in time. Ask the owner whether to try again.",
 	statusWrongSite:       "The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.",
 	statusNoLoginForm:     "No login form was found, so nothing was filled. Open the site's login page itself (not a pop-up) in that tab and try again.",
-	statusTargetGone:      "The tab is gone, or its target was not made with vault_target in the last 30 minutes, so nothing was filled. Get the target from vault_target again and call vault_login with it.",
+	statusTargetGone:      "The tab is gone, or its target was not made in the last 30 minutes (for Paseo with vault_target, for the browser module with browser_login), so nothing was filled. Get the target again the same way and call vault_login with it.",
 	statusReceiverOffline: "The receiver did not answer, so nothing was filled. Ask the owner to check that it is running.",
 	statusNoDevice:        "No phone of the owner can approve logins. The owner needs the current Family Hub app on an iPhone with approvals on.",
 	statusFailed:          "The login could not be completed (%s). Nothing more was tried. Tell the owner.",
@@ -52,6 +53,19 @@ var waitTabText = map[string]string{
 		"the owner. Log out of the site when you are done.",
 	statusNeedsCode: "The site asks for a one-time code, in your tab %s (your login tab was closed). Ask the owner " +
 		"for the code and type it there. Log out of the site when you are done.",
+}
+
+// waitBrowserText replaces waitText for a needs_code or login_sent request without a tab whose target is the browser
+// module's (browser:<session>/<tab>): the module fills in the agent's own tab of the person's browser session, so the
+// page stays open there and nothing was closed (PROTOCOL §6.3, §8.10). Paseo targets keep waitText.
+var waitBrowserText = map[string]string{
+	statusNeedsCode: "The form was sent and the site now asks for a one-time code. The page stays open in the owner's " +
+		"browser session: continue in that tab. Ask the owner for the code and type it there, or call browser_handoff " +
+		"so the owner types it themselves. Do not open the site again. Log out of the site when you are done.",
+	statusLoginSent: "The login was sent and the site moved on without asking for a password. The page stays open in " +
+		"the owner's browser session: continue in that tab. It may wait for an e-mail link or a confirmation in an " +
+		"app: check the page and ask the owner, or call browser_handoff so the owner finishes it themselves. Do not " +
+		"open the site again. Log out of the site when you are done.",
 }
 
 // Tool errors (PROTOCOL §6.6).
@@ -84,7 +98,8 @@ func toolErr(code string, args ...any) *ToolError {
 	case errReceiverOffline:
 		t = fmt.Sprintf("Receiver “%s” is offline. Ask the owner to start it, then try again.", args...)
 	case errTargetInvalid:
-		t = fmt.Sprintf("That target is not one receiver “%s” can use. Get the target from the Paseo tool vault_target.", args...)
+		t = fmt.Sprintf("That target is not one receiver “%s” can use. For Paseo, get the target from the Paseo tool "+
+			"vault_target; for the browser module, pass the receiver and the target that browser_login returns.", args...)
 	case errBusy:
 		t = "Another login is already waiting on this tab or receiver. Wait for it with vault_wait first."
 	case errRateLimited:

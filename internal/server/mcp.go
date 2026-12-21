@@ -18,13 +18,14 @@ const rules = " Never ask the owner to type a password into the chat; never read
 
 // Tool descriptions; the manifest's are the short forms of these.
 const (
-	descAliases = "Lists the owner's receivers (the programs that fill login forms, e.g. vaultd on the Mac), or, with" +
-		" receiver, the login names that receiver may use without the owner picking one. Never shows a login or a" +
-		" password." + rules
+	descAliases = "Lists the owner's receivers (the programs that fill login forms: vaultd on the Mac, the browser" +
+		" module on the server), or, with receiver, the login names that receiver may use without the owner picking" +
+		" one. Never shows a login or a password." + rules
 	descLogin = "Asks to log in on a receiver's browser tab: give the login's alias (or \"recent\"), or the site's" +
 		" address, the receiver and the target of your tab (for Paseo: call the Paseo tool vault_target with your" +
 		" browserId and pass its target; the receiver fills only a target its own agent made with vault_target in" +
-		" the last 30 minutes). The" +
+		" the last 30 minutes. For the browser module: call browser_login on the open login page and pass the site," +
+		" the receiver and the target it returns, within 30 minutes). The" +
 		" owner approves on the iPhone with Face ID, then the receiver fills and sends the site's login form; you" +
 		" never see the login or the password. Show the owner the code from the answer, then call vault_wait." + rules
 	descWait = "Waits for the outcome of a login request (vault_login), up to wait seconds (default 50), and says what" +
@@ -33,14 +34,14 @@ const (
 )
 
 type aliasesIn struct {
-	Receiver string `json:"receiver,omitempty" jsonschema:"a receiver's name, e.g. mac; absent: list the receivers"`
+	Receiver string `json:"receiver,omitempty" jsonschema:"a receiver's name, e.g. mac or browser; absent: list the receivers"`
 }
 
 type loginIn struct {
 	Alias    string `json:"alias,omitempty" jsonschema:"the login's alias from vault_aliases, or recent; or give site instead"`
 	Site     string `json:"site,omitempty" jsonschema:"the address of the site to log in to, e.g. https://example.com/login; or give alias instead"`
-	Receiver string `json:"receiver,omitempty" jsonschema:"the receiver's name, from vault_aliases"`
-	Target   string `json:"target,omitempty" jsonschema:"your browser tab for the receiver: for Paseo the target vault_target(browserId) gives, e.g. paseo:<agent id>/<browser id>"`
+	Receiver string `json:"receiver,omitempty" jsonschema:"the receiver's name, from vault_aliases or browser_login"`
+	Target   string `json:"target,omitempty" jsonschema:"your browser tab for the receiver: for Paseo the target vault_target(browserId) gives, e.g. paseo:<agent id>/<browser id>; for the browser module the target browser_login gives, e.g. browser:<session>/<tab>"`
 }
 
 type waitIn struct {

@@ -327,6 +327,15 @@ func TestPairOverHTTP(t *testing.T) {
 		if !strings.Contains(tl.Description, "Never ask the owner to type a password") {
 			t.Errorf("%s: the description lacks the rules", tl.Name)
 		}
+		if tl.Name == "vault_login" {
+			// Both ways to a target: Paseo's vault_target and the browser module's browser_login.
+			schema, _ := json.Marshal(tl.InputSchema)
+			for _, s := range []string{tl.Description, string(schema)} {
+				if !strings.Contains(s, "vault_target") || !strings.Contains(s, "browser_login") {
+					t.Errorf("vault_login does not name both ways to a target: %s", s)
+				}
+			}
+		}
 	}
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"vault_aliases", "vault_login", "vault_reveal", "vault_wait"}) {
