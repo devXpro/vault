@@ -562,10 +562,17 @@ module's KEK and the person. A restart or an update of the module goes on with t
 it once and never approves a re-pair.
 
 - **What the module sees** is what `vaultd` sees (§2): its identity key and capability, a short-lived key per login
-  (in memory only), and the values of one login for the seconds of its fill, which the person's browser fills on the
-  login's origins and the module overwrites after. The browser worker that fills holds no module key and no volume.
-  Between logins nothing on the volume opens a login: no value, no envelope, no short-lived key, and the bundles stay
-  sealed to the phone (§3).
+  (in memory only), and the values of one login for the seconds of its fill, which the module overwrites after. The
+  browser worker that fills holds no module key and no volume. Between logins nothing on the volume opens a login: no
+  value, no envelope, no short-lived key, and the bundles stay sealed to the phone (§3).
+- **Where it fills.** These checks are the browser module's own (vault cannot see them), at the level of `vaultd`'s:
+  the fill goes only into the person's running session that the target names, on the tab `browser_login` bound, and
+  only while that tab's top-level page is on one of the login's origins. That exact top-level origin is checked again
+  before every input the fill writes; the form's `action`, or the submit button's `formaction`, must stay on that
+  origin, and the form must send by POST; a registration or password-change form is never filled; the session is the
+  fill's alone while it runs (no other call acts in it); and a navigation during the fill aborts it. What the checks
+  leave: a misled assistant can still choose which page of the right origin gets filled, because the person approves
+  the site on the phone, not the page.
 - **No re-pair door.** A sealed receiver gets no re-pair ticket and vault refuses its `repair` (PROTOCOL §8.7,
   §8.10): nobody can put a re-pair confirmation on the person's phone in its name, and no denial or expiry of one
   revokes it (what a memory-mode ticket allows, 4.6). A lost volume or KEK leaves the person unpaired: they connect it
