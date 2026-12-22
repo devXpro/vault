@@ -2,8 +2,8 @@
 
 ## [Unreleased]
 
-The module changes; `vaultd` and the Paseo plugin do not. No MCP tool is added or removed, so updating keeps every
-connection.
+The module changes, and the Paseo plugin only in its pairing text; `vaultd` does not. No MCP tool is added or removed,
+so updating keeps every connection.
 
 - **Receiver mode `sealed`** for a receiver on a server whose identity key, capability, pinned phone and instance id
   are sealed at rest: the browser module's main process, one receiver per person, which must survive restarts and
@@ -40,6 +40,12 @@ connection.
   browser module does not run `vaultd`), §9.6 (the browser-module backend stays a stub), THREATS 4.17 rewritten to
   the built design (the browser module's main process is the receiver, sealed under its KEK, no re-pair after a
   restart), 4.5, 4.6, 4.7 and §5 (a copy of the sealed state).
+- **Words for every kind of receiver.** The Connections row and the pair form's title are **New connection** (was
+  "Connect a computer"); the form says the code is in Paseo on a computer (Vault → Connect) and in the Browser tab,
+  and its field is **Connection code**. A login confirmation reads `Through: <name>` (was `Computer: <name>`), the
+  activity's offline word is **didn't answer**, and the pairing refusals no longer speak of a computer. In all 14
+  languages. The Paseo plugin's pairing screen names **New connection** (en, ru, uk).
+- **The re-pair row's icon** is the receiver's own (the Connections row's), no longer always a laptop.
 
 ## [1.2.1] - 2026-12-20
 

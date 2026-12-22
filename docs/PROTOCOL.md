@@ -361,15 +361,15 @@ Sections, in order, each only when it has a row:
    each with `tap` `pick` and the action **Use** (id `pick`); last row `none` "None of these" (lead `skipped`) with
    `tap` `decline` and the destructive action **Decline** (id `decline`). A candidate that needs a name (§4.3) has the
    badge `Needs a short name` and its **Use** is refused. Then the section `repairs`: a row per pending re-pair, lead
-   `laptop` in tone warning, title `<name> restarted`, subtitle `Approve on your iPhone · code <code>` (no action: the
-   confirm item carries the decision, and the key).
+   the receiver's symbol as on its Connections row in tone warning, title `<name> restarted`, subtitle `Approve on
+   your iPhone · code <code>` (no action: the confirm item carries the decision, and the key).
 2. **Connections** (id `receivers`): one row per receiver that is not revoked and not waiting for its pairing's
    approval (§8.3), row id = receiver id, `page: true`, no actions (they are on its page): lead `laptop` (`server` for
    memory and sealed mode, §8.10), title the name, badge `online` (success), `offline` (neutral) or `needs approval`
    (warning: a generation a re-pair made, §8.7, before the phone has pinned it), and, when not online, the subtitle
    `last seen 2 h ago` or `not connected yet`. No key fingerprint. Revoked by the tripwire: badge `disconnected`
    (danger) for 7 days, subtitle `Two copies used it. Connect it again if this was you.` The section always ends with
-   the row `pair`: lead `link` in tone accent, title `Connect a computer`, subtitle `Assistants log in to sites through
+   the row `pair`: lead `link` in tone accent, title `New connection`, subtitle `Assistants log in to sites through
    it` only while no computer is connected, `tap` `pair` and the action `pair` (icon `link`, form `pair`).
 3. **Logins** (id `logins`, `preview` 4): one row per record, the last used first, then the ones never used, the last
    added first. Lead a monogram: the alias's first letter, upper-cased, keyed on the registrable domain of the first
@@ -386,7 +386,7 @@ Sections, in order, each only when it has a row:
    alias, or what was asked (the alias or the site's host); `detail` how long ago; subtitle the lower-case status word,
    the asker, and the receiver's name only while two or more receivers are connected. Lead the status symbol: `done`
    (success) for logged in; `waiting` (accent) for waiting and logging in; `attention` (warning) for code needed, site
-   awaits confirmation, wrong site, no login form, tab closed, computer didn't answer, no iPhone to approve; `failed`
+   awaits confirmation, wrong site, no login form, tab closed, didn't answer, no iPhone to approve; `failed`
    (danger) for password refused, login refused, form refused input, failed; `skipped` (neutral) for you declined and
    timed out. A failure code is never shown. No action.
 
@@ -624,7 +624,7 @@ A request ends at its own deadline (not at the next sweep) and is kept 24 h afte
    - `id` `vault:<request id>`; `kind` `confirm`; `requires` `device`; `created_at` now (vault's clock: the hub refuses
      an item more than 60 s ahead of its own, `invalid`, so the module's host keeps NTP time); `expires_at` now +
      2 min; `code` the request's code (4 digits);
-   - `title` `Log in to <alias>?`; `lines` `Site: <first origin>`, `Receiver: <name>`, `Agent: <label>` (when the
+   - `title` `Log in to <alias>?`; `lines` `Site: <first origin>`, `Through: <name>`, `Agent: <label>` (when the
      round-2 key carried a `label`, §8.6), `Login: <hint>` (when set),
      `Asked by: Claude|ChatGPT|an app|an assistant` (from the identity's client);
    - `bundle`: `form` the form that produced the record's bundle (`add` or `edit`); `value` the record's bundle, byte
@@ -781,8 +781,8 @@ compares fingerprints by eye, and nobody types a name or a code on the Mac.
    dropped once a minute.
 2. **The receiver shows the code**: `XXXX XXXX XXXX XXXX` and a QR code of the 16 characters (§10, §9.2), and calls
    `pair_wait`.
-3. **The form `pair`.** On the phone the person opens the vault screen's **Connect a computer** (the form `pair`: one
-   required text field `code`, `scan: qr`, `pins: receiver`, label "Code from the computer") and scans the QR or types
+3. **The form `pair`.** On the phone the person opens the vault screen's **New connection** (the form `pair`: one
+   required text field `code`, `scan: qr`, `pins: receiver`, label "Connection code") and scans the QR or types
    the code. The app keeps what it sent for 10 minutes (hub contract G-PIN). vault takes the value through
    `wire.NormCode` and:
    - it does not match `wire.PairCodeSyntax` → field error `invalid` (`Enter the 16 letters and digits the computer

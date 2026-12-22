@@ -410,9 +410,9 @@ func TestForms(t *testing.T) {
 		t.Fatalf("help lines %v %v", add, edit)
 	}
 	p := m.Forms["pair"]
-	if p.Title["ru"] != "Подключить компьютер" || p.Title["en"] != "Connect a computer" || p.Submit["ru"] != "Подключить" ||
-		p.Description["ru"] != "На компьютере откройте Сейф в Paseo и нажмите «Подключить» — появится QR-код." ||
-		p.Fields[0].Label["ru"] != "Код с компьютера" || p.Fields[0].Label["en"] != "Code from the computer" {
+	if p.Title["ru"] != "Новое подключение" || p.Title["en"] != "New connection" || p.Submit["ru"] != "Подключить" ||
+		p.Description["ru"] != "Код есть в Paseo на компьютере («Сейф → Подключить») и во вкладке «Браузер»." ||
+		p.Fields[0].Label["ru"] != "Код подключения" || p.Fields[0].Label["en"] != "Connection code" {
 		t.Fatalf("pair %+v", p)
 	}
 	for _, f := range []map[string]string{p.Title, p.Description, p.Submit, m.Forms["add"].Title, m.Forms["edit"].Title} {

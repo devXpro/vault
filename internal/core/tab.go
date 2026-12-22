@@ -120,7 +120,7 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 		if rc.Revoked == 0 && rc.Repair != nil && rc.Repair.State == repairPending {
 			urgent = true
 			repairs.Rows = append(repairs.Rows, contract.TabRow{ID: "repair:" + rc.ID,
-				Lead:     &contract.TabLead{Symbol: "laptop", Tone: contract.ToneWarning},
+				Lead:     &contract.TabLead{Symbol: receiverIcon(&rc), Tone: contract.ToneWarning},
 				Title:    tr(lang, "tab.repair_title", rc.Name),
 				Subtitle: tr(lang, "tab.repair_sub", rc.Repair.Code)})
 		}

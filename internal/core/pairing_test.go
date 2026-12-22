@@ -429,7 +429,7 @@ func TestPairForm(t *testing.T) {
 	_, err := e.submitPair(a, "AAAABBBBCCCCDDDD")
 	var ref *Refusal
 	if !asRefusal(err, &ref) || ref.Code != "not_found" || ref.Field != "code" || ref.Status != 422 ||
-		ref.Message != "No computer is waiting with this code. Press Connect on the computer again and scan the new code." {
+		ref.Message != "Nothing is waiting to connect with this code. Get a new code (in Paseo or in the Browser tab) and scan it." {
 		t.Fatalf("an unknown code: %+v", err)
 	}
 	// In the person's language.

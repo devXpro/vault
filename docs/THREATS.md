@@ -493,7 +493,7 @@ code and, in the plugin's Details, a pinned phone's fingerprint that is not the 
 shows it). The owner unpairs and pairs again. Do not show the code to anyone (a screen share, a photo, a screenshot).
 
 **QR-jacking**, the other way round: anyone on the internet can start a pending pairing on the person's hub and show
-its QR on a page or in a message ("scan to re-pair your vault"). If the person scans it in Vault → Connect a computer,
+its QR on a page or in a message ("scan to re-pair your vault"). If the person scans it in Vault → New connection,
 the phone says "Matches the code you entered" (it does), and one Face ID trusts that stranger's receiver in the
 person's vault with their phone pinned. An injected assistant can then aim logins at it; since D8 a login that names
 one record goes straight to the confirmation, which shows the receiver's name. **Only scan the code your own Mac

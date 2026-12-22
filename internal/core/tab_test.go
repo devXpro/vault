@@ -148,7 +148,7 @@ func TestStatusWords(t *testing.T) {
 			}
 		}
 	}
-	if tr("ru", "status.receiver_offline") != "компьютер не ответил" || tr("en", "status.denied") != "you declined" {
+	if tr("ru", "status.receiver_offline") != "не ответил" || tr("en", "status.denied") != "you declined" {
 		t.Fatal("status words")
 	}
 }
@@ -171,8 +171,8 @@ func TestConnections(t *testing.T) {
 		t.Fatalf("computer row %+v", rc)
 	}
 	// The call to action: a tap opens the pair form, the accent lead draws its title in the accent colour.
-	if pair.ID != rowPair || pair.Title != "Подключить компьютер" || pair.Subtitle != "" || len(pair.Actions) != 1 ||
-		pair.Actions[0] != (contract.TabAction{ID: actPair, Title: "Подключить компьютер", Icon: "link", Form: formPair}) ||
+	if pair.ID != rowPair || pair.Title != "Новое подключение" || pair.Subtitle != "" || len(pair.Actions) != 1 ||
+		pair.Actions[0] != (contract.TabAction{ID: actPair, Title: "Новое подключение", Icon: "link", Form: formPair}) ||
 		pair.Tap != actPair || pair.Page || *pair.Lead != (contract.TabLead{Symbol: "link", Tone: contract.ToneAccent}) {
 		t.Fatalf("pair row %+v", pair)
 	}
@@ -289,7 +289,8 @@ func TestRepairRow(t *testing.T) {
 	st.Receivers[0].Repair = &Repair{State: repairPending, Code: "1234", Pub: "x"}
 	d := e.svc.document(st, now, "ru")
 	r := rowsOf(d, secRepairs)
-	if len(r) != 1 || r[0].Title != "studio-mac перезапустился" || r[0].Subtitle != "Подтвердите на iPhone · код 1234" {
+	if len(r) != 1 || r[0].Title != "studio-mac перезапустился" || r[0].Subtitle != "Подтвердите на iPhone · код 1234" ||
+		*r[0].Lead != (contract.TabLead{Symbol: receiverIcon(&st.Receivers[0]), Tone: contract.ToneWarning}) {
 		t.Fatalf("re-pair %+v", r)
 	}
 }

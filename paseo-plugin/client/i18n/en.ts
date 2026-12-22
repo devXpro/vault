@@ -32,7 +32,7 @@ export const en = {
     connectHint: "Then scan the code with the Family Hub app on your iPhone.",
   },
   pairing: {
-    scan: "On your iPhone, open Vault → Connect a computer and point the camera at this code.",
+    scan: "On your iPhone, open Vault → New connection and point the camera at this code.",
     orType: "or type the code",
     qr: "QR code to connect this Mac",
     phase_scan: "Waiting for your iPhone",
