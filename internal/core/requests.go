@@ -445,7 +445,7 @@ func waitResult(st *State, r *Request) ToolResult {
 	default:
 		text = waitText[status]
 		if t, ok := waitBrowserText[status]; ok && targetPrefix(r.Target) == wire.BackendBrowser {
-			text = t // the browser module filled in the agent's own tab, which stays open
+			text = t // the browser module's own sentence (waitBrowserText)
 		}
 	}
 	withTab := r.Tab != "" && (status == statusDone || status == statusNeedsCode || status == statusLoginSent)

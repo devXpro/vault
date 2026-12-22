@@ -57,10 +57,14 @@ var waitTabText = map[string]string{
 		"for the code and type it there. Log out of the site when you are done.",
 }
 
-// waitBrowserText replaces waitText for a needs_code or login_sent request without a tab whose target is the browser
-// module's (browser:<session>/<tab>): the module fills in the agent's own tab of the person's browser session, so the
-// page stays open there and nothing was closed (PROTOCOL §6.3, §8.10). Paseo targets keep waitText.
+// waitBrowserText replaces waitText for a request whose target is the browser module's (browser:<session>/<tab>): a
+// needs_code or login_sent without a tab (the module fills in the agent's own tab of the person's browser session, so
+// the page stays open there and nothing was closed), and a receiver_offline (the module polls only while that session
+// runs). Paseo targets keep waitText (PROTOCOL §6.3, §8.10).
 var waitBrowserText = map[string]string{
+	statusReceiverOffline: "The browser's receiver stopped answering, so nothing was filled. Check browser_status: if " +
+		"the browser session ended, start it again (browser_start) and repeat the login (browser_login, then " +
+		"vault_login).",
 	statusNeedsCode: "The form was sent and the site now asks for a one-time code. The page stays open in the owner's " +
 		"browser session: continue in that tab. Ask the owner for the code and type it there, or call browser_handoff " +
 		"so the owner types it themselves. Do not open the site again. Log out of the site when you are done.",

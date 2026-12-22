@@ -419,3 +419,34 @@ func TestBrowserOffline(t *testing.T) {
 		}
 	}
 }
+
+// TestBrowserReceiverStopped: a request on a browser target whose receiver stopped answering (no key within the
+// probe's 10 s) tells the assistant to check the browser session and repeat the login; a Paseo target keeps today's
+// sentence.
+func TestBrowserReceiverStopped(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	browser := e.sealedReceiver(a)
+	both := e.newReceiver()
+	both.backends = []string{wire.BackendPaseo, wire.BackendBrowser}
+	both.pair(a, "both", wire.ModeKeychain)
+	stopped := "The browser's receiver stopped answering, so nothing was filled. Check browser_status: if the " +
+		"browser session ended, start it again (browser_start) and repeat the login (browser_login, then vault_login)."
+	for _, tc := range []struct {
+		r        *receiver
+		rcv, tgt string
+		want     string
+	}{
+		{browser, "browser", browserTarget, stopped},
+		{both, "both", "browser:ses_2/tab_2", stopped},
+		{both, "both", target, "The receiver did not answer, so nothing was filled. Ask the owner to check that it is " +
+			"running."},
+	} {
+		tc.r.poll() // online when the login comes
+		id, _ := e.login(a, LoginIn{Site: "https://example.com", Receiver: tc.rcv, Target: tc.tgt})
+		e.clock.add(probeTimeout + time.Second) // no key comes
+		if w := e.wait(a, id); w["status"] != statusReceiverOffline || w["message"] != tc.want {
+			t.Errorf("%s on %s: %+v", tc.rcv, tc.tgt, w)
+		}
+	}
+}

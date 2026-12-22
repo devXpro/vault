@@ -520,7 +520,7 @@ which it handed to the agent. `message` = the text content:
 | `wrong_site` | `The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.` |
 | `no_login_form` | `No login form was found, so nothing was filled. Open the site's login page itself (not a pop-up) in that tab and try again.` |
 | `target_gone` | `The tab is gone, or its target was not made in the last 30 minutes (for Paseo with vault_target, for the browser module with browser_login), so nothing was filled. Get the target again the same way and call vault_login with it.` |
-| `receiver_offline` | `The receiver did not answer, so nothing was filled. Ask the owner to check that it is running.` |
+| `receiver_offline` | `The receiver did not answer, so nothing was filled. Ask the owner to check that it is running.` On a `browser:` target (the browser module polls only while the person's browser session runs, §8.10): `The browser's receiver stopped answering, so nothing was filled. Check browser_status: if the browser session ended, start it again (browser_start) and repeat the login (browser_login, then vault_login).` |
 | `no_device` | `No phone of the owner can approve logins. The owner needs the current Family Hub app on an iPhone with approvals on.` |
 | `failed` | `The login could not be completed (<code>). Nothing more was tried. Tell the owner.` |
 
@@ -1027,7 +1027,9 @@ itself, with the backend `browser` (targets `browser:<session>/<tab>`).
   `vault_wait` says that a page asking for a code, or one that moved on after the login, stays open in the person's
   browser session, to go on there (§6.3). The module polls only while the person's browser session runs, so
   `vault_login` on a `browser:` target while it does not poll answers `receiver_offline` with a sentence of its own:
-  start the session (`browser_start`) or try again in a few seconds (§6.6).
+  start the session (`browser_start`) or try again in a few seconds (§6.6); and a request whose receiver stopped
+  answering ends `receiver_offline` with: check `browser_status`, start the session again if it ended, and repeat the
+  login (§6.3).
 - **A copy of the sealed state** made with the key that seals it is the receiver itself: the same keys, capability and
   instance id. Whoever holds the module's volume and its KEK can make one: the hub's deployer, which made the KEK and
   runs the volume, the server's root, and anyone with a backup that holds the volume and the deployer's secrets. The

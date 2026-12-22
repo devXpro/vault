@@ -26,8 +26,11 @@ connection.
   again. Paseo targets keep today's sentences (the receiver closed its tab; open the site again).
 - **`vault_login` to the browser module while it does not poll** (it polls only while the person's browser session
   runs) answers `receiver_offline` with `Receiver “<name>” is starting, or its browser session is not running. Start
-  the browser session (browser_start) or try again in a few seconds.` Paseo and `vaultd` targets keep "Ask the owner
-  to start it".
+  the browser session (browser_start) or try again in a few seconds.` A request on a `browser:` target whose receiver
+  stopped answering ends `receiver_offline` with `The browser's receiver stopped answering, so nothing was filled.
+  Check browser_status: if the browser session ended, start it again (browser_start) and repeat the login
+  (browser_login, then vault_login).` Paseo and `vaultd` targets keep "Ask the owner to start it" and "Ask the owner to
+  check that it is running".
 - **Both ways to a target in the assistant's texts:** the tool descriptions of `vault_aliases` and `vault_login`, their
   argument help, `target_invalid`, `target_gone` and the "no receiver is paired" text name Paseo's `vault_target` and
   the browser module's `browser_login` (and its Browser tab, Connect to Vault).
