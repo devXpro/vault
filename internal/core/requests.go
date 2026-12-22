@@ -112,6 +112,10 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 			return toolErr(errReceiverUnknown, in.Receiver)
 		}
 		if !s.presence.online(rc.ID, now) {
+			if targetPrefix(in.Target) == wire.BackendBrowser && slices.Contains(rc.Backends, wire.BackendBrowser) {
+				// A browser target on a receiver that fills browser targets: it polls only while a session runs.
+				return toolErr(errReceiverOffline, in.Receiver, wire.BackendBrowser)
+			}
 			return toolErr(errReceiverOffline, in.Receiver)
 		}
 		if !slices.Contains(rc.Backends, targetPrefix(in.Target)) {

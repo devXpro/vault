@@ -387,3 +387,35 @@ func TestTextsNameBothPaths(t *testing.T) {
 		t.Fatalf("target_gone: %q", s)
 	}
 }
+
+// TestBrowserOffline: vault_login on a browser target of a receiver that fills browser targets, while it does not
+// poll, says that its browser session is starting or not running and how to go on; any other offline receiver keeps
+// today's sentence. The error code stays receiver_offline.
+func TestBrowserOffline(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	e.sealedReceiver(a) // paired, never polled: offline
+	both := e.newReceiver()
+	both.backends = []string{wire.BackendPaseo, wire.BackendBrowser}
+	both.pair(a, "both", wire.ModeKeychain)
+	e.newReceiver().pair(a, "mac", wire.ModeKeychain)
+	browser := func(name string) string {
+		return "Receiver “" + name + "” is starting, or its browser session is not running. Start the browser " +
+			"session (browser_start) or try again in a few seconds."
+	}
+	paseo := func(name string) string {
+		return "Receiver “" + name + "” is offline. Ask the owner to start it, then try again."
+	}
+	for _, tc := range []struct{ rcv, tgt, want string }{
+		{"browser", browserTarget, browser("browser")},
+		{"both", browserTarget, browser("both")},
+		{"both", target, paseo("both")},
+		{"mac", target, paseo("mac")},
+		{"mac", browserTarget, paseo("mac")}, // not a receiver of browser targets
+	} {
+		_, err := e.svc.Login(e.ctx, a, LoginIn{Alias: "example.com", Receiver: tc.rcv, Target: tc.tgt})
+		if toolCode(err) != errReceiverOffline || err.Error() != tc.want {
+			t.Errorf("%s on %s: %v", tc.rcv, tc.tgt, err)
+		}
+	}
+}

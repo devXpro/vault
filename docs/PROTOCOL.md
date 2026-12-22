@@ -575,7 +575,7 @@ that phone, after one Face ID, into the form's own fields, and only beside the e
 |---|---|
 | `invalid` | `The arguments are not valid: <what>.` (only shape: e.g. `give exactly one of alias and site`) |
 | `receiver_unknown` | `No receiver named “<receiver>”. Call vault_aliases to see the receivers.` |
-| `receiver_offline` | `Receiver “<receiver>” is offline. Ask the owner to start it, then try again.` |
+| `receiver_offline` | `Receiver “<receiver>” is offline. Ask the owner to start it, then try again.` On a `browser:` target of a receiver that declared the backend `browser` (the browser module, which polls only while the person's browser session runs, §8.10): `Receiver “<receiver>” is starting, or its browser session is not running. Start the browser session (browser_start) or try again in a few seconds.` |
 | `target_invalid` | `That target is not one receiver “<receiver>” can use. For Paseo, get the target from the Paseo tool vault_target; for the browser module, pass the receiver and the target that browser_login returns.` |
 | `busy` | `Another login is already waiting on this tab or receiver. Wait for it with vault_wait first.` |
 | `rate_limited` | `Too many login requests. Wait a few minutes and try again.` (`vault_login`); `The owner's phone already got the most approval requests the Family Hub sends in 10 minutes. Try again in <n> min.` (`vault_login`, the confirmation budget, §6.4); `Too many vault_wait calls at once. Wait for the ones already running.` (`vault_wait`, §6.3) |
@@ -1025,7 +1025,9 @@ itself, with the backend `browser` (targets `browser:<session>/<tab>`).
   approval) are those of every receiver.
 - **For the assistant** the browser module's targets come from its `browser_login` (§6.2), and on a `browser:` target
   `vault_wait` says that a page asking for a code, or one that moved on after the login, stays open in the person's
-  browser session, to go on there (§6.3).
+  browser session, to go on there (§6.3). The module polls only while the person's browser session runs, so
+  `vault_login` on a `browser:` target while it does not poll answers `receiver_offline` with a sentence of its own:
+  start the session (`browser_start`) or try again in a few seconds (§6.6).
 - **A copy of the sealed state** made with the key that seals it is the receiver itself: the same keys, capability and
   instance id. Whoever holds the module's volume and its KEK can make one: the hub's deployer, which made the KEK and
   runs the volume, the server's root, and anyone with a backup that holds the volume and the deployer's secrets. The

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 	"unicode/utf8"
+
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // The sentences of the MCP tools (PROTOCOL §6). They never depend on whether an alias or a site that the receiver does
@@ -96,7 +98,12 @@ func toolErr(code string, args ...any) *ToolError {
 	case errReceiverUnknown:
 		t = fmt.Sprintf("No receiver named “%s”. Call vault_aliases to see the receivers.", args...)
 	case errReceiverOffline:
-		t = fmt.Sprintf("Receiver “%s” is offline. Ask the owner to start it, then try again.", args...)
+		t = fmt.Sprintf("Receiver “%s” is offline. Ask the owner to start it, then try again.", args[0])
+		if len(args) > 1 && args[1] == wire.BackendBrowser {
+			// The browser module's receiver polls only while the person's browser session runs (PROTOCOL §8.10).
+			t = fmt.Sprintf("Receiver “%s” is starting, or its browser session is not running. Start the browser "+
+				"session (browser_start) or try again in a few seconds.", args[0])
+		}
 	case errTargetInvalid:
 		t = fmt.Sprintf("That target is not one receiver “%s” can use. For Paseo, get the target from the Paseo tool "+
 			"vault_target; for the browser module, pass the receiver and the target that browser_login returns.", args...)
