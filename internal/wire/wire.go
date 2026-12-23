@@ -252,7 +252,8 @@ type PairWaitAnswer struct {
 }
 
 // PairCodeSyntax is a pairing code as sent: the 16 base32 characters of the identity key's fingerprint
-// (confirm.Fingerprint) without spaces. People may type it with spaces, dashes or in lower case: NormCode first.
+// (confirm.Fingerprint) without spaces. People may type it with spaces, dashes, in lower case or with 0 and 1 for O
+// and I: NormCode first.
 var PairCodeSyntax = regexp.MustCompile(`^[A-Z2-7]{16}$`)
 
 // TabSyntax is Report.Tab's syntax.
@@ -363,9 +364,10 @@ func VerifyBody(pub []byte, op string, b Body) error {
 // PairCode is the pairing code of an identity key (65-byte point): its confirm.Fingerprint without spaces.
 func PairCode(fingerprint string) string { return strings.ReplaceAll(fingerprint, " ", "") }
 
-// NormCode normalises a code a person typed or scanned: spaces and dashes dropped, upper case. The result may still
-// fail PairCodeSyntax.
+// NormCode normalises a code a person typed or scanned: spaces and dashes dropped, upper case, and the digits 0 and 1
+// read as the letters O and I. A code is base32 (A-Z, 2-7), which has neither digit, and a person easily types one
+// for the letter; a generated code never changes. The result may still fail PairCodeSyntax.
 func NormCode(s string) string {
 	s = strings.NewReplacer(" ", "", "-", "", "\t", "", "\n", "", "\r", "").Replace(s)
-	return strings.ToUpper(s)
+	return strings.NewReplacer("0", "O", "1", "I").Replace(strings.ToUpper(s))
 }

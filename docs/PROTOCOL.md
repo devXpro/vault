@@ -106,7 +106,7 @@ vault/
 | Receiver name | `^[a-z][a-z0-9-]{0,31}$`, unique among the person's receivers that are not revoked. vault makes it at pairing from the receiver's suggestion (the computer's name), with `-2`, `-3`… when taken (§8.3); nobody types it. |
 | Alias | `^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$`, unique per person, never `recent` (reserved). |
 | Request code | 4 decimal digits, unique among the person's open requests. Not a secret: a match check for the person. |
-| Pairing code | The receiver's identity key's fingerprint without spaces: 16 characters of RFC 4648 base32 (`A`–`Z`, `2`–`7`), 80 bits (`wire.PairCode`, `wire.PairCodeSyntax`). The receiver shows it `XXXX XXXX XXXX XXXX` and as a QR code of the 16 characters. Not a secret: it names a public key. Input is normalised (`wire.NormCode`): spaces, dashes and line breaks removed, upper case. |
+| Pairing code | The receiver's identity key's fingerprint without spaces: 16 characters of RFC 4648 base32 (`A`–`Z`, `2`–`7`), 80 bits (`wire.PairCode`, `wire.PairCodeSyntax`). The receiver shows it `XXXX XXXX XXXX XXXX` and as a QR code of the 16 characters. Not a secret: it names a public key. Input is normalised (`wire.NormCode`): spaces, dashes and line breaks removed, upper case, the digits `0` and `1` read as `O` and `I` (base32 has neither digit, so a generated code never changes). |
 | Capability | 32 random bytes, base64url without padding (43 characters). vault stores only its SHA-256. |
 | Re-pair ticket | 32 random bytes, base64url (43 characters). vault stores only its SHA-256. |
 | Target | `^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._:/-]{1,200}$`. Opaque to vault. Paseo: `paseo:<agentId>/<browserId>` (§10). |

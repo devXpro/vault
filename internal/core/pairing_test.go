@@ -419,7 +419,7 @@ func TestPairForm(t *testing.T) {
 	r := e.newReceiver()
 	code := r.start("mac", wire.ModeKeychain)
 
-	for _, typed := range []string{"", "ABCD", code + "A", strings.Replace(code, code[:1], "1", 1), "ABCD EFGH IJKL MNO!"} {
+	for _, typed := range []string{"", "ABCD", code + "A", strings.Replace(code, code[:1], "8", 1), "ABCD EFGH IJKL MNO!"} {
 		_, err := e.submitPair(a, typed)
 		var ref *Refusal
 		if !asRefusal(err, &ref) || ref.Code != "invalid" || ref.Field != "code" || ref.Message != tr("en", "ref.pair_invalid") {
@@ -708,5 +708,29 @@ func TestPairWaitMemory(t *testing.T) {
 	}
 	if said(code) {
 		t.Fatal("the last answer outlives pairSaidKeep")
+	}
+}
+
+// TestPairDigitsForLetters: a code typed with 0 and 1 for its O and I pairs the receiver, as the code itself does.
+func TestPairDigitsForLetters(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	r := e.newReceiver()
+	for i := 0; !strings.ContainsAny(wire.PairCode(r.fingerprint()), "OI"); i++ {
+		if i == 200 {
+			t.Fatal("no key with an O or an I in its code")
+		}
+		r = e.newReceiver()
+	}
+	code := r.start("mac", wire.ModeKeychain)
+	typed := spaced(strings.NewReplacer("O", "0", "I", "1").Replace(code))
+	if typed == spaced(code) {
+		t.Fatalf("%q has no digit for a letter", typed)
+	}
+	if _, err := e.submitPair(a, typed); err != nil {
+		t.Fatalf("the form pair with %q: %v", typed, err)
+	}
+	if st := e.state(a); len(st.Receivers) != 1 || st.Receivers[0].Pair == nil || st.Receivers[0].Pair.Code != code {
+		t.Fatalf("receivers %+v", st.Receivers)
 	}
 }

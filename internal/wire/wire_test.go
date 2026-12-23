@@ -81,3 +81,22 @@ func TestJSONShapes(t *testing.T) {
 		}
 	}
 }
+
+// TestNormCode: spaces, dashes and case are dropped, and 0 and 1 read as O and I, so a code typed with digits for
+// the letters matches; a code as generated (base32, no 0 or 1) stays the same.
+func TestNormCode(t *testing.T) {
+	for _, tc := range []struct{ typed, norm string }{
+		{"YWKM KTLR HZN7 PWC2", "YWKMKTLRHZN7PWC2"},
+		{"ywkm-ktlr\thzn7\npwc2", "YWKMKTLRHZN7PWC2"},
+		{"BO0K IL1T 2345 67AZ", "BOOKILIT234567AZ"},
+		{"b00k-i11t 2345 67az", "BOOKIIIT234567AZ"},
+	} {
+		got := wire.NormCode(tc.typed)
+		if got != tc.norm || !wire.PairCodeSyntax.MatchString(got) {
+			t.Errorf("NormCode(%q) = %q, want %q", tc.typed, got, tc.norm)
+		}
+	}
+	if got := wire.NormCode("ABCD 8 9"); got != "ABCD89" || wire.PairCodeSyntax.MatchString(got) {
+		t.Errorf("8 and 9 are not letters: %q", got)
+	}
+}
