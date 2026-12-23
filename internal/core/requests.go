@@ -311,7 +311,7 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 		Exp: expires.Unix() + int64(envelopeLife/time.Second)})
 	lang := st.language()
 	lines := []string{cut(tr(lang, "confirm.site", rec.Origins[0]), contract.ConfirmMaxLine),
-		tr(lang, "confirm.receiver", receiverLabel(lang, rc, ""))}
+		cut(tr(lang, "confirm.receiver", st.receiverLabel(lang, rc, "")), contract.ConfirmMaxLine)}
 	if r.Label != "" {
 		lines = append(lines, cut(tr(lang, "confirm.agent", r.Label), contract.ConfirmMaxLine))
 	}

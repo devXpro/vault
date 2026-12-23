@@ -374,6 +374,9 @@ Sections, in order, each only when it has a row:
    The screen names a receiver by the name it paired with, except a sealed receiver of the browser backend (one per
    person, paired with a slug such as `browser`): on the tab, its page and their questions it reads `Browser
    (<person>)` in the person's language, the person being the identity's display name (`Browser` without one).
+   Mode and backends are the receiver's own claim at `pair_start`, so its name follows (`Browser (<person>) ·
+   browser-2`) when it is not `browser` or when the person has more than one such receiver not revoked; the same
+   label names it in the activity and in a login confirmation's `Through:` line.
 3. **Logins** (id `logins`, `preview` 4): one row per record, the last used first, then the ones never used, the last
    added first. Lead a monogram: the alias's first letter, upper-cased, keyed on the registrable domain of the first
    origin (two logins of one site share its colour). Title the alias; subtitle `place · hint`, where place is the first

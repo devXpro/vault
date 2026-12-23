@@ -455,3 +455,24 @@ func TestBrowserReceiverStopped(t *testing.T) {
 		}
 	}
 }
+
+// TestRogueBrowserConfirmation (SR3-module L5): a second receiver that pairs as the browser module's gets a name of
+// its own (browser-2), and its login confirmation shows it: «Through: Browser · browser-2».
+func TestRogueBrowserConfirmation(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	e.sealedReceiver(a).poll()
+	rogue := e.sealedReceiver(a)
+	rogue.poll()
+	if rc := e.state(a).receiver(rogue.rcv); rc == nil || rc.Name != "browser-2" {
+		t.Fatalf("rogue %+v", rc)
+	}
+	e.addRecord(a, "https://example.com", "example.com", "u", "p")
+	rogue.poll()
+	id, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "browser-2", Target: browserTarget})
+	rogue.answer(rogue.poll()) // the probe
+	rogue.answer(rogue.poll()) // the round's key
+	if item := e.item(confirmID(id)); len(item.Lines) < 2 || item.Lines[1] != "Through: Browser · browser-2" {
+		t.Fatalf("confirmation lines %q", item.Lines)
+	}
+}

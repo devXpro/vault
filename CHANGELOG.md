@@ -49,7 +49,9 @@ so updating keeps every connection.
 - **The browser module's receiver has a readable name.** A sealed receiver of the browser backend pairs with a slug
   (`browser`); the tab, its page, the re-pair row and the activity now show it as **Browser (<person>)** in the
   person's language (Браузер, Przeglądarka), with the display name the hub sends in the identity. Other receivers
-  keep their names. A login confirmation reads `Through: Browser` for it (it goes to that person).
+  keep their names. A login confirmation reads `Through: Browser` for it (it goes to that person). A look-alike
+  shows its name too (`Browser (<person>) · browser-2`): when its name is not `browser`, or when the person has two
+  such receivers (SR3-module L5).
 - **A call without `Accept-Language` keeps the person's language.** A tab or form call that sends none speaks the
   language the person last read the screen in and leaves it saved, instead of turning it (and the confirmations
   written later) to English.

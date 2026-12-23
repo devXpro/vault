@@ -121,7 +121,7 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 			urgent = true
 			repairs.Rows = append(repairs.Rows, contract.TabRow{ID: "repair:" + rc.ID,
 				Lead:     &contract.TabLead{Symbol: receiverIcon(&rc), Tone: contract.ToneWarning},
-				Title:    tr(lang, "tab.repair_title", receiverLabel(lang, &rc, st.name)),
+				Title:    tr(lang, "tab.repair_title", st.receiverLabel(lang, &rc, st.name)),
 				Subtitle: tr(lang, "tab.repair_sub", rc.Repair.Code)})
 		}
 	}
@@ -174,12 +174,12 @@ func (s *Service) receiversSection(st *State, now time.Time, lang string) contra
 			continue // the phone asks the person to pair it: it shows once approved
 		case rc.Revoked == 0:
 			live++
-			row := contract.TabRow{ID: rc.ID, Title: receiverLabel(lang, rc, st.name), Page: true,
+			row := contract.TabRow{ID: rc.ID, Title: st.receiverLabel(lang, rc, st.name), Page: true,
 				Lead: &contract.TabLead{Symbol: receiverIcon(rc)}}
 			row.Subtitle, row.Badge = s.receiverState(rc, now, lang)
 			sec.Rows = append(sec.Rows, row)
 		case rc.Why == whyTripwire && t-rc.Revoked < int64(tripwireShown/time.Second):
-			sec.Rows = append(sec.Rows, contract.TabRow{ID: rc.ID, Title: receiverLabel(lang, rc, st.name),
+			sec.Rows = append(sec.Rows, contract.TabRow{ID: rc.ID, Title: st.receiverLabel(lang, rc, st.name),
 				Subtitle: tr(lang, "tab.tripwire"),
 				Lead:     &contract.TabLead{Symbol: receiverIcon(rc), Tone: contract.ToneDanger},
 				Badge:    &contract.TabBadge{Text: tr(lang, "tab.revoked"), Tone: contract.ToneDanger}})
@@ -266,17 +266,43 @@ func receiverIcon(rc *Receiver) string {
 	return "laptop"
 }
 
+// browserReceiverName is the name the browser module pairs its receiver with; a second one gets a suffix
+// (freeName), e.g. "browser-2".
+const browserReceiverName = "browser"
+
+// sealedBrowser reports whether rc is a sealed receiver of the browser backend, the browser module's.
+func (rc *Receiver) sealedBrowser() bool {
+	return rc.Mode == wire.ModeSealed && slices.Contains(rc.Backends, wire.BackendBrowser)
+}
+
 // receiverLabel is how the screen names a receiver. A sealed receiver of the browser module is one per person and
 // pairs with a slug ("browser"), so it reads "Browser (<person>)", or "Browser" without the person's name; every
-// other receiver keeps the name it paired with.
-func receiverLabel(lang string, rc *Receiver, personName string) string {
-	if rc.Mode != wire.ModeSealed || !slices.Contains(rc.Backends, wire.BackendBrowser) {
+// other receiver keeps the name it paired with. Mode and backends are the receiver's own claim at pair_start, so a
+// receiver the person was tricked into pairing could claim them too: its name follows the label ("Browser (Alice) ·
+// browser-2") when it is not the canonical one, or when the person has more than one such receiver.
+func (st *State) receiverLabel(lang string, rc *Receiver, personName string) string {
+	if !rc.sealedBrowser() {
 		return rc.Name
 	}
-	if personName == "" {
-		return tr(lang, "receiver.browser")
+	label := tr(lang, "receiver.browser")
+	if personName != "" {
+		label = tr(lang, "receiver.browser_of", cut(personName, contract.TabMaxPersonName))
 	}
-	return tr(lang, "receiver.browser_of", cut(personName, contract.TabMaxPersonName))
+	if rc.Name != browserReceiverName || st.sealedBrowsers() > 1 {
+		label = joinDot(label, rc.Name)
+	}
+	return label
+}
+
+// sealedBrowsers counts the person's receivers that claim to be the browser module's and are not revoked.
+func (st *State) sealedBrowsers() int {
+	n := 0
+	for i := range st.Receivers {
+		if rc := &st.Receivers[i]; rc.Revoked == 0 && rc.sealedBrowser() {
+			n++
+		}
+	}
+	return n
 }
 
 // statusLeads is the symbol and tone of each status word of the activity: done in green, what needs the person or
@@ -442,7 +468,7 @@ func (st *State) activitySection(now time.Time, lang string) contract.TabSection
 		}
 		rcName := ""
 		if rc := st.receiver(r.Receiver); rc != nil && live > 1 {
-			rcName = receiverLabel(lang, rc, st.name)
+			rcName = st.receiverLabel(lang, rc, st.name)
 		}
 		lead, ok := statusLeads[r.word()]
 		if !ok {

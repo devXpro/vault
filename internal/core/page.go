@@ -83,7 +83,7 @@ func (st *State) loginPage(rec *Record, now time.Time, lang string) contract.Tab
 // receiverPage is a live receiver's page: its state, when it was connected, what it works through and its last
 // login; Forget login choices, and Disconnect at the bottom. No key fingerprint: the confirmations carry it.
 func (s *Service) receiverPage(st *State, rc *Receiver, now time.Time, lang string) contract.TabPage {
-	label := receiverLabel(lang, rc, st.name)
+	label := st.receiverLabel(lang, rc, st.name)
 	p := contract.TabPage{Version: contract.TabDocumentVersion, Title: label,
 		Lead: &contract.TabLead{Symbol: receiverIcon(rc)}}
 	p.Subtitle, p.Badge = s.receiverState(rc, now, lang)

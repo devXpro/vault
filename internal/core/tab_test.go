@@ -430,8 +430,14 @@ func TestReceiverLabel(t *testing.T) {
 		{"ru", &Receiver{Name: "server", Mode: wire.ModeMemory, Backends: []string{wire.BackendBrowser}}, "Alice",
 			"server"},
 		{"ru", &Receiver{Name: "box", Mode: wire.ModeSealed, Backends: []string{wire.BackendPaseo}}, "Alice", "box"},
+		// Not the canonical name: the name follows, so a look-alike stands out.
+		{"ru", &Receiver{Name: "browser-2", Mode: wire.ModeSealed, Backends: []string{wire.BackendBrowser}}, "Alice",
+			"Браузер (Alice) · browser-2"},
+		{"en", &Receiver{Name: "evil", Mode: wire.ModeSealed, Backends: []string{wire.BackendBrowser}}, "",
+			"Browser · evil"},
 	} {
-		if got := receiverLabel(tc.lang, tc.rc, tc.name); got != tc.want {
+		st := &State{Receivers: []Receiver{*tc.rc}}
+		if got := st.receiverLabel(tc.lang, &st.Receivers[0], tc.name); got != tc.want {
 			t.Errorf("%s %+v %q: %q, want %q", tc.lang, tc.rc, tc.name, got, tc.want)
 		}
 	}
@@ -468,5 +474,43 @@ func TestBrowserReceiverOnTheScreen(t *testing.T) {
 	st.Receivers[1].Repair = &Repair{State: repairPending, Code: "1234", Pub: "x"}
 	if r := rowsOf(e.svc.document(st, now, "en"), secRepairs); len(r) != 1 || r[0].Title != "Browser (Alice) restarted" {
 		t.Fatalf("re-pair %+v", r)
+	}
+}
+
+// TestTwoBrowserReceivers (SR3-module L5): with two receivers that claim to be the browser module's, every place that
+// names them shows their names too, even the canonical one, so a rogue receiver the person was tricked into pairing
+// never reads exactly like the module's; a revoked one does not count.
+func TestTwoBrowserReceivers(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	st.name = "Alice"
+	st.Receivers = append(st.Receivers,
+		Receiver{ID: "rcv_b", Name: "browser", Mode: wire.ModeSealed, Trusted: true,
+			Backends: []string{wire.BackendBrowser}, Created: now.Unix() - 120, Seen: now.Unix()},
+		Receiver{ID: "rcv_x", Name: "browser-2", Mode: wire.ModeSealed, Trusted: true,
+			Backends: []string{wire.BackendBrowser}, Created: now.Unix() - 60, Seen: now.Unix()})
+	st.Requests = []Request{{ID: "req_x", Alias: "mail", Record: "rec_mail", Receiver: "rcv_x", Client: "claude",
+		State: statusDone, Created: now.Unix() - 30}}
+	doc := e.svc.document(st, now, "ru")
+	r := rowsOf(doc, secReceivers)
+	if len(r) != 4 || r[1].Title != "Браузер (Alice) · browser" || r[2].Title != "Браузер (Alice) · browser-2" {
+		t.Fatalf("connections %+v", r)
+	}
+	if a := rowsOf(doc, secRequests); len(a) != 1 || a[0].Subtitle != "вход выполнен · Claude · Браузер (Alice) · browser-2" {
+		t.Fatalf("activity %+v", a)
+	}
+	p := e.svc.receiverPage(st, &st.Receivers[2], now, "ru")
+	if p.Title != "Браузер (Alice) · browser-2" || !strings.Contains(p.Actions[1].Confirm, "Браузер (Alice) · browser-2") {
+		t.Fatalf("page %+v", p)
+	}
+	if got := st.receiverLabel("ru", &st.Receivers[1], ""); got != "Браузер · browser" {
+		t.Fatalf("confirmation label %q", got)
+	}
+
+	// The second one revoked: the canonical one reads alone again.
+	st.Receivers[2].Revoked = now.Unix()
+	if got := st.receiverLabel("ru", &st.Receivers[1], "Alice"); got != "Браузер (Alice)" {
+		t.Fatalf("after the revoke %q", got)
 	}
 }
