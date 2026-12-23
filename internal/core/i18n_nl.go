@@ -141,4 +141,7 @@ var textsNL = map[string]string{
 
 	"ref.site_needs_login": "Vul gebruikersnaam en wachtwoord in om de site te wijzigen.",
 	"ref.name_needs_login": "Vul ook gebruikersnaam en wachtwoord in om de korte naam te bewaren.",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

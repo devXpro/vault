@@ -141,4 +141,7 @@ var textsTR = map[string]string{
 
 	"ref.site_needs_login": "Siteyi değiştirmek için kullanıcı adını ve parolayı girin.",
 	"ref.name_needs_login": "Kısa adı kaydetmek için kullanıcı adını ve parolayı da girin.",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

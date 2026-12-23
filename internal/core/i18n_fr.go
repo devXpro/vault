@@ -141,4 +141,7 @@ var textsFR = map[string]string{
 
 	"ref.site_needs_login": "Pour changer de site, saisissez le nom d’utilisateur et le mot de passe.",
 	"ref.name_needs_login": "Pour enregistrer le nom court, saisissez aussi le nom d’utilisateur et le mot de passe.",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

@@ -143,4 +143,7 @@ var textsEN = map[string]string{
 
 	"ref.site_needs_login": "To change the site, enter the username and password.",
 	"ref.name_needs_login": "To save the short name, enter the username and password too.",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

@@ -141,4 +141,7 @@ var textsIT = map[string]string{
 
 	"ref.site_needs_login": "Per cambiare sito, inserisci nome utente e password.",
 	"ref.name_needs_login": "Per salvare il nome breve, inserisci anche nome utente e password.",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

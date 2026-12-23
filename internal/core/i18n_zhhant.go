@@ -141,4 +141,7 @@ var textsZHHant = map[string]string{
 
 	"ref.site_needs_login": "要更換網站，請輸入使用者名稱和密碼。",
 	"ref.name_needs_login": "要儲存簡稱，還需輸入使用者名稱和密碼。",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

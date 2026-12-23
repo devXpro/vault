@@ -24,6 +24,7 @@ type State struct {
 	Lang string `json:"lang,omitempty"`
 
 	acc, person string // whose state it is (not stored)
+	name        string // the person's display name when the hub sent one with the request (not stored)
 }
 
 // Record is one login: metadata vault reads, and a bundle sealed to the person's phone that it cannot open.

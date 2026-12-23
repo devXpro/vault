@@ -151,9 +151,11 @@ func (s *server) result(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// withLanguage is the request's context with the language the hub sent in Accept-Language.
+// withLanguage is the request's context with the language the hub sent in Accept-Language and the person's display
+// name from the identity (a receiver of the person's own, such as the browser module's, is shown with it).
 func withLanguage(r *http.Request) context.Context {
-	return core.WithLanguage(r.Context(), r.Header.Get("Accept-Language"))
+	c, _ := contract.ClaimsFromContext(r.Context())
+	return core.WithPersonName(core.WithLanguage(r.Context(), r.Header.Get("Accept-Language")), c.Name)
 }
 
 func (s *server) tab(w http.ResponseWriter, r *http.Request) {

@@ -46,6 +46,10 @@ so updating keeps every connection.
   activity's offline word is **didn't answer**, and the pairing refusals no longer speak of a computer. In all 14
   languages. The Paseo plugin's pairing screen names **New connection** (en, ru, uk).
 - **The re-pair row's icon** is the receiver's own (the Connections row's), no longer always a laptop.
+- **The browser module's receiver has a readable name.** A sealed receiver of the browser backend pairs with a slug
+  (`browser`); the tab, its page, the re-pair row and the activity now show it as **Browser (<person>)** in the
+  person's language (Браузер, Przeglądarka), with the display name the hub sends in the identity. Other receivers
+  keep their names.
 - **A code typed with 0 and 1 for O and I pairs.** The pair form reads the digits 0 and 1 as the letters O and I
   (the code is base32, which has neither digit), as it already ignores spaces, dashes and case. Codes as shown never
   change.

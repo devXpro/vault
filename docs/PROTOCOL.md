@@ -371,6 +371,9 @@ Sections, in order, each only when it has a row:
    (danger) for 7 days, subtitle `Two copies used it. Connect it again if this was you.` The section always ends with
    the row `pair`: lead `link` in tone accent, title `New connection`, subtitle `Assistants log in to sites through
    it` only while no computer is connected, `tap` `pair` and the action `pair` (icon `link`, form `pair`).
+   The screen names a receiver by the name it paired with, except a sealed receiver of the browser backend (one per
+   person, paired with a slug such as `browser`): on the tab, its page and their questions it reads `Browser
+   (<person>)` in the person's language, the person being the identity's display name (`Browser` without one).
 3. **Logins** (id `logins`, `preview` 4): one row per record, the last used first, then the ones never used, the last
    added first. Lead a monogram: the alias's first letter, upper-cased, keyed on the registrable domain of the first
    origin (two logins of one site share its colour). Title the alias; subtitle `place · hint`, where place is the first

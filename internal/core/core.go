@@ -146,7 +146,7 @@ func stateWhere(person string) string { return "person/" + person }
 func (s *Service) load(ctx context.Context, acc, person string, create bool) (store.Doc, State, error) {
 	doc, err := s.store.Get(ctx, acc, person)
 	if errors.Is(err, store.ErrNotFound) {
-		return store.Doc{Acc: acc, Person: person}, State{acc: acc, person: person}, nil
+		return store.Doc{Acc: acc, Person: person}, State{acc: acc, person: person, name: personNameOf(ctx)}, nil
 	}
 	if err != nil {
 		return doc, State{}, err
@@ -165,7 +165,7 @@ func (s *Service) load(ctx context.Context, acc, person string, create bool) (st
 	if err != nil {
 		return doc, State{}, fmt.Errorf("core: a person's state does not parse: %w", err)
 	}
-	st.acc, st.person = acc, person
+	st.acc, st.person, st.name = acc, person, personNameOf(ctx)
 	return doc, st, nil
 }
 

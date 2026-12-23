@@ -141,4 +141,7 @@ var textsDE = map[string]string{
 
 	"ref.site_needs_login": "Um die Website zu ändern, gib Benutzername und Passwort ein.",
 	"ref.name_needs_login": "Um den Kurznamen zu speichern, gib auch Benutzername und Passwort ein.",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

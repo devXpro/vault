@@ -141,4 +141,7 @@ var textsAR = map[string]string{
 
 	"ref.site_needs_login": "لتغيير الموقع، أدخل اسم المستخدم وكلمة المرور.",
 	"ref.name_needs_login": "لحفظ الاسم القصير، أدخل أيضًا اسم المستخدم وكلمة المرور.",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

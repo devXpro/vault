@@ -141,4 +141,7 @@ var textsPTBR = map[string]string{
 
 	"ref.site_needs_login": "Para trocar o site, digite o nome de usuário e a senha.",
 	"ref.name_needs_login": "Para salvar o nome curto, digite também o nome de usuário e a senha.",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

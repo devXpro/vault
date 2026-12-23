@@ -141,4 +141,7 @@ var textsPL = map[string]string{
 
 	"ref.site_needs_login": "Aby zmienić stronę, wpisz nazwę użytkownika i hasło.",
 	"ref.name_needs_login": "Aby zapisać krótką nazwę, wpisz też nazwę użytkownika i hasło.",
+
+	"receiver.browser":    "Przeglądarka",
+	"receiver.browser_of": "Przeglądarka (%s)",
 }

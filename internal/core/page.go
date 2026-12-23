@@ -83,7 +83,8 @@ func (st *State) loginPage(rec *Record, now time.Time, lang string) contract.Tab
 // receiverPage is a live receiver's page: its state, when it was connected, what it works through and its last
 // login; Forget login choices, and Disconnect at the bottom. No key fingerprint: the confirmations carry it.
 func (s *Service) receiverPage(st *State, rc *Receiver, now time.Time, lang string) contract.TabPage {
-	p := contract.TabPage{Version: contract.TabDocumentVersion, Title: rc.Name,
+	label := receiverLabel(lang, rc, st.name)
+	p := contract.TabPage{Version: contract.TabDocumentVersion, Title: label,
 		Lead: &contract.TabLead{Symbol: receiverIcon(rc)}}
 	p.Subtitle, p.Badge = s.receiverState(rc, now, lang)
 	facts := []contract.TabFact{{Label: tr(lang, "page.connected"), Value: date(now, rc.Created, lang)}}
@@ -100,9 +101,9 @@ func (s *Service) receiverPage(st *State, rc *Receiver, now time.Time, lang stri
 	}
 	p.Blocks = []contract.TabBlock{{Type: contract.BlockFacts, Facts: facts}}
 	p.Actions = []contract.TabAction{
-		{ID: actForget, Title: tr(lang, "act.forget"), Icon: iconForget, Confirm: tr(lang, "tab.forget_q", rc.Name)},
+		{ID: actForget, Title: tr(lang, "act.forget"), Icon: iconForget, Confirm: tr(lang, "tab.forget_q", label)},
 		{ID: actRevoke, Title: tr(lang, "act.revoke"), Icon: iconRevoke, Style: contract.ActionDestructive,
-			Confirm: tr(lang, "tab.revoke_q", rc.Name)}}
+			Confirm: tr(lang, "tab.revoke_q", label)}}
 	return p
 }
 

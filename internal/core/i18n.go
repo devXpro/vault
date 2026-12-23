@@ -60,6 +60,20 @@ func languageOf(ctx context.Context) string {
 	return "en"
 }
 
+type nameKey struct{}
+
+// WithPersonName is ctx with the display name of the person whose screen it is (the identity's name): the screen
+// names a receiver of the person's own with it (receiverLabel).
+func WithPersonName(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, nameKey{}, name)
+}
+
+// personNameOf is the person's display name on ctx; "" when there is none.
+func personNameOf(ctx context.Context) string {
+	n, _ := ctx.Value(nameKey{}).(string)
+	return n
+}
+
 // tr is the text of key in lang, formatted with args; English when lang has no such key.
 func tr(lang, key string, args ...any) string {
 	t, ok := catalog[lang][key]

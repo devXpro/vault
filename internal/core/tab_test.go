@@ -410,3 +410,63 @@ func TestPages(t *testing.T) {
 		t.Fatalf("a disconnected computer's page: %v", err)
 	}
 }
+
+// TestReceiverLabel: a sealed receiver of the browser module reads "Browser (<person>)" in the person's language, or
+// "Browser" with no name; every other receiver keeps its own name.
+func TestReceiverLabel(t *testing.T) {
+	browser := &Receiver{Name: "browser", Mode: wire.ModeSealed, Backends: []string{wire.BackendBrowser}}
+	for _, tc := range []struct {
+		lang string
+		rc   *Receiver
+		name string
+		want string
+	}{
+		{"ru", browser, "Alice", "Браузер (Alice)"},
+		{"en", browser, "Alice", "Browser (Alice)"},
+		{"pl", browser, "Alice", "Przeglądarka (Alice)"},
+		{"en", browser, "", "Browser"},
+		{"ru", &Receiver{Name: "studio-mac", Mode: wire.ModeKeychain, Backends: []string{wire.BackendPaseo}}, "Alice",
+			"studio-mac"},
+		{"ru", &Receiver{Name: "server", Mode: wire.ModeMemory, Backends: []string{wire.BackendBrowser}}, "Alice",
+			"server"},
+		{"ru", &Receiver{Name: "box", Mode: wire.ModeSealed, Backends: []string{wire.BackendPaseo}}, "Alice", "box"},
+	} {
+		if got := receiverLabel(tc.lang, tc.rc, tc.name); got != tc.want {
+			t.Errorf("%s %+v %q: %q, want %q", tc.lang, tc.rc, tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestBrowserReceiverOnTheScreen: the person's name from the request reaches every place the tab names the browser
+// module's receiver: its Connections row, its page and the page's questions, the re-pair row and the activity.
+func TestBrowserReceiverOnTheScreen(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	if _, st, err := e.svc.load(WithPersonName(e.ctx, "Alice"), e.alice.Acc, e.alice.Sub, false); err != nil ||
+		st.name != "Alice" {
+		t.Fatalf("load: %q %v", st.name, err)
+	}
+	st := screenFixture(now)
+	st.name = "Alice"
+	st.Receivers = append(st.Receivers, Receiver{ID: "rcv_b", Name: "browser", Mode: wire.ModeSealed, Trusted: true,
+		Backends: []string{wire.BackendBrowser}, Created: now.Unix() - 60, Seen: now.Unix()})
+	st.Requests = []Request{{ID: "req_b", Alias: "mail", Record: "rec_mail", Receiver: "rcv_b", Client: "claude",
+		State: statusDone, Created: now.Unix() - 30}}
+	doc := e.svc.document(st, now, "ru")
+	if r := rowsOf(doc, secReceivers); len(r) != 3 || r[1].ID != "rcv_b" || r[1].Title != "Браузер (Alice)" ||
+		r[0].Title != "studio-mac" {
+		t.Fatalf("connections %+v", r)
+	}
+	if r := rowsOf(doc, secRequests); len(r) != 1 || r[0].Subtitle != "вход выполнен · Claude · Браузер (Alice)" {
+		t.Fatalf("activity %+v", r)
+	}
+	p := e.svc.receiverPage(st, &st.Receivers[1], now, "ru")
+	if p.Title != "Браузер (Alice)" || !strings.Contains(p.Actions[0].Confirm, "Браузер (Alice)") ||
+		!strings.Contains(p.Actions[1].Confirm, "Браузер (Alice)") {
+		t.Fatalf("page %+v", p)
+	}
+	st.Receivers[1].Repair = &Repair{State: repairPending, Code: "1234", Pub: "x"}
+	if r := rowsOf(e.svc.document(st, now, "en"), secRepairs); len(r) != 1 || r[0].Title != "Browser (Alice) restarted" {
+		t.Fatalf("re-pair %+v", r)
+	}
+}

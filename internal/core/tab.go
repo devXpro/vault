@@ -121,7 +121,7 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 			urgent = true
 			repairs.Rows = append(repairs.Rows, contract.TabRow{ID: "repair:" + rc.ID,
 				Lead:     &contract.TabLead{Symbol: receiverIcon(&rc), Tone: contract.ToneWarning},
-				Title:    tr(lang, "tab.repair_title", rc.Name),
+				Title:    tr(lang, "tab.repair_title", receiverLabel(lang, &rc, st.name)),
 				Subtitle: tr(lang, "tab.repair_sub", rc.Repair.Code)})
 		}
 	}
@@ -174,13 +174,15 @@ func (s *Service) receiversSection(st *State, now time.Time, lang string) contra
 			continue // the phone asks the person to pair it: it shows once approved
 		case rc.Revoked == 0:
 			live++
-			row := contract.TabRow{ID: rc.ID, Title: rc.Name, Page: true, Lead: &contract.TabLead{Symbol: receiverIcon(rc)}}
+			row := contract.TabRow{ID: rc.ID, Title: receiverLabel(lang, rc, st.name), Page: true,
+				Lead: &contract.TabLead{Symbol: receiverIcon(rc)}}
 			row.Subtitle, row.Badge = s.receiverState(rc, now, lang)
 			sec.Rows = append(sec.Rows, row)
 		case rc.Why == whyTripwire && t-rc.Revoked < int64(tripwireShown/time.Second):
-			sec.Rows = append(sec.Rows, contract.TabRow{ID: rc.ID, Title: rc.Name, Subtitle: tr(lang, "tab.tripwire"),
-				Lead:  &contract.TabLead{Symbol: receiverIcon(rc), Tone: contract.ToneDanger},
-				Badge: &contract.TabBadge{Text: tr(lang, "tab.revoked"), Tone: contract.ToneDanger}})
+			sec.Rows = append(sec.Rows, contract.TabRow{ID: rc.ID, Title: receiverLabel(lang, rc, st.name),
+				Subtitle: tr(lang, "tab.tripwire"),
+				Lead:     &contract.TabLead{Symbol: receiverIcon(rc), Tone: contract.ToneDanger},
+				Badge:    &contract.TabBadge{Text: tr(lang, "tab.revoked"), Tone: contract.ToneDanger}})
 		}
 	}
 	// The call to action: a tap opens the pair form; its accent lead draws the title in the accent colour.
@@ -262,6 +264,19 @@ func receiverIcon(rc *Receiver) string {
 		return "server"
 	}
 	return "laptop"
+}
+
+// receiverLabel is how the screen names a receiver. A sealed receiver of the browser module is one per person and
+// pairs with a slug ("browser"), so it reads "Browser (<person>)", or "Browser" without the person's name; every
+// other receiver keeps the name it paired with.
+func receiverLabel(lang string, rc *Receiver, personName string) string {
+	if rc.Mode != wire.ModeSealed || !slices.Contains(rc.Backends, wire.BackendBrowser) {
+		return rc.Name
+	}
+	if personName == "" {
+		return tr(lang, "receiver.browser")
+	}
+	return tr(lang, "receiver.browser_of", cut(personName, contract.TabMaxPersonName))
 }
 
 // statusLeads is the symbol and tone of each status word of the activity: done in green, what needs the person or
@@ -427,7 +442,7 @@ func (st *State) activitySection(now time.Time, lang string) contract.TabSection
 		}
 		rcName := ""
 		if rc := st.receiver(r.Receiver); rc != nil && live > 1 {
-			rcName = rc.Name
+			rcName = receiverLabel(lang, rc, st.name)
 		}
 		lead, ok := statusLeads[r.word()]
 		if !ok {

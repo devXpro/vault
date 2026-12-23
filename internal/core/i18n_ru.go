@@ -141,4 +141,7 @@ var textsRU = map[string]string{
 
 	"ref.site_needs_login": "Чтобы сменить сайт, введите имя пользователя и пароль.",
 	"ref.name_needs_login": "Чтобы сохранить короткое имя, введите также имя пользователя и пароль.",
+
+	"receiver.browser":    "Браузер",
+	"receiver.browser_of": "Браузер (%s)",
 }

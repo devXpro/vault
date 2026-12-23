@@ -141,4 +141,7 @@ var textsZHHans = map[string]string{
 
 	"ref.site_needs_login": "要更换网站，请输入用户名和密码。",
 	"ref.name_needs_login": "要保存简称，还需输入用户名和密码。",
+
+	"receiver.browser":    "Browser",
+	"receiver.browser_of": "Browser (%s)",
 }

@@ -141,4 +141,7 @@ var textsUK = map[string]string{
 
 	"ref.site_needs_login": "Щоб змінити сайт, введіть ім’я користувача й пароль.",
 	"ref.name_needs_login": "Щоб зберегти коротку назву, введіть також ім’я користувача й пароль.",
+
+	"receiver.browser":    "Браузер",
+	"receiver.browser_of": "Браузер (%s)",
 }
