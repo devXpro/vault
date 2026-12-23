@@ -47,17 +47,39 @@ func normalize(acceptLanguage string) string {
 type langKey struct{}
 
 // WithLanguage puts the language of an Accept-Language value on ctx: the screen, the forms and the confirmations
-// written under it speak that language.
+// written under it speak that language. An empty value puts none: the person's saved language holds (languageFor).
 func WithLanguage(ctx context.Context, acceptLanguage string) context.Context {
+	if strings.TrimSpace(acceptLanguage) == "" {
+		return ctx
+	}
 	return context.WithValue(ctx, langKey{}, normalize(acceptLanguage))
 }
 
-// languageOf is the language on ctx; English when there is none.
-func languageOf(ctx context.Context) string {
-	if l, ok := ctx.Value(langKey{}).(string); ok {
+// requestLanguage is the language on ctx, if the request sent one.
+func requestLanguage(ctx context.Context) (string, bool) {
+	l, ok := ctx.Value(langKey{}).(string)
+	return l, ok
+}
+
+// languageOr is the request's language, else the one saved in st (English when none is saved).
+func languageOr(ctx context.Context, st *State) string {
+	if l, ok := requestLanguage(ctx); ok {
 		return l
 	}
-	return "en"
+	return st.language()
+}
+
+// languageFor is the request's language, else the person's saved one: a call without Accept-Language keeps the
+// language the person reads the hub in instead of turning it to English.
+func (s *Service) languageFor(ctx context.Context, c Caller) string {
+	if l, ok := requestLanguage(ctx); ok {
+		return l
+	}
+	st, err := s.view(ctx, c.Acc, c.Sub)
+	if err != nil {
+		return "en"
+	}
+	return st.language()
 }
 
 type nameKey struct{}

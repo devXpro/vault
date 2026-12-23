@@ -173,3 +173,40 @@ func TestScreenSpeaksTheLanguage(t *testing.T) {
 		t.Fatalf("language %q after the screen was read in Ukrainian", e.state(a).Lang)
 	}
 }
+
+// TestNoLanguageKeepsTheSaved: a tab or form call without Accept-Language speaks the person's saved language and
+// leaves it as it is, instead of turning it to English.
+func TestNoLanguageKeepsTheSaved(t *testing.T) {
+	e := newEnv(t)
+	a := e.alice
+	e.ctx = WithLanguage(context.Background(), "ru")
+	e.addRecord(a, "https://login.example.com", "example.com", "u", "p")
+	if e.state(a).Lang != "ru" {
+		t.Fatalf("language %q", e.state(a).Lang)
+	}
+
+	none := WithLanguage(context.Background(), "")
+	if doc, err := e.svc.Tab(none, a); err != nil || doc.Title != textsRU["tab.title"] {
+		t.Fatalf("screen without a language: %q %v", doc.Title, err)
+	}
+	e.ctx = none
+	if res := e.addRecord(a, "https://mail.example.com", "mail", "u", "p"); res.Toast != textsRU["toast.added"] {
+		t.Fatalf("add without a language: %q", res.Toast)
+	}
+	var ref *Refusal
+	if _, err := e.submitPair(a, "ABCD"); !asRefusal(err, &ref) || ref.Message != textsRU["ref.pair_invalid"] {
+		t.Fatalf("pair refusal without a language: %v", err)
+	}
+	if _, err := e.svc.TabPage(none, a, secLogins, e.state(a).Records[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if e.state(a).Lang != "ru" {
+		t.Fatalf("a call without a language changed it to %q", e.state(a).Lang)
+	}
+
+	// With nothing saved yet, it is English.
+	b := Caller{Acc: a.Acc, Sub: "per_bob"}
+	if doc, err := e.svc.Tab(none, b); err != nil || doc.Title != "Vault" {
+		t.Fatalf("a new person's screen: %q %v", doc.Title, err)
+	}
+}

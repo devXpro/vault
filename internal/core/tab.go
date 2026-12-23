@@ -64,7 +64,7 @@ func (s *Service) Tab(ctx context.Context, c Caller) (contract.TabDocument, erro
 	if err != nil {
 		return contract.TabDocument{}, err
 	}
-	lang := languageOf(ctx)
+	lang := languageOr(ctx, &st)
 	if st.Lang != lang && !st.empty() {
 		// The confirmations written later, away from any request, speak the language the person reads the hub in.
 		_ = s.update(ctx, c.Acc, c.Sub, func(st *State, _ time.Time) error {
@@ -468,7 +468,7 @@ func (st *State) newestRequest() int64 {
 // now.
 func (s *Service) TabAction(ctx context.Context, c Caller, req contract.TabActionRequest) (contract.TabActionResult, error) {
 	var res contract.TabActionResult
-	lang := languageOf(ctx)
+	lang := s.languageFor(ctx, c)
 	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
 		st.Lang, res = lang, contract.TabActionResult{} // an update may run this again
 		toast, err := s.action(st, req, now, lang, &res.Confirm)

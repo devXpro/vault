@@ -18,7 +18,7 @@ func (s *Service) TabPage(ctx context.Context, c Caller, section, row string) (c
 	if err != nil {
 		return contract.TabPage{}, err
 	}
-	lang := languageOf(ctx)
+	lang := languageOr(ctx, &st)
 	now := s.now()
 	switch section {
 	case secLogins:

@@ -50,6 +50,9 @@ so updating keeps every connection.
   (`browser`); the tab, its page, the re-pair row and the activity now show it as **Browser (<person>)** in the
   person's language (Браузер, Przeglądarka), with the display name the hub sends in the identity. Other receivers
   keep their names. A login confirmation reads `Through: Browser` for it (it goes to that person).
+- **A call without `Accept-Language` keeps the person's language.** A tab or form call that sends none speaks the
+  language the person last read the screen in and leaves it saved, instead of turning it (and the confirmations
+  written later) to English.
 - **A code typed with 0 and 1 for O and I pairs.** The pair form reads the digits 0 and 1 as the letters O and I
   (the code is base32, which has neither digit), as it already ignores spaces, dashes and case. Codes as shown never
   change.

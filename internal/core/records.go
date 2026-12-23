@@ -162,7 +162,7 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 	if err != nil {
 		return contract.FormState{}, err
 	}
-	lang := languageOf(ctx)
+	lang := languageOr(ctx, &st)
 	rec, ref := st.opener(form, q)
 	if ref != nil {
 		return contract.FormState{}, localize(ref, lang)
@@ -264,7 +264,7 @@ func asciiLetter(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 
 // hub lets a form with fields sealed to the device be sent from the app only. The form pair binds a pairing (pairForm).
 func (s *Service) FormPost(ctx context.Context, c Caller, form string, req contract.FormRequest) (contract.TabActionResult, error) {
 	var res contract.TabActionResult
-	lang := languageOf(ctx)
+	lang := s.languageFor(ctx, c)
 	if form == formPair {
 		return s.pairForm(ctx, c, req, lang)
 	}
