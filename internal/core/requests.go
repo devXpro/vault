@@ -310,7 +310,8 @@ func (s *Service) confirmLogin(st *State, r *Request, rc *Receiver, pub string, 
 	ctxJSON, _ := json.Marshal(loginContext{V: 1, Req: r.ID, Rcv: rc.ID, Alias: rec.Alias, Target: r.Target,
 		Exp: expires.Unix() + int64(envelopeLife/time.Second)})
 	lang := st.language()
-	lines := []string{cut(tr(lang, "confirm.site", rec.Origins[0]), contract.ConfirmMaxLine), tr(lang, "confirm.receiver", rc.Name)}
+	lines := []string{cut(tr(lang, "confirm.site", rec.Origins[0]), contract.ConfirmMaxLine),
+		tr(lang, "confirm.receiver", receiverLabel(lang, rc, ""))}
 	if r.Label != "" {
 		lines = append(lines, cut(tr(lang, "confirm.agent", r.Label), contract.ConfirmMaxLine))
 	}

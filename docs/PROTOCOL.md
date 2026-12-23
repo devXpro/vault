@@ -627,8 +627,8 @@ A request ends at its own deadline (not at the next sweep) and is kept 24 h afte
    - `id` `vault:<request id>`; `kind` `confirm`; `requires` `device`; `created_at` now (vault's clock: the hub refuses
      an item more than 60 s ahead of its own, `invalid`, so the module's host keeps NTP time); `expires_at` now +
      2 min; `code` the request's code (4 digits);
-   - `title` `Log in to <alias>?`; `lines` `Site: <first origin>`, `Through: <name>`, `Agent: <label>` (when the
-     round-2 key carried a `label`, §8.6), `Login: <hint>` (when set),
+   - `title` `Log in to <alias>?`; `lines` `Site: <first origin>`, `Through: <name>` (`Through: Browser` for the
+     browser module's receiver), `Agent: <label>` (when the round-2 key carried a `label`, §8.6), `Login: <hint>` (when set),
      `Asked by: Claude|ChatGPT|an app|an assistant` (from the identity's client);
    - `bundle`: `form` the form that produced the record's bundle (`add` or `edit`); `value` the record's bundle, byte
      for byte as the form brought it (vault never opens or re-encodes a bundle, so whatever the phone put in it, its

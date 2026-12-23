@@ -170,6 +170,11 @@ func TestSealedRestart(t *testing.T) {
 	r.answer(r.poll()) // the probe
 	next := r.restarted()
 	next.answer(next.poll()) // the new process publishes the round's key
+	// The confirmation names the receiver by its label, without the person's name: it goes to that person.
+	if item := e.item(confirmID(id)); len(item.Lines) < 2 || item.Lines[1] != "Through: Browser" ||
+		item.Bundle.Receiver.Name != "browser" {
+		t.Fatalf("confirmation lines %q", item.Lines)
+	}
 	if err := e.svc.Result(e.ctx, a, e.phone.approve(e.item(confirmID(id)), e.clock.now())); err != nil {
 		t.Fatal(err)
 	}
