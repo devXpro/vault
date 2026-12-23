@@ -526,7 +526,7 @@ which it handed to the agent. `message` = the text content:
 | `wrong_site` | `The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.` |
 | `no_login_form` | `No login form was found, so nothing was filled. Open the site's login page itself (not a pop-up) in that tab and try again.` |
 | `target_gone` | `The tab is gone, or its target was not made in the last 30 minutes (for Paseo with vault_target, for the browser module with browser_login), so nothing was filled. Get the target again the same way and call vault_login with it.` |
-| `receiver_offline` | `The receiver did not answer, so nothing was filled. Ask the owner to check that it is running.` On a `browser:` target (the browser module polls only while the person's browser session runs, §8.10): `The browser's receiver stopped answering, so nothing was filled. Check browser_status: if the browser session ended, start it again (browser_start) and repeat the login (browser_login, then vault_login).` |
+| `receiver_offline` | `The receiver did not answer, so nothing was filled. Ask the owner to check that it is running.` On a `browser:` target (the browser module publishes a key only for a target of a browser session that runs, §8.10): `The browser's receiver stopped answering, so nothing was filled. Check browser_status: if the browser session ended, start it again (browser_start) and repeat the login (browser_login, then vault_login).` |
 | `no_device` | `No phone of the owner can approve logins. The owner needs the current Family Hub app on an iPhone with approvals on.` |
 | `failed` | `The login could not be completed (<code>). Nothing more was tried. Tell the owner.` |
 
@@ -581,7 +581,7 @@ that phone, after one Face ID, into the form's own fields, and only beside the e
 |---|---|
 | `invalid` | `The arguments are not valid: <what>.` (only shape: e.g. `give exactly one of alias and site`) |
 | `receiver_unknown` | `No receiver named “<receiver>”. Call vault_aliases to see the receivers.` |
-| `receiver_offline` | `Receiver “<receiver>” is offline. Ask the owner to start it, then try again.` On a `browser:` target of a receiver that declared the backend `browser` (the browser module, which polls only while the person's browser session runs, §8.10): `Receiver “<receiver>” is starting, or its browser session is not running. Start the browser session (browser_start) or try again in a few seconds.` |
+| `receiver_offline` | `Receiver “<receiver>” is offline. Ask the owner to start it, then try again.` On a `browser:` target of a receiver that declared the backend `browser` (the browser module, which is offline while it restarts, or, before it kept its receivers online, while no browser session ran, §8.10): `Receiver “<receiver>” is starting, or its browser session is not running. Start the browser session (browser_start) or try again in a few seconds.` |
 | `target_invalid` | `That target is not one receiver “<receiver>” can use. For Paseo, get the target from the Paseo tool vault_target; for the browser module, pass the receiver and the target that browser_login returns.` |
 | `busy` | `Another login is already waiting on this tab or receiver. Wait for it with vault_wait first.` |
 | `rate_limited` | `Too many login requests. Wait a few minutes and try again.` (`vault_login`); `The owner's phone already got the most approval requests the Family Hub sends in 10 minutes. Try again in <n> min.` (`vault_login`, the confirmation budget, §6.4); `Too many vault_wait calls at once. Wait for the ones already running.` (`vault_wait`, §6.3) |
@@ -1031,11 +1031,15 @@ itself, with the backend `browser` (targets `browser:<session>/<tab>`).
   approval) are those of every receiver.
 - **For the assistant** the browser module's targets come from its `browser_login` (§6.2), and on a `browser:` target
   `vault_wait` says that a page asking for a code, or one that moved on after the login, stays open in the person's
-  browser session, to go on there (§6.3). The module polls only while the person's browser session runs, so
-  `vault_login` on a `browser:` target while it does not poll answers `receiver_offline` with a sentence of its own:
-  start the session (`browser_start`) or try again in a few seconds (§6.6); and a request whose receiver stopped
-  answering ends `receiver_offline` with: check `browser_status`, start the session again if it ended, and repeat the
-  login (§6.3).
+  browser session, to go on there (§6.3). The module polls for every paired person for as long as its main process
+  runs, browser session or not, so Vault's screen and the module's own tab show the connection online alike (an older
+  module polled only while the person's browser session ran). It publishes a key only for a target its
+  `browser_login` bound in a session that still runs; for any other target it publishes none, so the person is never
+  asked on the phone for a login that cannot be filled, and the request ends `receiver_offline` once its probe times
+  out. `vault_login` on a `browser:` target while the module does not poll (it restarts, or an older module with no
+  session) answers `receiver_offline` with a sentence of its own: start the session (`browser_start`) or try again
+  in a few seconds (§6.6); and a request whose receiver stopped answering, or published no key, ends
+  `receiver_offline` with: check `browser_status`, start the session again if it ended, and repeat the login (§6.3).
 - **A copy of the sealed state** made with the key that seals it is the receiver itself: the same keys, capability and
   instance id. Whoever holds the module's volume and its KEK can make one: the hub's deployer, which made the KEK and
   runs the volume, the server's root, and anyone with a backup that holds the volume and the deployer's secrets. The

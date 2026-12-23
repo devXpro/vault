@@ -59,8 +59,8 @@ var waitTabText = map[string]string{
 
 // waitBrowserText replaces waitText for a request whose target is the browser module's (browser:<session>/<tab>): a
 // needs_code or login_sent without a tab (the module fills in the agent's own tab of the person's browser session, so
-// the page stays open there and nothing was closed), and a receiver_offline (the module polls only while that session
-// runs). Paseo targets keep waitText (PROTOCOL §6.3, §8.10).
+// the page stays open there and nothing was closed), and a receiver_offline (the module publishes no key for a session
+// that no longer runs). Paseo targets keep waitText (PROTOCOL §6.3, §8.10).
 var waitBrowserText = map[string]string{
 	statusReceiverOffline: "The browser's receiver stopped answering, so nothing was filled. Check browser_status: if " +
 		"the browser session ended, start it again (browser_start) and repeat the login (browser_login, then " +
@@ -104,7 +104,7 @@ func toolErr(code string, args ...any) *ToolError {
 	case errReceiverOffline:
 		t = fmt.Sprintf("Receiver “%s” is offline. Ask the owner to start it, then try again.", args[0])
 		if len(args) > 1 && args[1] == wire.BackendBrowser {
-			// The browser module's receiver polls only while the person's browser session runs (PROTOCOL §8.10).
+			// The browser module's receiver is offline while it restarts, or, if older, while no session runs (§8.10).
 			t = fmt.Sprintf("Receiver “%s” is starting, or its browser session is not running. Start the browser "+
 				"session (browser_start) or try again in a few seconds.", args[0])
 		}
