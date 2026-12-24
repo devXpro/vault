@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-24
+
+The module changes; the Paseo plugin and `vaultd` do not, so updating the plugin is optional (an update rebuilds
+`vaultd` from the same code, and macOS asks once more for the Keychain item). No MCP tool is added or removed, so
+updating keeps every connection.
+
+- **The module says its own version.** Its log banner and its MCP server's version said 1.0.0, a constant the releases
+  never changed, so 1.3.0 ran as "1.0.0". The version now comes from the build's `-X main.version`, else from
+  `version:` of the embedded `hub-module.yaml`, the one place a release changes it.
+- **Paseo plugin 1.3.1:** the version only; no change of its own.
+
 ## [1.3.0] - 2026-12-24
 
 The module changes, and the Paseo plugin only in its pairing text; `vaultd` does not. No MCP tool is added or removed,
