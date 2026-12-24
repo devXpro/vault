@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 The module changes, and the Paseo plugin only in its pairing text; `vaultd` does not. No MCP tool is added or removed,
 so updating keeps every connection.
 
