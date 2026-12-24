@@ -17,18 +17,32 @@ import (
 
 	"github.com/devXpro/family-hub/pkg/contract"
 
+	"github.com/devXpro/vault"
 	"github.com/devXpro/vault/internal/core"
 	"github.com/devXpro/vault/internal/crypt"
 	"github.com/devXpro/vault/internal/server"
 	"github.com/devXpro/vault/internal/store"
 )
 
-// version is set at build time (-ldflags "-X main.version=…").
-var version = "1.0.0"
+// version is the module's version: set at build time (-ldflags "-X main.version=…"), else version: of the embedded
+// hub-module.yaml, the one place a release changes.
+var version string
+
+// moduleVersion is version, or the manifest's.
+func moduleVersion() string {
+	if version != "" {
+		return version
+	}
+	if m, err := contract.Parse(vault.Manifest); err == nil && m.Version != "" {
+		return m.Version
+	}
+	return "unknown"
+}
 
 const listenAddr = ":8080" // http.port in hub-module.yaml
 
 func main() {
+	version = moduleVersion()
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
 		log.Error("vault stopped", "err", err)
