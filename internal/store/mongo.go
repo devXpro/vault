@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -109,6 +110,49 @@ func (m *Mongo) Ping(ctx context.Context) error {
 		return errors.New("store: the database does not answer")
 	}
 	return nil
+}
+
+// usageField is the account field of each collection the module keeps, as a $group key; a collection not here is
+// shared as a whole.
+var usageField = map[string]string{"people": "$acc", "keys": "$_id", "pairings": "$acc"}
+
+// Usage implements Store: one aggregation per collection, the documents' $bsonSize summed by the account field. A
+// document without one (an unbound pairing) is shared.
+func (m *Mongo) Usage(ctx context.Context) (Usage, error) {
+	names, err := m.db.ListCollectionNames(ctx, bson.M{"type": "collection"})
+	if err != nil {
+		return Usage{}, fmt.Errorf("store: usage: %w", err)
+	}
+	u := Usage{Accounts: map[string]int64{}}
+	for _, name := range names {
+		if strings.HasPrefix(name, "system.") {
+			continue
+		}
+		var by any // nil: the whole collection is shared
+		if f, ok := usageField[name]; ok {
+			by = f
+		}
+		cur, err := m.db.Collection(name).Aggregate(ctx, mongo.Pipeline{{{Key: "$group", Value: bson.M{
+			"_id": by, "bytes": bson.M{"$sum": bson.M{"$bsonSize": "$$ROOT"}}}}}})
+		if err != nil {
+			return Usage{}, fmt.Errorf("store: usage of %s: %w", name, err)
+		}
+		var rows []struct {
+			Acc   any   `bson:"_id"`
+			Bytes int64 `bson:"bytes"`
+		}
+		if err := cur.All(ctx, &rows); err != nil {
+			return Usage{}, fmt.Errorf("store: usage of %s: %w", name, err)
+		}
+		for _, r := range rows {
+			if acc, ok := r.Acc.(string); ok && acc != "" {
+				u.Accounts[acc] += r.Bytes
+			} else {
+				u.Shared += r.Bytes
+			}
+		}
+	}
+	return u, nil
 }
 
 // Key implements Store.

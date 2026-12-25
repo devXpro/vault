@@ -59,6 +59,7 @@ type Service struct {
 	limits    limiter
 	nonces    nonces
 	pairSaid  saidStatus
+	usage     usageCache
 
 	pairBox   *crypt.Box // seals the details of pending pairings, which belong to no account yet
 	pendMu    sync.Mutex // orders the changes of pending pairings in this process
