@@ -91,7 +91,8 @@ var waitSignupText = map[string]string{
 		"login was saved. Go to the step of the sign-up that asks for the new password, then try again. For an " +
 		"account that exists already use vault_login.",
 	statusLoginMismatch: "The sign-up form holds another e-mail or username than the login you gave, so nothing was " +
-		"filled and no login was saved. Clear that field, or pass the login it shows, then try again.",
+		"filled and no login was saved. Clear that field and type the login you meant, then try again; never take a " +
+		"login from the page.",
 	statusPasswordRules: "The site's password rules cannot be met by the password the iPhone makes (its length or its " +
 		"characters), so nothing was filled and no login was saved. Tell the owner.",
 	statusTargetGone: "The tab is gone, or its target was not made in the last 30 minutes (for Paseo with " +
@@ -113,6 +114,9 @@ const (
 		"owner's vault as %s, marked unconfirmed. Check the page and tell the owner."
 	txtSignupOutdated = "The receiver is too old for sign-ups, so nothing was filled. Ask the owner to update it (the " +
 		"Vault plugin of Paseo, or the browser module)."
+	txtSignupDeviceChanged = "The owner approved on another iPhone than the one this receiver was paired with, so " +
+		"nothing was filled and no login was saved. Ask the owner to approve on the iPhone the receiver was paired " +
+		"with, then call vault_signup again."
 	txtSignupBrowserOffline = "The browser's receiver stopped answering, so nothing was filled. Check browser_status: " +
 		"if the browser session ended, start it again (browser_start) and repeat the sign-up (browser_login, then " +
 		"vault_signup)."

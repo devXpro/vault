@@ -239,6 +239,14 @@ func (s *Service) signupResult(st *State, r *Request, res contract.NotifyResult,
 			s.end(st, r, statusFailed, failInternal, t)
 			return
 		}
+		if !pinnedPhone(rc, res.Confirm.DevicePub) {
+			// A mint rings every phone of the person that can make one, and another than the one that paired the
+			// receiver approved: the receiver would refuse the envelope and stay "pair again" (SR-A L2). Nothing is
+			// written or handed out; the password was never used.
+			s.log.Info("a sign-up approved on another phone than the receiver's", "request", r.ID)
+			s.end(st, r, statusFailed, failDeviceChanged, t)
+			return
+		}
 		lang := st.language()
 		bundle := res.Confirm.Bundle
 		rec := Record{ID: newID("rec_"), Alias: r.NewAlias, Site: r.Site, Origins: []string{r.Site}, Form: formAdd,
@@ -276,6 +284,17 @@ func (s *Service) signupResult(st *State, r *Request, res contract.NotifyResult,
 	if !r.open() {
 		s.log.Info("sign-up ended", "request", r.ID, "status", r.State)
 	}
+}
+
+// pinnedPhone reports whether the phone whose signing key is devicePub is the one the receiver takes envelopes from,
+// compared as the receiver compares it (PROTOCOL §9.5 step 3). A receiver that pinned none (one paired before v1.1)
+// decides itself.
+func pinnedPhone(rc *Receiver, devicePub string) bool {
+	if rc.Device == "" {
+		return true
+	}
+	dev, err := confirm.DecodeKey(devicePub)
+	return err == nil && confirm.Encode(dev) == rc.Device
 }
 
 // precheckOutcomes are the outcomes a receiver may report for a sign-up still in keying: its pre-check of the tab
@@ -344,8 +363,10 @@ func (s *Service) signupRecord(st *State, r *Request, prev, status, fail string,
 	case status == statusSignupUnclear:
 		rec.Signup.State = signupUnclear
 		known()
-	case status == statusFailed && prev == stFilling && fail != failEnvelopeInvalid && fail != failBackend:
-		// The receiver had the envelope and may have sent the form: the site may hold this password.
+	case status == statusFailed && prev == stFilling && fail != failEnvelopeInvalid && fail != failBackend &&
+		fail != failTimeout:
+		// The receiver had the envelope and may have sent the form: the site may hold this password. A sign-up's
+		// timeout says nothing was filled (PROTOCOL §9.7: after the upload every end is signed_up or signup_unclear).
 		rec.Signup.State = signupUnclear
 	default:
 		// Nothing was sent: the password was never used.
@@ -362,8 +383,8 @@ func (st *State) keptRecord(r *Request) *Record {
 }
 
 // genRule is what vault asks the phone to generate for a sign-up (PROTOCOL §7.4): the assistant's length and symbols
-// within the sign-up form's rules (the field's minlength, maxlength, pattern and passwordrules). ok is false when no
-// password of the phone can meet them (password_rules).
+// within the sign-up form's rules (the field's minlength, maxlength and passwordrules; never its pattern). ok is false
+// when no password of the phone can meet them (password_rules).
 func genRule(w SignupWant, f *wire.Rules) (contract.GenerateRule, bool) {
 	var field wire.Rules
 	if f != nil {
@@ -409,12 +430,8 @@ func genRule(w SignupWant, f *wire.Rules) (contract.GenerateRule, bool) {
 	if pr.maxConsecutive > 0 {
 		rule.MaxConsecutive = min(pr.maxConsecutive, 9)
 	}
-	if field.Pattern != "" {
-		if len(field.Pattern) > contract.GenerateMaxPattern || !printableASCII(field.Pattern) {
-			return contract.GenerateRule{}, false
-		}
-		rule.Pattern = field.Pattern
-	}
+	// The field's pattern is page text: the phone's regex engine runs it with no time limit (SR-A L3), so it never goes
+	// to the mint. The receiver checks it at the fill (password_rules, nothing sent).
 	return rule, true
 }
 
@@ -435,15 +452,6 @@ func guaranteed(c classSet, symbols string) bool {
 		return c.holdsAll(extendedSymbols)
 	}
 	return false
-}
-
-func printableASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] > 0x7e {
-			return false
-		}
-	}
-	return true
 }
 
 // The character classes of the passwordrules attribute (Apple's Password Manager Resources).

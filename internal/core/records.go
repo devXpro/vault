@@ -101,9 +101,24 @@ func (st *State) sharesSite(origins []string, self string) bool {
 
 // needsName reports whether a record must be saved again with an explicit alias before it is used: its bundle carries
 // no alias (the person left it empty, or it was saved before aliases were bound), so its confirmations expect the site
-// only, and another login exists for the same site, whose bundle a lying hub could hand over in its place.
+// only, and another login exists for the same site, whose bundle a lying hub could hand over in its place. A sign-up's
+// record counts only when its site text is rec's byte for byte: its bundle binds that text (the bare origin), and the
+// phone compares expect's site the same way, so with any other text it can never pass rec's confirmations (SR-A L5:
+// an unclear sign-up for an account the person has must not stop their working login).
 func (st *State) needsName(rec *Record) bool {
-	return rec.Bound == "" && st.sharesSite(rec.Origins, rec.ID)
+	if rec.Bound != "" {
+		return false
+	}
+	for i := range st.Records {
+		o := &st.Records[i]
+		if o.ID == rec.ID || o.Signup != nil && o.Site != rec.Site {
+			continue
+		}
+		if slices.ContainsFunc(o.Origins, func(x string) bool { return slices.Contains(rec.Origins, x) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // boundAlias is the alias text a submission binds into its bundle: the alias as the form sent it, which the app bound

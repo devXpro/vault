@@ -254,7 +254,9 @@ func (s *Service) end(st *State, r *Request, state, fail string, t int64) {
 	}
 	st.dropOutbox(confirmID(r.ID), pickID(r.ID))
 	if r.Kind == kindSignup {
-		r.Login = ""
+		// The login goes with the request's end: the mint item holds it too (its values), and nothing reads the item of
+		// a request that left confirming (Result).
+		r.Login, r.Item = "", nil
 		s.signupRecord(st, r, prev, state, fail, t)
 	}
 }
@@ -501,6 +503,8 @@ func waitSignup(st *State, r *Request) ToolResult {
 		text = txtConfirmFailed
 	case status == statusFailed && r.Fail == failReceiverOutdated:
 		text = txtSignupOutdated
+	case status == statusFailed && r.Fail == failDeviceChanged:
+		text = txtSignupDeviceChanged
 	case status == statusFailed && alias != "":
 		text = fmt.Sprintf(txtSignupKept, r.Fail, alias)
 	case status == statusFailed:
@@ -686,18 +690,19 @@ func (s *Service) loginResult(st *State, r *Request, res contract.NotifyResult, 
 	}
 }
 
-// refusedFail is the failure code of a login whose confirmation the hub refused. rate_limited is the hub's limit of
+// refusedFail is the failure code of a request whose confirmation the hub refused. rate_limited is the hub's limit of
 // confirmations per person and module (open at once, or in 10 minutes), which vault's budget keeps it under unless
 // the hub counts differently, e.g. after vault lost its state: the agent waits and tries again. Anything else is a
-// fault of vault's: invalid is also a confirmation whose times are outside the hub's clock bound, so vault's clock is
-// wrong.
+// fault of vault's: invalid is a confirmation that breaks the contract (a mint's forms against the manifest,
+// CheckMintForms) or whose times are outside the hub's clock bound (vault's clock is wrong).
 func (s *Service) refusedFail(req, reason string) string {
 	switch reason {
 	case contract.RefusedRateLimited:
 		s.log.Warn("the hub refused a confirmation: too many for the person", "request", req)
 		return failConfirmLimit
 	case contract.RefusedInvalid:
-		s.log.Error("the hub refused a confirmation as invalid: check the module's clock (NTP)", "request", req)
+		s.log.Error("the hub refused a confirmation as invalid: its times are outside the hub's clock bound (check "+
+			"the module's clock, NTP) or it breaks the contract (a mint's forms against the manifest)", "request", req)
 	default:
 		s.log.Error("the hub refused a confirmation", "request", req, "reason", reason)
 	}
@@ -812,7 +817,11 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 		}
 		if rec := st.record(r.Record); rec != nil {
 			rec.Used = t
-			rec.Signup = nil // the password works: a sign-up's record is a login like any other now
+			if outcome == wire.OutcomeDone {
+				// The password works: a sign-up's record is a login like any other now. needs_code may follow a
+				// login-only step (PROTOCOL §9.7), so it proves nothing of the password and keeps the mark.
+				rec.Signup = nil
+			}
 			if !slices.Contains(rc.Known, rec.ID) {
 				rc.Known = append(rc.Known, rec.ID)
 			}

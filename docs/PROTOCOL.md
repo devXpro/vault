@@ -326,11 +326,15 @@ Open requests for it end as `failed` (`record_gone`).
   `<base>-2` … `<base>-99`, the base cut so the result keeps the syntax and 63 characters. An open sign-up reserves its
   alias: the forms answer `alias_taken` (typed) or `alias_needed` (left empty) for it. The mint always binds the alias,
   so a sign-up's record never needs a name; an older login of the same site that carries none then does (the swap
-  gap below), exactly as after a second login added with the form.
+  gap below), exactly as after a second login added with the form, but only when that login's `site` text is the
+  sign-up's origin byte for byte (`https://example.com`): the minted bundle binds that text, so it can never pass the
+  confirmations of a login saved as `example.com` or `https://example.com/login`. An unclear sign-up for an account
+  the person already has (the commonest cause of `signup_unclear`) then leaves their working login alone. Once a
+  login with the sign-up's record went through (`done`), it counts like any other login.
 - **A second login for a site needs an explicit alias.** A form that would save a bundle with no alias while another
   login of the person has one of its origins (or the default alias is taken) is refused `alias_needed`.
 - **A login that needs a name** (swap gap, §4.2): a record whose `bound` is empty while another record of the person
-  shares one of its origins. This happens when the second login is added later, and for a record saved before aliases
+  shares one of its origins (a sign-up's record only with the same `site` text, above). This happens when the second login is added later, and for a record saved before aliases
   were bound. vault does not use it until it is saved again with an explicit alias (a new bundle: the bundle carries
   the alias, so only a re-save can fix it):
   - `vault_login` by its alias, by `recent`, or by a site that goes straight to it: refused `needs_name`, text `Give
@@ -692,13 +696,13 @@ browser variant where one is given:
 | `signup_unclear` | `The receiver filled the new password and sent the form, but the sign-up form is still on the page: the site may show an error (the e-mail is taken, a field is missing, a captcha). The password fields were emptied. Check the page and tell the owner. The login is saved in the owner's vault as <alias>, marked unconfirmed. If the account was not created, fix the form and call vault_signup again with the same site and login; never type a password yourself.` |
 | `wrong_site` | `The tab was not on that site, so nothing was filled and no login was saved. Open the site's sign-up page in that tab and try again.` |
 | `no_signup_form` | `No sign-up form asking for a new password was found in the tab, so nothing was filled and no login was saved. Go to the step of the sign-up that asks for the new password, then try again. For an account that exists already use vault_login.` |
-| `login_mismatch` | `The sign-up form holds another e-mail or username than the login you gave, so nothing was filled and no login was saved. Clear that field, or pass the login it shows, then try again.` |
+| `login_mismatch` | `The sign-up form holds another e-mail or username than the login you gave, so nothing was filled and no login was saved. Clear that field and type the login you meant, then try again; never take a login from the page.` |
 | `password_rules` | `The site's password rules cannot be met by the password the iPhone makes (its length or its characters), so nothing was filled and no login was saved. Tell the owner.` |
 | `target_gone` | `The tab is gone, or its target was not made in the last 30 minutes (for Paseo with vault_target, for the browser module with browser_login), so nothing was filled and no login was saved. Get the target again the same way and call vault_signup with it.` |
 | `not_accepted` | `The sign-up form did not take the values, so nothing was sent and no login was saved. Nothing more was tried. Tell the owner.` |
 | `receiver_offline` | `The receiver did not answer, so nothing was filled and no login was saved. Ask the owner to check that it is running.` Browser: `The browser's receiver stopped answering, so nothing was filled. Check browser_status: if the browser session ended, start it again (browser_start) and repeat the sign-up (browser_login, then vault_signup).` |
 | `no_device` | `No phone of the owner can create logins. The owner needs the current Family Hub app on an iPhone with approvals on.` |
-| `failed`, nothing kept | `The sign-up could not be completed (<code>). Nothing more was tried and no login was saved. Tell the owner.`; `receiver_outdated`: `The receiver is too old for sign-ups, so nothing was filled. Ask the owner to update it (the Vault plugin of Paseo, or the browser module).`; `too_many_confirmations`: the login's text (§6.3) |
+| `failed`, nothing kept | `The sign-up could not be completed (<code>). Nothing more was tried and no login was saved. Tell the owner.`; `receiver_outdated`: `The receiver is too old for sign-ups, so nothing was filled. Ask the owner to update it (the Vault plugin of Paseo, or the browser module).`; `device_changed`: `The owner approved on another iPhone than the one this receiver was paired with, so nothing was filled and no login was saved. Ask the owner to approve on the iPhone the receiver was paired with, then call vault_signup again.` (§7.4); `too_many_confirmations`: the login's text (§6.3) |
 | `failed`, login kept | `The sign-up could not be completed (<code>). The form may have been sent: the login is saved in the owner's vault as <alias>, marked unconfirmed. Check the page and tell the owner.` |
 
 ## 7. Login requests
@@ -851,9 +855,12 @@ rings. A login's key that carries a mode ends that login `failed`/`internal`.
    `extended` when the allowed characters hold all of `!#$%&*+-=?@^_`, else `basic` when they hold `-`, else `none`.
 4. Every `required` property must be met by every password the phone can make: a whole class of lower, upper or digit
    always is; a dash by `basic`; all the extended symbols by `extended`; otherwise `password_rules`.
-5. `max_consecutive` = `max-consecutive` clamped to 1–9; `pattern` = the field's pattern when it is printable ASCII
-   of at most 512 bytes (any other pattern → `password_rules`); `length` = the assistant's. The phone applies its
-   floor (12, or 8 under a site cap) and keeps only uniformly random candidates that fit; vault never lowers it.
+5. `max_consecutive` = `max-consecutive` clamped to 1–9; `length` = the assistant's. The field's `pattern` never goes
+   to the phone: it is page text, and the phone's regex engine runs it with no time limit (a pattern that backtracks
+   badly would stall the approval). The receiver checks the password against it at the fill (`password_rules`,
+   nothing sent); the cost of a rare pattern the password misses is one Face ID. The phone applies its floor
+   (`max(8, min(12, max))`: 12, or the site's cap when that is between 8 and 12) and keeps only uniformly random
+   candidates that fit; vault never lowers it.
 
 **The confirmation** (in the same write as the key, as for a login): `genRule`; the alias (§4.3); the budget (§6.4);
 then the item, checked with `confirm.CheckItem`: `id` `vault:<request id>`, `requires` `device`, the code, `title`
@@ -872,7 +879,12 @@ then the item, checked with `confirm.CheckItem`: `id` `vault:<request id>`, `req
 The context is a login's with `"mode":"signup"` (a login's context is byte for byte what it was). The hub refuses a
 mint whose `values` name a password field (`CheckMintForms`): a password is only ever made by the phone.
 
-**The result.** `approved`: `confirm.VerifyAnswer` (v2; a failure ends `failed`/`internal`), then, in the same write,
+**The result.** `approved`: `confirm.VerifyAnswer` (v2; a failure ends `failed`/`internal`). A mint rings every phone
+of the person that can make one; when the receiver pinned a phone (§8.3) and another one approved, the request ends
+`failed`/`device_changed` before anything is written or handed out (the receiver would refuse the envelope and stay
+"pair again"; the password was never used), and `vault_wait` says `The owner approved on another iPhone than the one
+this receiver was paired with, so nothing was filled and no login was saved. Ask the owner to approve on the iPhone
+the receiver was paired with, then call vault_signup again.` Then, in the same write,
 a record `{alias, site: origin, origins: [origin], form: add, bundle: the phone's, bound: alias, device:
 BundleKID(bundle), signup: {state: pending, at, client, receiver, name, key}}`, the request `approved` with the
 envelope, the receiver trusted. The records may pass 500 by the open sign-ups (at most 3). `denied`, `expired`,
@@ -887,8 +899,9 @@ app, then ask again.`
 | report `signed_up` | `signed_up` | `new`; joins the receiver's `known`; every **other** record that is `unclear` with the same sign-up key is deleted |
 | report `signup_unclear` | `signup_unclear` | `unclear`; joins `known` |
 | report `wrong_site`, `no_signup_form`, `login_mismatch`, `password_rules`, `target_gone`, `not_accepted` | the same | deleted (nothing was sent) |
-| report `envelope_invalid`, `backend_unavailable` | `failed`/<outcome> | deleted |
-| report `timeout`; any other report | `failed`/`timeout`, `failed`/`internal` | `unclear` |
+| report `envelope_invalid`, `backend_unavailable`, `timeout` | `failed`/<outcome> | deleted (a sign-up's `timeout` means nothing was filled, §9.7) |
+| any other report (a login's outcome) | `failed`/`internal` | `unclear` |
+| approved on another phone than the receiver pinned | `failed`/`device_changed` | none (never written) |
 | approved, the envelope never taken (60 s) | `receiver_offline` | deleted |
 | filling, no report (75 s) | `failed`/`no_report` | `unclear` |
 | the receiver revoked | `failed`/`receiver_revoked` | deleted while approved, `unclear` while filling |
@@ -1926,8 +1939,9 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    clear failed twice, or when its URL carries the password (step 9's check; the outcome becomes
    `signup_unclear`/`form_method`), the agent's tab is closed.
 
-**Sent or not.** Once the drop file was uploaded, a sign-up ends `signed_up` or `signup_unclear` unless the page
-function or `vaultd` said the form stayed unsent (`not_accepted`, `password_rules`, `login_mismatch`,
+**Sent or not.** A receiver MUST report a sign-up's `timeout` only when nothing was filled (the drop file never
+read, or the deadline before the upload): vault then deletes the record. Once the drop file was uploaded, a sign-up
+ends `signed_up` or `signup_unclear` unless the page function or `vaultd` said the form stayed unsent (`not_accepted`, `password_rules`, `login_mismatch`,
 `no_signup_form`, `wrong_site`, `backend_unavailable`/`page_builtins`, `timeout`/`drop_unread`): a Paseo failure, a
 refusal or the deadline after that point is `signup_unclear` with its detail (`deadline` for the deadline), because
 the site may hold the password and vault must keep the record. `signed_up` and `signup_unclear` stand when the deadline
@@ -1969,7 +1983,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `no_login_form` | no usable fields (`no_fields`; `no_textbox`, no text box in Paseo's snapshot, is sent only by a `vaultd` before v1.1.5), or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed); the login opener (§9.6 step 2, v1.1.4) found no login control (`no_trigger`), several (`many_triggers`), or clicked one and no login field showed within 6 s (`trigger_no_form`) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
 | `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: its agent endpoint turned off or moved), found no owner socket or one that failed its checks (`paseo_socket`, §9.6), could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
-| `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved) | maybe | closed | `failed` |
+| `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved); for a sign-up only before anything was filled (`drop_unread`, `deadline`), never after the upload | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (an unknown `mode`: detail `mode`) | no | closed | `failed` |
 | `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
 | `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error`, `asked_again`, `form_stays`, `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
@@ -1980,8 +1994,11 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 A sign-up's outcomes (v1.4) end the request as §7.4 says, which also decides its record: kept (`new` or `unclear`)
 or deleted. vault takes `signed_up`, `signup_unclear` and the three refusals for a sign-up only (a login that reports
 one fails `internal`, and a sign-up that reports a login's outcome fails `internal` with its record kept `unclear`);
-`timeout` and any failure after the envelope was taken keep the record `unclear` (vault's side errs towards keeping
-a password the site may hold). `receiver_outdated` is vault's own failure code for a receiver that published a
+A receiver MUST report a sign-up's `timeout` only when nothing was filled; after the upload every end is
+`signed_up` or `signup_unclear` unless the page function or the receiver knows the form stayed unsent (§9.6 "Sent or
+not"). vault therefore deletes the record of a `timeout`, `envelope_invalid` or `backend_unavailable`; any other
+failure after the envelope was taken (no report in time, a revocation while filling, a login's outcome) keeps it
+`unclear` (vault's side errs towards keeping a password the site may hold). `receiver_outdated` is vault's own failure code for a receiver that published a
 sign-up's key without the mode (§7.4). There is no fallback for the sign-up outcomes: a vault that asks for a sign-up
 knows them.
 

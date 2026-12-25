@@ -240,6 +240,9 @@ const (
 	failNeedsName       = "needs_name"             // the login has no alias of its own and another login shares its site
 	// failReceiverOutdated: the receiver published a sign-up's key without echoing its mode, so it predates sign-ups.
 	failReceiverOutdated = "receiver_outdated"
+	// failDeviceChanged: another phone than the one the receiver pinned approved a sign-up; the receiver would refuse
+	// its envelope (PROTOCOL §7.4).
+	failDeviceChanged = "device_changed"
 )
 
 func (r *Request) open() bool {

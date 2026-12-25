@@ -124,8 +124,8 @@ func TestSignupEndToEnd(t *testing.T) {
 		!slices.Equal(item.Lines, []string{"Through: mac", "Agent: Shop helper", "Asked by: Claude"}) ||
 		m.Form != formAdd || !sameMap(m.Values, map[string]string{"login": signupLogin}) ||
 		!sameMap(m.Bound, map[string]string{"site": "https://shop.example.com", "alias": "example.com"}) ||
-		m.Generate["password"] != (contract.GenerateRule{Length: 20, Symbols: contract.SymbolsBasic, Min: 10, Max: 32,
-			Pattern: "[A-Za-z0-9-]+"}) || len(m.Generate) != 1 || m.Receiver == nil || m.Receiver.ID != r.rcv ||
+		m.Generate["password"] != (contract.GenerateRule{Length: 20, Symbols: contract.SymbolsBasic, Min: 10, Max: 32}) ||
+		len(m.Generate) != 1 || m.Receiver == nil || m.Receiver.ID != r.rcv ||
 		m.Receiver.KeyNonce != id {
 		t.Fatalf("the mint confirmation %+v %+v", item, m)
 	}
@@ -192,17 +192,26 @@ func TestSignupEndToEnd(t *testing.T) {
 		}
 	}
 
-	// The first login with it that goes through makes it a login like any other.
-	e.clock.add(time.Minute)
-	r.poll()
-	lid, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
-	r.answer(r.poll())
-	r.answer(r.poll())
-	if err := e.svc.Result(e.ctx, a, e.phone.approve(e.item(confirmID(lid)), e.clock.now())); err != nil {
-		t.Fatal(err)
+	login := func(outcome string) {
+		t.Helper()
+		e.clock.add(time.Minute)
+		r.poll()
+		lid, _ := e.login(a, LoginIn{Alias: "example.com", Receiver: "mac", Target: target})
+		r.answer(r.poll())
+		r.answer(r.poll())
+		if err := e.svc.Result(e.ctx, a, e.phone.approve(e.item(confirmID(lid)), e.clock.now())); err != nil {
+			t.Fatal(err)
+		}
+		e.filling(r, lid)
+		r.report(lid, outcome)
 	}
-	e.filling(r, lid)
-	r.report(lid, wire.OutcomeDone)
+	// needs_code may follow a login-only step: it proves nothing of the password, the mark stays (SR-A L9).
+	login(wire.OutcomeNeedsCode)
+	if e.state(a).record(rec.ID).Signup == nil {
+		t.Fatal("needs_code cleared the sign-up's mark")
+	}
+	// The first login with it that goes through makes it a login like any other.
+	login(wire.OutcomeDone)
 	if e.state(a).record(rec.ID).Signup != nil {
 		t.Fatal("a login that went through kept the sign-up's mark")
 	}
@@ -511,7 +520,7 @@ func TestSignupRecordTable(t *testing.T) {
 		{"not_accepted", report(wire.OutcomeNotAccepted), statusNotAccepted, "", ""},
 		{"envelope_invalid", report(wire.OutcomeEnvelopeInvalid), statusFailed, failEnvelopeInvalid, ""},
 		{"backend_unavailable", report(wire.OutcomeBackendUnavailable), statusFailed, failBackend, ""},
-		{"timeout", report(wire.OutcomeTimeout), statusFailed, failTimeout, signupUnclear},
+		{"timeout", report(wire.OutcomeTimeout), statusFailed, failTimeout, ""}, // a sign-up's timeout: nothing filled
 		{"a login's outcome", report(wire.OutcomeDone), statusFailed, failInternal, signupUnclear},
 		{"envelope never taken", func(e *env, _ *receiver, _ string) { e.clock.add(envelopeLife) },
 			statusReceiverOffline, "", ""},
@@ -529,8 +538,9 @@ func TestSignupRecordTable(t *testing.T) {
 			c.end(e, r, id)
 			st := e.state(a)
 			req := st.request(id)
-			if req.State != c.state || req.Fail != c.fail || req.Login != "" {
-				t.Fatalf("request %s/%s, want %s/%s", req.State, req.Fail, c.state, c.fail)
+			if req.State != c.state || req.Fail != c.fail || req.Login != "" || req.Item != nil {
+				t.Fatalf("request %s/%s, want %s/%s; the login kept: %v", req.State, req.Fail, c.state, c.fail,
+					req.Login != "" || req.Item != nil)
 			}
 			rec := st.record(recID)
 			switch {
@@ -705,6 +715,27 @@ func TestSignupSwapGap(t *testing.T) {
 		t.Fatalf("swap gap: old %v, new %v %q", st.needsName(st.record(old.ID)), st.needsName(st.record(recID)),
 			st.record(recID).Alias)
 	}
+
+	// An older login saved with another site text (a path, no scheme): the minted bundle binds the bare origin, which
+	// never passes that login's expect, so an unclear sign-up leaves it working (SR-A L5).
+	for _, site := range []string{"https://shop.example.com/login", "shop.example.com"} {
+		e, r := signupEnv(t)
+		a := e.alice
+		e.addRecord(a, site, "", "u", "p")
+		old := e.state(a).Records[0]
+		id, recID := e.approved(r, signupIn(target))
+		e.filling(r, id)
+		r.report(id, wire.OutcomeSignupUnclear)
+		st := e.state(a)
+		if st.record(recID) == nil || st.needsName(st.record(old.ID)) {
+			t.Fatalf("%s: an unclear sign-up made the older login need a name", site)
+		}
+		// Once the new login went through it is a login like any other, and the older one needs a name again.
+		st.record(recID).Signup = nil
+		if !st.needsName(st.record(old.ID)) {
+			t.Fatalf("%s: two ordinary logins of a site, the alias-less one needs no name", site)
+		}
+	}
 }
 
 // TestSignupResults: the phone's other answers end the request without a record.
@@ -744,6 +775,11 @@ func TestSignupResults(t *testing.T) {
 			res.Confirm.Bundle = ""
 			return res
 		}, statusFailed, failInternal},
+		// Another phone of the person, not the one that paired the receiver (SR-A L2): nothing written or handed out.
+		{"another phone", func(e *env, it contract.OutboxItem) contract.NotifyResult {
+			res, _ := newPhone(e.t).mint(it, e.clock.now())
+			return res
+		}, statusFailed, failDeviceChanged},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, r := signupEnv(t)
@@ -774,8 +810,12 @@ func TestSignupResults(t *testing.T) {
 					t.Fatalf("wait %+v", w)
 				}
 			}
-			if c.fail == failConfirmLimit && w["message"] != txtConfirmFailed {
+			if c.fail == failConfirmLimit && w["message"] != txtConfirmFailed ||
+				c.fail == failDeviceChanged && w["message"] != txtSignupDeviceChanged {
 				t.Fatalf("wait %+v", w)
+			}
+			if ev := r.poll(); slices.ContainsFunc(ev, func(x wire.Event) bool { return x.Type == wire.EventEnvelope }) {
+				t.Fatalf("an envelope went out: %+v", ev)
 			}
 		})
 	}
@@ -786,9 +826,8 @@ func TestGenRule(t *testing.T) {
 	basic := SignupWant{Length: 20, Symbols: contract.SymbolsBasic}
 	ext := SignupWant{Length: 20, Symbols: contract.SymbolsExtended}
 	none := SignupWant{Length: 20, Symbols: contract.SymbolsNone}
-	rule := func(symbols string, minL, maxL, consec int, pattern string) contract.GenerateRule {
-		return contract.GenerateRule{Length: 20, Symbols: symbols, Min: minL, Max: maxL, MaxConsecutive: consec,
-			Pattern: pattern}
+	rule := func(symbols string, minL, maxL, consec int) contract.GenerateRule {
+		return contract.GenerateRule{Length: 20, Symbols: symbols, Min: minL, Max: maxL, MaxConsecutive: consec}
 	}
 	b, x, n := contract.SymbolsBasic, contract.SymbolsExtended, contract.SymbolsNone
 	for _, c := range []struct {
@@ -797,54 +836,53 @@ func TestGenRule(t *testing.T) {
 		rule  contract.GenerateRule
 		ok    bool
 	}{
-		{basic, nil, rule(b, 0, 0, 0, ""), true},
+		{basic, nil, rule(b, 0, 0, 0), true},
 		{SignupWant{Length: 9, Symbols: b}, nil, contract.GenerateRule{Length: 9, Symbols: b}, true},
-		{basic, &wire.Rules{MinLength: 8, MaxLength: 32}, rule(b, 8, 32, 0, ""), true},
-		{basic, &wire.Rules{MaxLength: 100}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{MaxLength: 64}, rule(b, 0, 64, 0, ""), true},
-		{basic, &wire.Rules{MaxLength: 8}, rule(b, 0, 8, 0, ""), true},
+		{basic, &wire.Rules{MinLength: 8, MaxLength: 32}, rule(b, 8, 32, 0), true},
+		{basic, &wire.Rules{MaxLength: 100}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{MaxLength: 64}, rule(b, 0, 64, 0), true},
+		{basic, &wire.Rules{MaxLength: 8}, rule(b, 0, 8, 0), true},
 		{basic, &wire.Rules{MaxLength: 7}, contract.GenerateRule{}, false},
 		{basic, &wire.Rules{MinLength: 65}, contract.GenerateRule{}, false},
-		{basic, &wire.Rules{MinLength: 64}, rule(b, 64, 0, 0, ""), true},
+		{basic, &wire.Rules{MinLength: 64}, rule(b, 64, 0, 0), true},
 		{basic, &wire.Rules{MinLength: 20, MaxLength: 16}, contract.GenerateRule{}, false},
-		{basic, &wire.Rules{PasswordRules: "minlength: 10; maxlength: 30;"}, rule(b, 10, 30, 0, ""), true}, //nolint:gosec // G101: a form's passwordrules, no credential
-		{basic, &wire.Rules{MaxLength: 20, PasswordRules: "maxlength: 30"}, rule(b, 0, 20, 0, ""), true},   //nolint:gosec // G101: a form's passwordrules, no credential
-		{basic, &wire.Rules{MinLength: 12, PasswordRules: "minlength: 8"}, rule(b, 12, 0, 0, ""), true},    //nolint:gosec // G101: a form's passwordrules, no credential
+		{basic, &wire.Rules{PasswordRules: "minlength: 10; maxlength: 30;"}, rule(b, 10, 30, 0), true}, //nolint:gosec // G101: a form's passwordrules, no credential
+		{basic, &wire.Rules{MaxLength: 20, PasswordRules: "maxlength: 30"}, rule(b, 0, 20, 0), true},   //nolint:gosec // G101: a form's passwordrules, no credential
+		{basic, &wire.Rules{MinLength: 12, PasswordRules: "minlength: 8"}, rule(b, 12, 0, 0), true},    //nolint:gosec // G101: a form's passwordrules, no credential
 		{basic, &wire.Rules{PasswordRules: "maxlength: 6"}, contract.GenerateRule{}, false},
 		// Classes: letters and digits only allow no dash.
-		{basic, &wire.Rules{PasswordRules: "required: lower; required: upper; required: digit;"}, rule(n, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "required: lower, upper; required: digit; required: [-];"}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "required: lower; required: upper; required: digit; required: special;"}, rule(b, 0, 0, 0, ""), true},
-		{ext, &wire.Rules{PasswordRules: "required: lower; required: upper; required: digit; required: special;"}, rule(x, 0, 0, 0, ""), true},
+		{basic, &wire.Rules{PasswordRules: "required: lower; required: upper; required: digit;"}, rule(n, 0, 0, 0), true},
+		{basic, &wire.Rules{PasswordRules: "required: lower, upper; required: digit; required: [-];"}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{PasswordRules: "required: lower; required: upper; required: digit; required: special;"}, rule(b, 0, 0, 0), true},
+		{ext, &wire.Rules{PasswordRules: "required: lower; required: upper; required: digit; required: special;"}, rule(x, 0, 0, 0), true},
 		{none, &wire.Rules{PasswordRules: "required: lower; required: upper; required: digit; required: special;"}, contract.GenerateRule{}, false},
-		{ext, &wire.Rules{PasswordRules: "allowed: lower, upper, digit, [-]"}, rule(b, 0, 0, 0, ""), true},
-		{ext, &wire.Rules{PasswordRules: "allowed: ascii-printable"}, rule(x, 0, 0, 0, ""), true},
-		{ext, &wire.Rules{PasswordRules: "allowed: unicode"}, rule(x, 0, 0, 0, ""), true},
-		{ext, &wire.Rules{PasswordRules: "allowed: lower, upper, digit, [!#$%&*+-=?@^_]"}, rule(x, 0, 0, 0, ""), true},
-		{ext, &wire.Rules{PasswordRules: "allowed: lower, upper, digit, [!#$%&*+=?@^_]"}, rule(n, 0, 0, 0, ""), true},
+		{ext, &wire.Rules{PasswordRules: "allowed: lower, upper, digit, [-]"}, rule(b, 0, 0, 0), true},
+		{ext, &wire.Rules{PasswordRules: "allowed: ascii-printable"}, rule(x, 0, 0, 0), true},
+		{ext, &wire.Rules{PasswordRules: "allowed: unicode"}, rule(x, 0, 0, 0), true},
+		{ext, &wire.Rules{PasswordRules: "allowed: lower, upper, digit, [!#$%&*+-=?@^_]"}, rule(x, 0, 0, 0), true},
+		{ext, &wire.Rules{PasswordRules: "allowed: lower, upper, digit, [!#$%&*+=?@^_]"}, rule(n, 0, 0, 0), true},
 		{basic, &wire.Rules{PasswordRules: "required: special"}, contract.GenerateRule{}, false},
 		{basic, &wire.Rules{PasswordRules: "allowed: lower, upper"}, contract.GenerateRule{}, false},
 		{basic, &wire.Rules{PasswordRules: "allowed: lower, upper, digit; required: [!]"}, contract.GenerateRule{}, false},
 		{ext, &wire.Rules{PasswordRules: "allowed: lower, upper, digit, [!-]; required: [!]"}, contract.GenerateRule{}, false},
-		{basic, &wire.Rules{PasswordRules: "allowed: ascii-printable; required: [abcdefghijklmnopqrstuvwxyz]"}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "required: [ABCDEFGHIJKLMNOPQRSTUVWXYZ], digit; allowed: lower, [-.]"}, rule(b, 0, 0, 0, ""), true},
+		{basic, &wire.Rules{PasswordRules: "allowed: ascii-printable; required: [abcdefghijklmnopqrstuvwxyz]"}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{PasswordRules: "required: [ABCDEFGHIJKLMNOPQRSTUVWXYZ], digit; allowed: lower, [-.]"}, rule(b, 0, 0, 0), true},
 		// max-consecutive is clamped to 1..9.
-		{basic, &wire.Rules{PasswordRules: "max-consecutive: 2"}, rule(b, 0, 0, 2, ""), true},
-		{basic, &wire.Rules{PasswordRules: "max-consecutive: 20"}, rule(b, 0, 0, 9, ""), true},
-		{basic, &wire.Rules{PasswordRules: "max-consecutive: 0"}, rule(b, 0, 0, 1, ""), true},
+		{basic, &wire.Rules{PasswordRules: "max-consecutive: 2"}, rule(b, 0, 0, 2), true},
+		{basic, &wire.Rules{PasswordRules: "max-consecutive: 20"}, rule(b, 0, 0, 9), true},
+		{basic, &wire.Rules{PasswordRules: "max-consecutive: 0"}, rule(b, 0, 0, 1), true},
 		// An attribute with a part that does not parse is ignored as a whole; unknown properties are ignored.
-		{basic, &wire.Rules{PasswordRules: "minlength 10; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "required: emoji; maxlength: 6"}, rule(b, 0, 0, 0, ""), true}, //nolint:gosec // G101: a form's passwordrules, no credential
-		{basic, &wire.Rules{PasswordRules: "minlength: ten; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},  //nolint:gosec // G101: a form's passwordrules, no credential
-		{basic, &wire.Rules{PasswordRules: "required: [abc; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "required: lower,; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "foo: bar; MaxLength: 30"}, rule(b, 0, 30, 0, ""), true}, //nolint:gosec // G101: a form's passwordrules, no credential
-		// The pattern goes to the phone as it is when it is printable ASCII.
-		{basic, &wire.Rules{Pattern: "[A-Za-z0-9-]{8,}"}, rule(b, 0, 0, 0, "[A-Za-z0-9-]{8,}"), true},
-		{basic, &wire.Rules{Pattern: "[ą-ż]+"}, contract.GenerateRule{}, false},
-		{basic, &wire.Rules{Pattern: "a\tb"}, contract.GenerateRule{}, false},
-		{basic, &wire.Rules{Pattern: strings.Repeat("a", 512)}, rule(b, 0, 0, 0, strings.Repeat("a", 512)), true},
-		{basic, &wire.Rules{Pattern: strings.Repeat("a", 513)}, contract.GenerateRule{}, false},
+		{basic, &wire.Rules{PasswordRules: "minlength 10; maxlength: 6"}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{PasswordRules: "required: emoji; maxlength: 6"}, rule(b, 0, 0, 0), true}, //nolint:gosec // G101: a form's passwordrules, no credential
+		{basic, &wire.Rules{PasswordRules: "minlength: ten; maxlength: 6"}, rule(b, 0, 0, 0), true},  //nolint:gosec // G101: a form's passwordrules, no credential
+		{basic, &wire.Rules{PasswordRules: "required: [abc; maxlength: 6"}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{PasswordRules: "required: lower,; maxlength: 6"}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{PasswordRules: "foo: bar; MaxLength: 30"}, rule(b, 0, 30, 0), true}, //nolint:gosec // G101: a form's passwordrules, no credential
+		// The pattern never goes to the phone, whatever it is (SR-A L3): the receiver checks it at the fill.
+		{basic, &wire.Rules{Pattern: "[A-Za-z0-9-]{8,}"}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{Pattern: "(a+)+b"}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{Pattern: "[ą-ż]+"}, rule(b, 0, 0, 0), true},
+		{basic, &wire.Rules{MaxLength: 30, Pattern: strings.Repeat("a", 512)}, rule(b, 0, 30, 0), true},
 	} {
 		got, ok := genRule(c.want, c.field)
 		if ok != c.ok || ok && got != c.rule {
@@ -877,7 +915,7 @@ func TestSignupScreen(t *testing.T) {
 	e.filling(r, id1)
 	e.filling(r, id2)
 	r.report(id1, wire.OutcomeSignedUp)
-	r.report(id2, wire.OutcomeTimeout) // failed, the login kept as unconfirmed
+	e.clock.add(fillTimeout) // no report from the second: failed (no_report), the login kept as unconfirmed
 
 	now := e.clock.now()
 	st := e.state(a)
