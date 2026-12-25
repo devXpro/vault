@@ -1355,9 +1355,13 @@ test('M4: hooks an agent sets in vaultd\'s tab after the arm are never called wi
     window.atob = (s) => { const x = atob0(s); keep(x); return x; };
     const parse = JSON.parse;
     JSON.parse = (s, f) => { keep(s); return parse(s, f); };
+    // The paste's clipboard data (SR-A I4): the value goes in through DataTransfer.prototype.setData.
+    const setData = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (...a) { a.forEach(keep); return Reflect.apply(setData, this, a); };
     // The hooks work: each records a control string.
     String.prototype.trim.call('control-call');
     new TextDecoder().decode(new TextEncoder().encode('control-decode'));
+    new DataTransfer().setData('text/plain', 'control-setdata');
     void call;
   }) });
   assert.equal(r.armed, 'armed_password');
@@ -1365,7 +1369,8 @@ test('M4: hooks an agent sets in vaultd\'s tab after the arm are never called wi
   await own.waitForURL('**/submit');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   const seen = (await own.evaluate(() => localStorage.getItem('stolen'))) || '';
-  assert.ok(seen.includes('control-call') && seen.includes('control-decode'), 'the hooks ran: the test must see them');
+  assert.ok(seen.includes('control-call') && seen.includes('control-decode') && seen.includes('control-setdata'),
+    'the hooks ran: the test must see them');
   assert.ok(await nothingStolen(own));
   await own.close();
 });
@@ -2264,6 +2269,30 @@ test('v1.4: a sign-up form in login mode is refused as before', async () => {
   const own = await tab('/su/one');
   assert.equal(await run(own, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r: 1,
     s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, null), 'signup');
+  await own.close();
+});
+
+test('SR-A L6: a login never fills a form the sign-up rule takes on positive evidence (one new-password field, a sign-up heading, path or button); a login beside one still fills', async () => {
+  for (const where of ['/su/password?e=alice%40example.com', '/su/rules', '/register/password', '/su/react']) {
+    for (const r of [1, 2]) {
+      const own = await tab(where);
+      const before = got.site.length;
+      const armed = await run(own, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r,
+        s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS }, null);
+      assert.equal(armed, 'signup', `${where} round ${r}`);
+      assert.equal(await own.locator('input[type=file]').count(), 0, `${where}: no drop input`);
+      assert.equal(got.site.length, before, where);
+      await own.close();
+    }
+  }
+  // The login form first, a registration form beside it: the login fills its own form only.
+  const own = await tab('/su/both');
+  const x = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password');
+  assert.equal(x.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('p'), f.get('np')], [PASSWORD, null], 'the login form only');
   await own.close();
 });
 
