@@ -85,6 +85,14 @@ const (
 	OutcomeLoginRejected = "login_rejected"
 	// v1.1.1: a login-only step was sent and the site moved on without asking for a password or a code.
 	OutcomeLoginSent = "login_sent"
+	// v1.4: a sign-up's outcomes (§9.6 "Sign-up mode"): the form was sent and its password fields are gone; the form
+	// was sent (or may have been) and is still there; no sign-up form a fill may take; the form's login field holds
+	// another login; the password does not fit the field's minlength, maxlength or pattern.
+	OutcomeSignedUp      = "signed_up"
+	OutcomeSignupUnclear = "signup_unclear"
+	OutcomeNoSignupForm  = "no_signup_form"
+	OutcomeLoginMismatch = "login_mismatch"
+	OutcomePasswordRules = "password_rules"
 )
 
 // Limits.
