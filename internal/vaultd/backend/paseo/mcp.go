@@ -40,17 +40,6 @@ func (e *callError) Error() string {
 	return "paseo " + e.kind
 }
 
-func kindOf(err error) string {
-	var ce *callError
-	if errors.As(err, &ce) {
-		return ce.kind
-	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return "deadline"
-	}
-	return "unavailable"
-}
-
 // toolResult is the part of a browser tool's MCP result vaultd reads.
 type toolResult struct {
 	OK      bool            `json:"ok"`

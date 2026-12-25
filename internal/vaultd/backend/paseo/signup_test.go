@@ -3,6 +3,7 @@ package paseo_test
 import (
 	"bytes"
 	"context"
+	"hash/fnv"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -332,7 +333,7 @@ func TestPrecheck(t *testing.T) {
 	}
 	cfg := f.ArmCfgs[0]
 	if cfg["v"] != "signup" || cfg["x"] != true || cfg["e"] != true || f.ArmRefs[0] != "" || cfg["k"] != nil ||
-		cfg["h"] != float64(paseo.LoginHash(markerLogin)) {
+		cfg["h"] != float64(loginHash(markerLogin)) {
 		t.Fatalf("cfg: %v", cfg)
 	}
 	if len(f.Uploaded) != 0 || len(f.Opened) != 0 || f.Cleared != 0 || f.AgentCloses != 0 {
@@ -446,12 +447,10 @@ func TestPrecheckRulesSanitized(t *testing.T) {
 	}
 }
 
-// loginHash is arm.js's: the same vectors as pagetest's.
-func TestLoginHash(t *testing.T) {
-	for s, want := range map[string]uint32{"alice@example.com": 2493822278, "  Alice@Example.COM ": 2493822278,
-		"Łucja.Żak@example.com": 3636427451, "": 2166136261} {
-		if got := paseo.LoginHash(s); got != want {
-			t.Errorf("%q: %d, want %d", s, got, want)
-		}
-	}
+// loginHash is arm.js's hash of a login (fill's TestLoginHash pins it) for a login of lower-case ASCII, as
+// markerLogin is: its UTF-16 code units are then its bytes, and the hash is plain 32-bit FNV-1a.
+func loginHash(s string) uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum32()
 }

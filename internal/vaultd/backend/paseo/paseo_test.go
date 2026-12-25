@@ -1103,10 +1103,10 @@ func openerCalls(f *paseotest.Fake) (opener []int, firstArm int) {
 	return opener, firstArm
 }
 
-// embeddedWords is js/words.json as a JSON object.
+// embeddedWords is the fill engine's js/words.json as a JSON object.
 func embeddedWords(t *testing.T) map[string]any {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("js", "words.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "fill", "js", "words.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1115,22 +1115,6 @@ func embeddedWords(t *testing.T) map[string]any {
 		t.Fatal(err)
 	}
 	return w
-}
-
-// The word lists are a JSON object of strings with every list the page functions read.
-func TestWordsFile(t *testing.T) {
-	w := embeddedWords(t)
-	for _, k := range []string{"_source", "triggerText", "triggerAttr", "stop", "loginField", "searchField",
-		"signup", "signupPath", "signupStop", "currentPassword", "changePassword", "mailField", "userField"} {
-		if v, ok := w[k].(string); !ok || v == "" {
-			t.Fatalf("js/words.json: %s missing or not a string", k)
-		}
-	}
-	for k, v := range w {
-		if _, ok := v.(string); !ok {
-			t.Fatalf("js/words.json: %s is not a string", k)
-		}
-	}
 }
 
 // A page that shows its login form: the opener runs once with c:false, answers ready, nothing is clicked; open.js and
@@ -1312,18 +1296,6 @@ func TestOpenerOnlyBeforeRound1(t *testing.T) {
 	check(t, fill(t, b, f.Target()), backend.Done, "")
 	if f.OpenClicks != 1 {
 		t.Fatalf("the second fill clicked %d times", f.OpenClicks)
-	}
-}
-
-// The pause after the pop-up opened is a random 300-700 ms.
-func TestOpenPause(t *testing.T) {
-	lo, hi := time.Hour, time.Duration(0)
-	for range 2000 {
-		d := paseo.OpenPause()
-		lo, hi = min(lo, d), max(hi, d)
-	}
-	if lo < 300*time.Millisecond || hi > 700*time.Millisecond || hi-lo < 300*time.Millisecond {
-		t.Fatalf("pauses from %v to %v", lo, hi)
 	}
 }
 

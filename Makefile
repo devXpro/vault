@@ -11,12 +11,11 @@ integration:
 lint:
 	golangci-lint run --build-tags integration ./...
 
-# vaultd's Paseo page functions against local fake sites in a headless Chromium (Node, Playwright's
-# chromium-headless-shell and, for the back-forward cache, its chromium; see
-# internal/vaultd/backend/paseo/pagetest/page.test.mjs).
+# The fill engine's page functions against local fake sites in a headless Chromium (Node, Playwright's
+# chromium-headless-shell and, for the back-forward cache, its chromium; see fill/pagetest/page.test.mjs).
 pagetest:
-	npm --prefix internal/vaultd/backend/paseo/pagetest ci --ignore-scripts
-	npm --prefix internal/vaultd/backend/paseo/pagetest test
+	npm --prefix fill/pagetest ci --ignore-scripts
+	npm --prefix fill/pagetest test
 
 # vaultd for macOS, signed for the Keychain item's access list and with the hardened runtime (docs/VAULTD.md, "Build
 # and sign"): no get-task-allow, no DYLD environment, so neither a debugger nor an injected library gets into the

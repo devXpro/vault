@@ -2042,7 +2042,7 @@ const stolenNew = async (p) => {
   return s.includes(NEW_PW);
 };
 
-test('v1.4: loginHash is the same in this test, in arm.js (by its answers) and in Go (paseo.loginHash vectors)', () => {
+test('v1.4: loginHash is the same in this test, in arm.js (by its answers) and in Go (fill.loginHash vectors)', () => {
   assert.equal(loginHash('alice@example.com'), 2493822278);
   assert.equal(loginHash('  Alice@Example.COM '), 2493822278);
   assert.equal(loginHash('Łucja.Żak@example.com'), 3636427451);
