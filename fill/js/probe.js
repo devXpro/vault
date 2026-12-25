@@ -6,6 +6,9 @@
   //        or a row of 4-8 digit boxes (a code entered box by box);
   //   lg   a field vaultd filled (the mark CFG.m) that is not a password field is still visible;
   //   err  a field vaultd filled is visible and marked invalid (aria-invalid="true");
+  //   fe   a visible text-like field (text, email, tel, number or no type; no search field) vaultd did not fill is
+  //        marked invalid: after a login step, the step shown again on a new page with its own login field marked
+  //        (v1.4, EF2: "couldn't find that username");
   //   kept a field vaultd filled is still in a document, visible or not;
   //   rs   the top document has finished loading (readyState "complete");
   //   mv   the top page moved since the fill function submitted: the address it stored right before (a property of
@@ -28,7 +31,8 @@
   //        submit controls (without one, its controls) or heading read as a sign-up and none of whose controls reads
   //        as a log-in (a username, a birth date: the site wants more before it makes the account).
   const CFG = __VAULTD_CFG__;
-  const out = { o: false, pw: false, otp: false, lg: false, err: false, kept: false, rs: false, mv: false, cap: false };
+  const out = { o: false, pw: false, otp: false, lg: false, err: false, kept: false, rs: false, mv: false, cap: false,
+    fe: false };
   const W = CFG.w && typeof CFG.w === 'object' ? CFG.w : null;
   if (W) {
     out.li = false;
@@ -200,6 +204,9 @@
       }
     });
     if (!out.cap && challenge(w, doc)) out.cap = true;
+    if (inputs.some((f) => !(CFG.m && f.hasAttribute(CFG.m)) && !f.closest('[role="search"]') &&
+      ['text', 'email', 'tel', 'number', ''].includes((f.getAttribute('type') || 'text').toLowerCase()) &&
+      (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true')) out.fe = true;
     if (CFG.m) {
       const marked = Array.from(doc.querySelectorAll('input[' + CFG.m + ']'));
       if (marked.length > 0) out.kept = true;

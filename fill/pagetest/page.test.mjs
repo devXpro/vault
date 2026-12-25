@@ -625,6 +625,11 @@ const pages = {
       document.querySelector('.body').innerHTML = '<p>Activate your account: we sent you an e-mail.</p>'; });
     </script>`);
   },
+  // F11 (a login's part): an identifier-first login whose server answers an unknown login with a new page: the same
+  // step again, its username field marked invalid and an error text ("Couldn't find that username").
+  '/id-first': () => page(`<h2>Log In</h2><form action="/id-first/next" method="post"><input name="username"
+    id="username" aria-invalid="false"><label><input name="remember" type="checkbox" checked> Keep me logged in</label>
+    <button type="submit">Next</button></form>`),
   // F13: a shop's "my account" page: a login form beside a registration form that asks only for the e-mail (the shop
   // mails a password it makes); ?nl=1: a newsletter form ("Sign up") instead of the registration form.
   '/su/account': (u) => page(`<h1>My account</h1><h2>Login</h2><form action="/submit" method="post">
@@ -995,6 +1000,16 @@ const site = http.createServer(async (req, res) => {
         signupForm(true)));
     return;
   }
+  // EF2 F11: the identifier step again, its own field marked invalid.
+  if (u.pathname === '/id-first/next' && req.method === 'POST') {
+    got.site.push(await body(req));
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(`<h2>Log In</h2><form action="/id-first/next" method="post"><input name="username" id="username"
+      aria-invalid="true" aria-errormessage="uerr"><span id="uerr">Couldn't find that username.</span>
+      <label><input name="remember" type="checkbox" checked> Keep me logged in</label><button type="submit">Next</button>
+      </form>`));
+    return;
+  }
   if (u.pathname === '/check-email') {
     got.site.push(await body(req));
     res.setHeader('Content-Type', 'text/html');
@@ -1253,7 +1268,7 @@ test('H1: an SPA that hides its form keeps nothing after the clear', async () =>
   const r = await vaultdFill(own);
   assert.equal(r.slot.s, 'submitted');
   assert.deepEqual(r.probe, { o: true, pw: false, otp: false, lg: false, err: false, kept: true, rs: true, mv: false,
-    cap: false },
+    cap: false, fe: false },
     'vaultd reports done (after a longer watch: the filled form is hidden, not gone)');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   assert.ok(r.cleared >= 2);
@@ -1326,7 +1341,7 @@ const tab = async (where) => {
 };
 const form = (o) => new URLSearchParams(o).toString();
 const NOTHING_ASKED = { o: true, pw: false, otp: false, lg: false, err: false, kept: false, rs: true, mv: false,
-  cap: false };
+  cap: false, fe: false };
 
 test('control: the old fill (native setter, input, change, requestSubmit) leaves the bank-like login empty', async () => {
   const own = await tab('/bank');
@@ -3133,4 +3148,25 @@ test('EF2 F13: a login form beside a registration form that asks only for the e-
     assert.deepEqual((await values(own)).filter((v) => v !== 'on'), [], `${q}: nothing filled (a checkbox reads "on")`);
     await own.close();
   }
+});
+
+test('EF2 F11 (a login\'s part): a login step the site answers with the same step on a new page, its field marked invalid, reads fe (login_rejected/login_error, never login_sent); a passwordless step does not', async () => {
+  const own = await tab('/id-first');
+  const mark = newMark();
+  const before = got.site.length;
+  const x = await vaultdRound(own, { mark, selector: 'input[name=username]' });
+  assert.equal(x.armed, 'armed', 'a login-only round');
+  assert.equal(x.slot.s === 'submitted' || x.slot.s === 'none', true, JSON.stringify(x.slot));
+  const pr = await probeUntil(own, mark, (y) => y.mv && y.rs);
+  assert.deepEqual(pr, { ...NOTHING_ASKED, mv: true, fe: true }, 'without fe the watch reads login_sent');
+  assert.equal(got.site.length, before + 1);
+  assert.equal(new URLSearchParams(got.site.at(-1)).get('username'), LOGIN);
+  await own.close();
+
+  const pl = await tab('/passwordless');
+  const m2 = newMark();
+  const y = await vaultdRound(pl, { mark: m2, selector: 'input[name=u]' });
+  assert.equal(y.armed, 'armed');
+  assert.deepEqual(await probeUntil(pl, m2, (z) => z.mv && z.rs), { ...NOTHING_ASKED, mv: true }, 'login_sent');
+  await pl.close();
 });

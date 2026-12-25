@@ -68,7 +68,9 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   is registered") is `signup_unclear`, detail `login_page` (no longer `asked_again`), and one whose password step is
   followed by another step (a username, a birth date) is `signup_unclear`, detail `next_step`, never `signed_up`; a forum's sign-up form (a `current-password` field named
   `new-account-password`, its "Sign Up" below the form) is filled and sent; a login form beside a registration form
-  that asks for no password is `no_signup_form`, detail `no_password` (the site makes the password).
+  that asks for no password is `no_signup_form`, detail `no_password` (the site makes the password); a login step the
+  site answers with the same step on a new page, its login field marked invalid ("couldn't find that username"), is
+  `login_rejected`, detail `login_error`, no longer `login_sent`.
 
 ## [1.3.1] - 2026-12-24
 

@@ -268,8 +268,10 @@ runs a `captcha` report end to end (the tab handed to the assistant). The bench'
 server-rendered sign-up and login whose script marks an emptied required field invalid once submitted, posting to a
 slow endpoint, where the page's own run of `probe.js` in the waiting document reads no `err` (the filled fields are
 emptied without events after a native POST) and the site gets the values; a sign-up the site answers with its login
-page (`li`), with the sign-up form again or beside a login form (no `li`); a sign-up whose password step is followed by
-a username and a birth date (`nx`), and a welcome page with a profile and a newsletter form (no `nx`); a forum's
+page (`li`: `signup_unclear`, `login_page`), with the sign-up form again or beside a login form (no `li`); a sign-up whose password step is followed by
+a username and a birth date (`nx`), and a welcome page with a profile and a newsletter form (no `nx`); an
+identifier-first login the site answers with the same step on a new page, its field marked invalid (`fe`), beside a
+passwordless step (no `fe`); a forum's
 sign-up (a `current-password` field named `new-account-password`, "Sign Up" below the form, a path that says nothing)
 filled and sent by that control, never "Log In" or the toggle, its login page still refused; and a login form beside
 an e-mail-only registration form (`no_password`) or a newsletter form (`current_password`). The same pages' old and new

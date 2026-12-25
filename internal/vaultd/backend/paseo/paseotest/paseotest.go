@@ -46,6 +46,7 @@ type After struct {
 type Reading struct {
 	O, Pw, Otp, Lg, Err, Kept, Rs, Mv bool
 	Cap                               bool // a challenge shows (v1.4)
+	Fe                                bool // a text field the fill did not fill marked invalid (v1.4, EF2)
 	Li, Nx                            bool // the site's login form only; a further sign-up step (v1.4, EF2)
 	Fail                              bool // the call answers a Paseo error: no reading
 }
@@ -526,7 +527,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 				return nil, "browser_timeout"
 			}
 			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
-				"rs": r.Rs, "mv": r.Mv, "cap": r.Cap, "li": r.Li, "nx": r.Nx}
+				"rs": r.Rs, "mv": r.Mv, "cap": r.Cap, "fe": r.Fe, "li": r.Li, "nx": r.Nx}
 		default:
 			ref, _ := args["ref"].(string)
 			res = f.evaluate(fn, ref)

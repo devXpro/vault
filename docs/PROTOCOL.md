@@ -1820,7 +1820,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    `maxlength=1` — even without `maxlength`; a field `vaultd` filled never counts, so a numeric customer number is not
    a code field), `lg` (a visible marked input that is not a password
    field: the login `vaultd` filled is still shown, or a password field a toggle turned into text), `err` (a visible
-   marked input with `aria-invalid="true"`), `kept` (a marked input is still in a document, visible or not), `rs` (the
+   marked input with `aria-invalid="true"`), `fe` (v1.4, EF2: a visible text-like input, `text`, `email`, `tel`,
+   `number` or no type and not inside `role=search`, that `vaultd` did not fill, with `aria-invalid="true"`: after a
+   login step, the step shown again on a new page with its own login field marked, "couldn't find that username"),
+   `kept` (a marked input is still in a document, visible or not), `rs` (the
    top document's `readyState` is `complete`), `mv` (the top page moved since the submission: the property step 6
    stored is missing, a new document, or differs from `location.href`, a navigation or an SPA route change; false
    without a mark), `cap` (v1.4: a challenge shows, the site wants a person before it goes on: a visible frame, at
@@ -1849,7 +1852,7 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    | login only | `!o` | `wrong_site`, `next_step_origin` |
    | login only | `pw` | round 2 (steps 3–8, a new key, file and slot) |
    | login only | `otp` | `needs_code` |
-   | login only | `err` | `login_rejected`, `login_error` |
+   | login only | `err` or `fe` (v1.4, EF2: the step again on a new page, its login field marked invalid) | `login_rejected`, `login_error` |
    | password | `!o` | `done`, `left_origin` |
    | password | `otp` | `needs_code` |
    | password | `err` | `rejected`, `password_error` |
@@ -2060,7 +2063,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `needs_code` | sent; the site asks for a one-time code (after a password, or after a login-only step); the report carries `tab` like `done` | maybe | handed over | `needs_code` |
 | `login_sent` | a login-only step was sent and the site moved on without asking for a password or a code (an e-mail link, an app confirmation); the report carries `tab` like `done` (v1.1.1) | no | handed over | `login_sent` |
 | `rejected` | the password was sent and the site still asks for it, or marked it invalid (every filled field is emptied after every outcome, §9.6 step 9); detail `password_error` (an error mark), `asked_again` (a new page asks again), or none (still asked at the end of the watch) | yes | closed | `rejected` |
-| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1) | no | closed | `login_rejected` |
+| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`; v1.4, EF2: also the step shown again on a new page with its own login field marked invalid) (v1.1.1) | no | closed | `login_rejected` |
 | `captcha` | v1.4 (EF1b): a login step (detail `login_step`) or a password step (`password_step`) was sent and the site shows a challenge ("verify you are human": §9.6 step 8's `cap`) with nothing else asked: it waits for a person. Never `done`, `login_sent` or `login_rejected`; the report carries `tab` like `done` | no (`login_step`), yes (`password_step`) | handed over | `captcha` (the record is neither marked used nor changed) |
 | `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), the submit control stayed disabled (`button_disabled`), the click hit a show-password toggle (`wrong_control`), or the browser found the form invalid (`form_invalid`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
