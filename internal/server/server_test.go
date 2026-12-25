@@ -100,6 +100,15 @@ func TestManifestAndConformance(t *testing.T) {
 	if !r.OK() {
 		t.Fatal(r.String())
 	}
+	if !m.Usage {
+		t.Fatal("the manifest does not declare usage")
+	}
+	for _, check := range []string{"usage: report", "refuse: unsigned usage", "refuse: wrong scope on usage",
+		"refuse: usage with a person"} {
+		if !strings.Contains(r.String(), check) {
+			t.Fatalf("the suite did not check %q:\n%s", check, r.String())
+		}
+	}
 }
 
 // hubClient plays the hub's gateway: it signs every request with the identity of one person and scope.

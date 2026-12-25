@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devXpro/family-hub/pkg/contract"
+
 	"github.com/devXpro/vault/internal/core"
 	"github.com/devXpro/vault/internal/crypt"
 	"github.com/devXpro/vault/internal/store"
@@ -54,11 +56,11 @@ func TestUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &server{svc: svc, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	get := func() (int, usage) {
+	get := func() (int, contract.Usage) {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		s.usage(rec, httptest.NewRequest(http.MethodGet, pathUsage, nil))
-		var u usage
+		s.usage(rec, httptest.NewRequest(http.MethodGet, contract.PathUsage, nil))
+		var u contract.Usage
 		if rec.Code == http.StatusOK {
 			if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
 				t.Fatal(err)
@@ -108,7 +110,7 @@ func TestUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	(&server{svc: empty, log: s.log}).usage(rec, httptest.NewRequest(http.MethodGet, pathUsage, nil))
+	(&server{svc: empty, log: s.log}).usage(rec, httptest.NewRequest(http.MethodGet, contract.PathUsage, nil))
 	if body := rec.Body.String(); body != `{"accounts":[],"shared":0}`+"\n" {
 		t.Fatalf("an empty store: %q", body)
 	}
@@ -116,12 +118,12 @@ func TestUsage(t *testing.T) {
 
 func TestUsageNeedsTheHub(t *testing.T) {
 	ts, _ := start(t)
-	res, err := http.Get(ts.URL + pathUsage)
+	res, err := http.Get(ts.URL + contract.PathUsage)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("an unsigned GET %s: %d", pathUsage, res.StatusCode)
+		t.Fatalf("an unsigned GET %s: %d", contract.PathUsage, res.StatusCode)
 	}
 }

@@ -103,7 +103,17 @@ func (r *runner) tab(ctx context.Context) {
 	r.result("tab: get", err)
 	if r.tabDoc != nil {
 		r.actionIcons(*r.tabDoc)
+		r.attentionWords(*r.tabDoc)
 		r.tabPage(ctx, *r.tabDoc)
+	}
+}
+
+// attentionWords warns of an attention card without a subtitle: when its title quotes words that are not the module's
+// own (an assistant's request), the subtitle must say whose they are, or the person reads them as the hub's.
+func (r *runner) attentionWords(doc contract.TabDocument) {
+	if a := doc.Attention; a != nil && strings.TrimSpace(a.Subtitle) == "" {
+		r.warn("tab: attention words", "the attention card has no subtitle; when its title quotes someone else's words "+
+			"(an assistant's request), the subtitle must say whose they are (docs/CONTRACT.md, \"The attention card\")")
 	}
 }
 
@@ -262,6 +272,9 @@ func checkItem(it contract.OutboxItem, kinds []string) error {
 			return fmt.Errorf("expires_at is not RFC 3339")
 		}
 	}
+	if err := checkLive(it); err != nil {
+		return err
+	}
 	switch it.Kind {
 	case contract.NotifyAlert:
 		if it.Speech != "" || it.RingFor != 0 {
@@ -279,6 +292,22 @@ func checkItem(it contract.OutboxItem, kinds []string) error {
 		if it.RingFor != 0 && (it.RingFor < contract.ItemRingMin || it.RingFor > contract.ItemRingMax) {
 			return fmt.Errorf("ring_for must be 0 or %d..%d", contract.ItemRingMin, contract.ItemRingMax)
 		}
+	}
+	return nil
+}
+
+// checkLive reports the rule of OutboxItem.Live that it breaks: live is an alert's, never with a url, and names a
+// session id of the contract's form.
+func checkLive(it contract.OutboxItem) error {
+	switch {
+	case it.Live == nil:
+		return nil
+	case it.Kind != contract.NotifyAlert:
+		return fmt.Errorf("live is for alerts only")
+	case it.URL != "":
+		return fmt.Errorf("an alert has a url or live, not both")
+	case !contract.LiveSessionPattern.MatchString(it.Live.Session):
+		return fmt.Errorf("live.session does not match %s", contract.LiveSessionPattern)
 	}
 	return nil
 }

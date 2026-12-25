@@ -70,7 +70,7 @@ func New(cfg Config) http.Handler {
 	form := v.Middleware(contract.ScopeForm)
 	mux.Handle("GET "+contract.PathForm, form(http.HandlerFunc(s.formGet)))
 	mux.Handle("POST "+contract.PathForm, form(http.HandlerFunc(s.formPost)))
-	mux.Handle("GET "+pathUsage, v.Middleware(scopeUsage)(http.HandlerFunc(s.usage)))
+	mux.Handle("GET "+contract.PathUsage, v.Middleware(contract.ScopeUsage)(http.HandlerFunc(s.usage)))
 
 	// http.api is /api for the public sub-path only (PROTOCOL §11): the receivers call it. Everything else under
 	// /api takes an app identity first and then answers 404.
