@@ -69,7 +69,8 @@ func generateAlphabet(symbols string) (string, bool) {
 // and a digit (and a symbol for contract.SymbolsExtended), no run of one character longer than r.MaxConsecutive (when
 // set) and, when r.Pattern is set and match is not nil, match(candidate) holds; else the next candidate is drawn.
 // After contract.GenerateMaxTries candidates, or for an unknown Symbols, it is ErrRules; an error of rng is returned
-// as is. The caller owns the value and overwrites it after use.
+// as is. The value is a Go string, which nobody can overwrite (only the candidate buffers are cleared): Generate is for
+// tests and Go clients (a fake phone, a test stand); the phone makes its values in its own code and wipes them.
 func Generate(rng io.Reader, r contract.GenerateRule, match func(string) bool) (string, error) {
 	n, err := GenerateLength(r)
 	if err != nil {
@@ -98,7 +99,9 @@ func Generate(rng io.Reader, r contract.GenerateRule, match func(string) bool) (
 			c[i] = alphabet[k]
 		}
 		if acceptCandidate(c, r, match) {
-			return string(c), nil
+			v := string(c)
+			clear(c)
+			return v, nil
 		}
 	}
 	clear(c)
