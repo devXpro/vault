@@ -89,7 +89,10 @@ type Vault struct {
 	RepairAnswer string
 	// V110 makes the fake refuse, as invalid, a report whose outcome a v1.1.0 module does not know (the v1.1.1
 	// outcomes not_accepted, login_rejected, login_sent), as that module does; refused records them.
-	V110    bool
+	V110 bool
+	// V13 makes the fake refuse, as invalid, a report whose outcome a v1.3 module does not know (v1.4's captcha), as
+	// that module does; refused records them.
+	V13     bool
 	refused []Report
 
 	Keys    chan Key
@@ -395,7 +398,7 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 		}
 		got := Report{Rcv: rc.ID, Req: rep.Req, Outcome: rep.Outcome, Detail: rep.Detail, Tab: rep.Tab}
 		v.mu.Lock()
-		if v.V110 && !slices.Contains(v110Outcomes, rep.Outcome) {
+		if v.V110 && !slices.Contains(v110Outcomes, rep.Outcome) || v.V13 && rep.Outcome == wire.OutcomeCaptcha {
 			v.refused = append(v.refused, got)
 			v.mu.Unlock()
 			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
@@ -420,7 +423,7 @@ var v110Outcomes = []string{wire.OutcomeDone, wire.OutcomeNeedsCode, wire.Outcom
 	wire.OutcomeNoLoginForm, wire.OutcomeTargetGone, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout,
 	wire.OutcomeEnvelopeInvalid}
 
-// Refused are the reports the fake refused as a v1.1.0 module would (V110), in order.
+// Refused are the reports the fake refused as a v1.1.0 or v1.3 module would (V110, V13), in order.
 func (v *Vault) Refused() []Report {
 	v.mu.Lock()
 	defer v.mu.Unlock()

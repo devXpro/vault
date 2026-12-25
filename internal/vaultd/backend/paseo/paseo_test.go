@@ -517,12 +517,15 @@ func TestWatch(t *testing.T) {
 			backend.NeedsCode, "", 3, 1, true},
 		{"login step leaves the origin", loginStep, [][]paseotest.Reading{{r("away")}},
 			backend.WrongSite, "next_step_origin", 2, 1, false},
-		// v1.4 (the bench's F6): the login step again on a new page, behind a challenge: never login_sent; the watch
-		// waits to its end (a challenge may pass by itself) unless a password step or a code comes.
+		// v1.4 (the bench's F6): the login step again on a new page, behind a challenge: captcha, never login_sent or
+		// login_rejected, and the tab is handed over for a person to solve it; the watch waits to its end (a challenge
+		// may pass by itself) unless a password step or a code comes.
 		{"login step behind a challenge", loginStep, [][]paseotest.Reading{{r("cap", "mv")}},
-			backend.LoginRejected, "captcha", -10, 1, false},
+			backend.Captcha, "login_step", -10, 1, true},
 		{"login step, the field stays, a challenge", loginStep, [][]paseotest.Reading{{r("lg", "kept", "cap")}},
-			backend.LoginRejected, "captcha", -10, 1, false},
+			backend.Captcha, "login_step", -10, 1, true},
+		{"login step, an error and a challenge", loginStep, [][]paseotest.Reading{{r("lg", "err", "kept", "cap")}},
+			backend.LoginRejected, "login_error", 2, 1, false},
 		{"login step, a challenge, then the password step", twoSteps,
 			[][]paseotest.Reading{append(times(4, r("cap")), r("pw")), nil}, backend.Done, "", 2, 2, true},
 		{"login step, a challenge, then a code", loginStep, [][]paseotest.Reading{append(times(4, r("cap")), r("otp"))},
@@ -556,6 +559,21 @@ func TestWatch(t *testing.T) {
 		{"hidden form comes back with an error", nil,
 			[][]paseotest.Reading{append(times(4, r("kept")), r("lg", "err", "kept"))},
 			backend.Rejected, "password_error", 6, 1, false},
+		// v1.4 (EF1b): the password went out and the page waits for a person to solve a challenge ("verifying you are
+		// human"): captcha at the end of the watch, never done, the tab handed over; a challenge that passes by itself
+		// ends done; a password field still asked stays rejected; a code or another origin decide as before.
+		{"password round, a challenge", nil, [][]paseotest.Reading{{r("cap", "mv")}},
+			backend.Captcha, "password_step", -10, 1, true},
+		{"password round, a challenge on the same document", nil, [][]paseotest.Reading{{r("kept", "cap")}},
+			backend.Captcha, "password_step", -10, 1, true},
+		{"password round, a challenge that passes", nil,
+			[][]paseotest.Reading{append(times(6, r("cap", "mv")), r("mv"))}, backend.Done, "", 8, 1, true},
+		{"password round, a challenge beside the form asked again", nil,
+			[][]paseotest.Reading{{r("pw", "kept", "cap")}}, backend.Rejected, "", -10, 1, false},
+		{"password round, a challenge and a code", nil, [][]paseotest.Reading{{r("otp", "cap")}},
+			backend.NeedsCode, "", 2, 1, true},
+		{"password round, a challenge, never loaded", nil, [][]paseotest.Reading{{r("cap", "loading")}},
+			backend.Captcha, "password_step", -10, 1, true},
 		{"password round, code", nil, [][]paseotest.Reading{{r("otp")}}, backend.NeedsCode, "", 2, 1, true},
 		{"password round leaves the origin", nil, [][]paseotest.Reading{{r("away")}},
 			backend.Done, "left_origin", 2, 1, true},

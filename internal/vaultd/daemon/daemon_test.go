@@ -250,6 +250,7 @@ func TestReportCarriesTab(t *testing.T) {
 		{backend.LoginSent, "1765480000001-4", "1765480000001-4"},
 		{backend.LoginRejected, "1765480000001-5", ""},
 		{backend.NotAccepted, "1765480000001-6", ""},
+		{backend.Captcha, "1765480000001-9", "1765480000001-9"},
 	} {
 		b.mu.Lock()
 		b.outcome, b.tab = c.outcome, c.tab
@@ -320,6 +321,33 @@ func TestReportFallback(t *testing.T) {
 	}
 	if n := strings.Count(e.logs.String(), "sent again as the nearest"); n != 3 {
 		t.Fatalf("%d fallback log lines", n)
+	}
+}
+
+// A vault from before v1.4 refuses captcha as invalid: the report goes once more at once as login_sent (its tab kept,
+// the record untouched) with captcha as the detail; the status keeps captcha.
+func TestReportFallbackCaptcha(t *testing.T) {
+	b := &recBackend{}
+	e := newEnv(t, store.NewMemory(""), b)
+	e.v.V13 = true
+	r := e.pair(t)
+	e.start(t)
+	b.mu.Lock()
+	b.outcome, b.tab = backend.Captcha, "1765480000001-10"
+	b.mu.Unlock()
+	req := "lr_CCCCCCCCCCCCCCCCCCCCCA"
+	k := login(t, e, r.ID, req, target)
+	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
+		Envelope: e.v.Seal(e.dev, k, site, "bella@example.com", "pw", target, exp())})
+	want := vaulttest.Report{Rcv: r.ID, Req: req, Outcome: "login_sent", Detail: "captcha", Tab: "1765480000001-10"}
+	if rep := report(t, e.v); rep != want {
+		t.Fatalf("report %+v, want %+v", rep, want)
+	}
+	if rf := e.v.Refused(); len(rf) != 1 || rf[0].Outcome != "captcha" || rf[0].Tab != "1765480000001-10" {
+		t.Fatalf("refused %+v", rf)
+	}
+	if st := e.d.Status(); len(st.Recent) != 1 || st.Recent[0].Outcome != "captcha" {
+		t.Fatalf("recent %+v", st.Recent)
 	}
 }
 

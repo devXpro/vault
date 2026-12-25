@@ -28,6 +28,7 @@ const (
 	NotAccepted        = fill.NotAccepted
 	LoginRejected      = fill.LoginRejected
 	LoginSent          = fill.LoginSent
+	Captcha            = fill.Captcha
 
 	// Outcomes of a sign-up (Mode ModeSignup, PROTOCOL.md §9.6 "Sign-up mode").
 
@@ -69,9 +70,9 @@ type FillRequest struct {
 	Mode string
 }
 
-// FillResult is what a fill gives back: never a value, a URL or page text. Tab (done, needs_code and login_sent only)
-// is the backend's own tab where the site's session now continues, handed to the agent after its login tab was closed
-// (a Paseo browserId, wire.TabSyntax); "" when there is none.
+// FillResult is what a fill gives back: never a value, a URL or page text. Tab (done, needs_code, login_sent and
+// captcha only) is the backend's own tab where the site's session now continues, handed to the agent after its login
+// tab was closed (a Paseo browserId, wire.TabSyntax); "" when there is none.
 type FillResult = fill.Result
 
 // Backend fills a login form. It MUST NOT log, store or return a value, and MUST fill only a document whose origin,

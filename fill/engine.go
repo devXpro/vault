@@ -157,9 +157,10 @@ func (j *job) stands(o Outcome) bool {
 	return handsOver(o)
 }
 
-// handsOver tells the outcomes after which the site's session goes on in the fill's tab: it is handed to the caller.
+// handsOver tells the outcomes after which the site's session goes on in the fill's tab: it is handed to the caller
+// (after captcha, so that a person can solve the challenge there).
 func handsOver(o Outcome) bool {
-	return o == Done || o == NeedsCode || o == LoginSent
+	return o == Done || o == NeedsCode || o == LoginSent || o == Captcha
 }
 
 // note records a refusal of the driver.
@@ -213,11 +214,12 @@ func (j *job) eval(ctx context.Context, fn string, cfg map[string]any, ref strin
 }
 
 // finish runs after every fill, whatever its outcome: it empties every field the fill filled in its tab. After done,
-// needs_code and login_sent it then hands the fill's tab (emptied) to the caller: it closes the caller's login tab and
-// reports the tab's id in res.Tab, so that a site which keeps its session in one tab (a bank) is not reloaded away
-// from it. After every other outcome it closes the fill's tab and leaves the caller's. When the field-clearing page
-// function fails twice, the tab may still hold a value: it is closed whatever the outcome, needs_code included,
-// nothing is handed over (res.Tab stays empty), and after done the caller's tab is reloaded.
+// needs_code, login_sent and captcha it then hands the fill's tab (emptied) to the caller: it closes the caller's
+// login tab and reports the tab's id in res.Tab, so that a site which keeps its session in one tab (a bank) is not
+// reloaded away from it, and a challenge stays where a person can solve it. After every other outcome it closes the
+// fill's tab and leaves the caller's. When the field-clearing page function fails twice, the tab may still hold a
+// value: it is closed whatever the outcome, needs_code included, nothing is handed over (res.Tab stays empty), and
+// after done the caller's tab is reloaded.
 //
 // Before a hand-over it reads the tab's URL as the caller would list it (SR4 L2): a URL that carries the password (a
 // page sent the form by GET with its own script) is never handed over; the tab is closed and the outcome is
@@ -841,8 +843,9 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 			return Result{}, false, false
 		case r.Cap:
 			// No password step and a challenge shows (often the login step again, on a new page whose field the fill
-			// never marked): the site did not take the step yet; a person must solve it (v1.4, never login_sent).
-			return result(LoginRejected, "captcha"), false, true
+			// never marked): the site did not take the step yet; a person must solve it (v1.4, never login_sent or
+			// login_rejected).
+			return result(Captcha, "login_step"), false, true
 		case r.Lg:
 			return result(LoginRejected, "login_stays"), false, true
 		default:
@@ -866,6 +869,12 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 	case r.Pw || r.Lg:
 		return result(Rejected, ""), false, true
 	// Nothing is asked from here on.
+	case r.Cap && early:
+		// A challenge shows ("verifying you are human"): it may pass by itself, so the watch goes on.
+		return Result{}, false, false
+	case r.Cap:
+		// The password went out and the site waits for a person to solve a challenge: never done (v1.4).
+		return result(Captcha, "password_step"), false, true
 	case early && (r.Mv || same >= sameDocDone):
 		return result(Done, ""), false, true
 	case early:

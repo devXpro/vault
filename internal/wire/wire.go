@@ -86,6 +86,9 @@ const (
 	OutcomeLoginRejected = "login_rejected"
 	// v1.1.1: a login-only step was sent and the site moved on without asking for a password or a code.
 	OutcomeLoginSent = "login_sent"
+	// v1.4: a login's step was sent and the site shows a challenge ("verify you are human") that waits for a person;
+	// the receiver's tab is handed over as after login_sent.
+	OutcomeCaptcha = "captcha"
 	// v1.4: a sign-up's outcomes (§9.6 "Sign-up mode"): the form was sent and its password fields are gone; the form
 	// was sent (or may have been) and is still there; no sign-up form a fill may take; the form's login field holds
 	// another login; the password does not fit the field's minlength, maxlength or pattern.
@@ -241,9 +244,9 @@ type Report struct {
 	Req     string `json:"req"`
 	Outcome string `json:"outcome"`
 	Detail  string `json:"detail,omitempty"`
-	// Tab (v1.1, done and needs_code only; v1.1.1 also login_sent) is the receiver's own tab where the site's session
-	// now continues, handed to the agent (TabSyntax), e.g. a Paseo browserId; vault passes it to the assistant in
-	// vault_wait.
+	// Tab (v1.1, done and needs_code only; v1.1.1 also login_sent; v1.4 also captcha) is the receiver's own tab where
+	// the site's session now continues, handed to the agent (TabSyntax), e.g. a Paseo browserId; vault passes it to the
+	// assistant in vault_wait.
 	Tab string `json:"tab,omitempty"`
 }
 

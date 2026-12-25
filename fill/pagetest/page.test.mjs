@@ -529,6 +529,9 @@ const pages = {
   // F6: an identifier-first login whose server answers the e-mail step with the e-mail form again and a challenge
   // widget in a closed shadow root (a "Verify you are human" checkbox), never a password step.
   '/cap/identifier': () => page(IDENTIFIER('')),
+  // EF1b: a classic login whose server answers the password with a "Verify you are human" page: no form, a challenge
+  // frame, nothing else asked (an interstitial that waits for a person).
+  '/cap/verify-login': () => page(`<h1>Sign in</h1><form action="/cap/verify" method="post">${LOGIN_FORM}</form>`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -778,6 +781,12 @@ const site = http.createServer(async (req, res) => {
     got.site.push(await body(req));
     res.setHeader('Content-Type', 'text/html');
     res.end(page(IDENTIFIER(CHALLENGE.shadow)));
+    return;
+  }
+  if (u.pathname === '/cap/verify' && req.method === 'POST') {
+    got.site.push(await body(req));
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(`<h1>Verify you are human</h1><p>The site needs to check your connection.</p>${CHALLENGE.turnstile}`));
     return;
   }
   if (u.pathname === '/check-email') {
@@ -2662,7 +2671,7 @@ test('EF1 F2: a sign-up answered with a new page asking again behind a challenge
   await own.close();
 });
 
-test('EF1 F6: an e-mail step answered with the same step behind a challenge (cap: login_rejected/captcha, never login_sent)', async () => {
+test('EF1 F6: an e-mail step answered with the same step behind a challenge (cap: captcha/login_step since EF1b, never login_sent or login_rejected)', async () => {
   const own = await tab('/cap/identifier');
   const mark = newMark();
   const before = got.site.length;
@@ -2673,5 +2682,19 @@ test('EF1 F6: an e-mail step answered with the same step behind a challenge (cap
   assert.deepEqual(pr, { ...NOTHING_ASKED, mv: true, cap: true }, 'without cap the watch reads login_sent');
   assert.equal(got.site.length, before + 1);
   assert.ok(!got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'only the login went out');
+  await own.close();
+});
+
+test('EF1b: a password step answered with a "verify you are human" page: the form gone, a challenge (cap: captcha/password_step, never done)', async () => {
+  const own = await tab('/cap/verify-login');
+  const mark = newMark();
+  const before = got.site.length;
+  const x = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password');
+  assert.equal(x.dropHadPassword, true);
+  const pr = await probeUntil(own, mark, (y) => y.cap && y.rs);
+  assert.deepEqual(pr, { ...NOTHING_ASKED, mv: true, cap: true }, 'without cap the watch reads done');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the password went out');
   await own.close();
 });

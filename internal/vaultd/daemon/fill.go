@@ -98,8 +98,8 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	if !wire.DetailCode.MatchString(detail) {
 		detail = ""
 	}
-	if (res.Outcome == backend.Done || res.Outcome == backend.NeedsCode || res.Outcome == backend.LoginSent) &&
-		wire.TabSyntax.MatchString(res.Tab) {
+	if (res.Outcome == backend.Done || res.Outcome == backend.NeedsCode || res.Outcome == backend.LoginSent ||
+		res.Outcome == backend.Captcha) && wire.TabSyntax.MatchString(res.Tab) {
 		*tab = res.Tab // the tab the agent continues in (D4)
 	}
 	return res.Outcome, detail
@@ -117,21 +117,26 @@ func (d *Daemon) targetLock(target string) *sync.Mutex {
 	return l
 }
 
-// olderOutcome is the nearest outcome a vault from before v1.1.1 knows, for the outcomes it does not; "" for the rest.
-// A sign-up's outcomes have none: a vault that asks for a sign-up knows them (§9.7).
+// olderOutcome is the nearest outcome an older vault knows, for the outcomes it does not; "" for the rest: before
+// v1.1.1 not_accepted, login_rejected and login_sent, before v1.4 captcha. A sign-up's outcomes have none: a vault that
+// asks for a sign-up knows them (§9.7).
 func olderOutcome(o backend.Outcome) backend.Outcome {
 	switch o {
 	case backend.NotAccepted, backend.LoginRejected:
 		return backend.Rejected
 	case backend.LoginSent:
 		return backend.NeedsCode // the session goes on in the handed-over tab, as after a code request
+	case backend.Captcha:
+		// The tab is handed over and the site waits for something outside the fill; the record is not touched (a
+		// done would mark it used and confirm a sign-up's password).
+		return backend.LoginSent
 	}
 	return ""
 }
 
 // report sends a request's outcome, retrying for up to a minute; the poll's repeated envelope event also repeats it.
-// A vault from before v1.1.1 refuses the outcomes it does not know as invalid: the report then goes once more, at
-// once, with the nearest outcome it knows and the real one as the detail (the status keeps the real one).
+// An older vault refuses the outcomes it does not know as invalid: the report then goes once more, at once, with the
+// nearest outcome it knows and the real one as the detail (the status keeps the real one).
 func (d *Daemon) report(ctx context.Context, p *store.Pairing, client *api.Client, req string, dr *doneReq) {
 	d.mu.Lock()
 	if dr.reported || dr.reporting {
