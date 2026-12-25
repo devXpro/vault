@@ -53,8 +53,12 @@ const (
 	name = "bellas-macbook-pro"
 )
 
-// fillBackend records what vaultd asked it to fill, and hands its own tab over after the login.
-type fillBackend struct{ got chan string }
+// fillBackend records what vaultd asked it to fill, and hands its own tab over after the login. A fill ends done, or
+// with the outcome waiting in next.
+type fillBackend struct {
+	got  chan string
+	next chan backend.Outcome
+}
 
 func (*fillBackend) Prefix() string { return "browser" }
 
@@ -64,7 +68,12 @@ func (*fillBackend) ValidTarget(t string) bool {
 
 func (b *fillBackend) Fill(_ context.Context, r backend.FillRequest) backend.FillResult {
 	b.got <- string(r.Fields.Login) + "|" + string(r.Fields.Password) + "|" + strings.Join(r.Origins, ",")
-	return backend.FillResult{Outcome: backend.Done, Tab: tab}
+	select {
+	case o := <-b.next:
+		return backend.FillResult{Outcome: o, Tab: tab}
+	default:
+		return backend.FillResult{Outcome: backend.Done, Tab: tab}
+	}
 }
 
 // world is one vault module, the hub's gateway in front of its receiver API, and one person with an iPhone.
@@ -314,7 +323,7 @@ type runner struct {
 
 func (w *world) start(dir string) *runner {
 	w.t.Helper()
-	fb := &fillBackend{got: make(chan string, 4)}
+	fb := &fillBackend{got: make(chan string, 4), next: make(chan backend.Outcome, 1)}
 	d := daemon.New(daemon.Config{Store: vstore.NewMemory(dir), Backends: []backend.Backend{fb}, Version: "test",
 		Log: slog.New(slog.DiscardHandler), Hostname: func() (string, error) { return host, nil }})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -630,6 +639,29 @@ func TestEnvelopeFromAnotherPhone(t *testing.T) {
 	}
 	if st := r.d.Status(); st.LastError != "device_changed" || len(st.Recent) != 1 ||
 		st.Recent[0].Outcome != "envelope_invalid" {
+		t.Fatalf("the status: %+v", st)
+	}
+	w.done(r)
+}
+
+// TestCaptcha (v1.4): a fill that ends with a challenge waiting for a person is reported as captcha with vaultd's tab;
+// the module takes it, and vault_wait hands the tab to the assistant with the captcha sentence. The next login is
+// unaffected.
+func TestCaptcha(t *testing.T) {
+	w := newWorld(t)
+	w.addRecord()
+	r := w.start(t.TempDir())
+	w.pair(r)
+
+	r.fill.next <- backend.Captcha
+	id := w.login(w.phone)
+	r.filled(t)
+	data := w.ended(id)
+	if data["status"] != "captcha" || data["tab"] != tab ||
+		!strings.Contains(data["message"], "'verify you are human' check and waits for a person, in your tab "+tab) {
+		t.Fatalf("vault_wait after a challenge: %+v", data)
+	}
+	if st := r.d.Status(); len(st.Recent) != 1 || st.Recent[0].Outcome != "captcha" {
 		t.Fatalf("the status: %+v", st)
 	}
 	w.done(r)

@@ -336,6 +336,7 @@ var statusLeads = map[string]contract.TabLead{
 	"status.done_left":        {Symbol: "done", Tone: contract.ToneSuccess},
 	"status.needs_code":       {Symbol: "attention", Tone: contract.ToneWarning},
 	"status.login_sent":       {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.captcha":          {Symbol: "attention", Tone: contract.ToneWarning},
 	"status.wrong_site":       {Symbol: "attention", Tone: contract.ToneWarning},
 	"status.no_login_form":    {Symbol: "attention", Tone: contract.ToneWarning},
 	"status.target_gone":      {Symbol: "attention", Tone: contract.ToneWarning},

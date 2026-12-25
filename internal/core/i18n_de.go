@@ -81,6 +81,7 @@ var textsDE = map[string]string{
 	"status.login_sent":       "Website wartet auf Bestätigung",
 	"status.login_rejected":   "Login abgelehnt",
 	"status.not_accepted":     "Formular nahm Eingabe nicht an",
+	"status.captcha":          "Captcha zu lösen",
 	"status.done_left":        "angemeldet, dann andere Website",
 
 	"confirm.login_title":     "Bei %s anmelden?",

@@ -125,16 +125,18 @@ func (s *Service) Receive(ctx context.Context, op string, body []byte) (any, err
 
 func knownOutcome(o string) bool {
 	return slices.Contains([]string{wire.OutcomeDone, wire.OutcomeNeedsCode, wire.OutcomeLoginSent, wire.OutcomeRejected,
-		wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite, wire.OutcomeNoLoginForm,
-		wire.OutcomeTargetGone, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout, wire.OutcomeEnvelopeInvalid,
-		wire.OutcomeSignedUp, wire.OutcomeSignupUnclear, wire.OutcomeNoSignupForm, wire.OutcomeLoginMismatch,
-		wire.OutcomePasswordRules}, o)
+		wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeCaptcha, wire.OutcomeWrongSite,
+		wire.OutcomeNoLoginForm, wire.OutcomeTargetGone, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout,
+		wire.OutcomeEnvelopeInvalid, wire.OutcomeSignedUp, wire.OutcomeSignupUnclear, wire.OutcomeNoSignupForm,
+		wire.OutcomeLoginMismatch, wire.OutcomePasswordRules}, o)
 }
 
 // handsOverTab reports whether a report with this outcome may name a tab: only after a fill that went through and left
-// the site's session in the receiver's tab (done, needs_code, login_sent).
+// the site's session in the receiver's tab (done, needs_code, login_sent), or that left a challenge there for a
+// person (captcha).
 func handsOverTab(outcome string) bool {
-	return outcome == wire.OutcomeDone || outcome == wire.OutcomeNeedsCode || outcome == wire.OutcomeLoginSent
+	return outcome == wire.OutcomeDone || outcome == wire.OutcomeNeedsCode || outcome == wire.OutcomeLoginSent ||
+		outcome == wire.OutcomeCaptcha
 }
 
 // authed is a call the receiver API authorized.

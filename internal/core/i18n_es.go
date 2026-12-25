@@ -81,6 +81,7 @@ var textsES = map[string]string{
 	"status.login_sent":       "el sitio espera confirmación",
 	"status.login_rejected":   "usuario rechazado",
 	"status.not_accepted":     "el formulario no aceptó los datos",
+	"status.captcha":          "captcha por resolver",
 	"status.done_left":        "sesión iniciada, luego otro sitio",
 
 	"confirm.login_title":     "¿Iniciar sesión en %s?",

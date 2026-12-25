@@ -83,6 +83,7 @@ var textsEN = map[string]string{
 	"status.login_sent":       "site awaits confirmation",
 	"status.login_rejected":   "login refused",
 	"status.not_accepted":     "form refused input",
+	"status.captcha":          "captcha to solve",
 	"status.done_left":        "logged in, then another site",
 
 	"confirm.login_title":     "Log in to %s?",

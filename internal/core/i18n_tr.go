@@ -81,6 +81,7 @@ var textsTR = map[string]string{
 	"status.login_sent":       "site onay bekliyor",
 	"status.login_rejected":   "kullanıcı adı reddedildi",
 	"status.not_accepted":     "form girişi kabul etmedi",
+	"status.captcha":          "captcha çözülmeli",
 	"status.done_left":        "giriş yapıldı, sonra başka site",
 
 	"confirm.login_title":     "%s sitesine giriş yapılsın mı?",

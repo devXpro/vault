@@ -81,6 +81,7 @@ var textsRU = map[string]string{
 	"status.login_sent":       "сайт ждёт подтверждения",
 	"status.login_rejected":   "логин не подошёл",
 	"status.not_accepted":     "форма не приняла ввод",
+	"status.captcha":          "нужно пройти капчу",
 	"status.done_left":        "вход выполнен, затем другой сайт",
 
 	"confirm.login_title":     "Войти в %s?",

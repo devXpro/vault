@@ -81,6 +81,7 @@ var textsAR = map[string]string{
 	"status.login_sent":       "الموقع ينتظر التأكيد",
 	"status.login_rejected":   "رُفض اسم الدخول",
 	"status.not_accepted":     "لم يقبل النموذج الإدخال",
+	"status.captcha":          "يلزم حلّ اختبار التحقق",
 	"status.done_left":        "تم تسجيل الدخول، ثم موقع آخر",
 
 	"confirm.login_title":     "تسجيل الدخول إلى %s؟",

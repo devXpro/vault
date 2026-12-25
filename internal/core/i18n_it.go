@@ -81,6 +81,7 @@ var textsIT = map[string]string{
 	"status.login_sent":       "il sito attende conferma",
 	"status.login_rejected":   "login rifiutato",
 	"status.not_accepted":     "il modulo non ha accettato i dati",
+	"status.captcha":          "captcha da risolvere",
 	"status.done_left":        "accesso eseguito, poi un altro sito",
 
 	"confirm.login_title":     "Accedere a %s?",

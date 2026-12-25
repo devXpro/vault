@@ -74,6 +74,12 @@ func TestDirectOrPick(t *testing.T) {
 // fillAndReport drives a direct request to the receiver's report, which carries tab.
 func fillAndReport(e *env, r *receiver, in LoginIn, outcome, tab string) (string, error) {
 	e.t.Helper()
+	return fillAndReportDetail(e, r, in, outcome, "", tab)
+}
+
+// fillAndReportDetail is fillAndReport with the report's detail.
+func fillAndReportDetail(e *env, r *receiver, in LoginIn, outcome, detail, tab string) (string, error) {
+	e.t.Helper()
 	a := e.alice
 	in.Receiver, in.Target = "mac", target
 	e.clock.add(confirmWindow + time.Second) // a fresh budget of confirmations and of the receiver's calls
@@ -84,7 +90,7 @@ func fillAndReport(e *env, r *receiver, in LoginIn, outcome, tab string) (string
 		e.t.Fatal(err)
 	}
 	r.poll() // the envelope
-	_, err := r.call(wire.OpReport, wire.Report{Common: r.common(), Req: id, Outcome: outcome, Tab: tab})
+	_, err := r.call(wire.OpReport, wire.Report{Common: r.common(), Req: id, Outcome: outcome, Detail: detail, Tab: tab})
 	return id, err
 }
 
@@ -229,7 +235,58 @@ func TestThreeOutcomes(t *testing.T) {
 	}
 }
 
-// TestNewStatusesOnTheScreen: the recent requests name the three outcomes in the person's language.
+// TestCaptcha (v1.4): a login that ends with a challenge waiting for a person is captcha, with a sentence and a screen
+// word of its own. It keeps the tab like login_sent and, as nothing tells that the site took the password, it marks
+// the record neither used nor known.
+func TestCaptcha(t *testing.T) {
+	e, mac, _ := setup(t)
+	a := e.alice
+	known := len(e.state(a).receiver(mac.rcv).Known)
+
+	withTab := "The site shows a 'verify you are human' check and waits for a person, in your tab bid_70 (your login " +
+		"tab was closed). Nothing more was tried. Ask the owner to solve the check in that tab. Do not log in again. " +
+		"Log out of the site when you are done."
+	noTab := "The site showed a 'verify you are human' check that waits for a person, but the receiver could not hand " +
+		"you that page safely and closed it. Nothing more was tried. Ask the owner to open the site in your tab and " +
+		"finish the login there. Do not log in again. Log out of the site when you are done."
+	for _, tc := range []struct {
+		name, tab, detail, message string
+	}{
+		{"after the password step, with a tab", "bid_70", "password_step", withTab},
+		{"after the login step, with a tab", "bid_70", "login_step", withTab},
+		{"without a tab", "", "password_step", noTab},
+	} {
+		id, err := fillAndReportDetail(e, mac, LoginIn{Alias: "example.com"}, wire.OutcomeCaptcha, tc.detail, tc.tab)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		w := e.wait(a, id)
+		if w["status"] != statusCaptcha || w["message"] != tc.message || w["tab"] != tc.tab {
+			t.Fatalf("%s: %+v", tc.name, w)
+		}
+		if _, has := w["tab"]; has != (tc.tab != "") {
+			t.Fatalf("%s: tab key presence %+v", tc.name, w)
+		}
+		if _, has := w["alias"]; has {
+			t.Fatalf("%s: an alias on a request that is not done: %+v", tc.name, w)
+		}
+		st := e.state(a)
+		if r := st.request(id); r.State != statusCaptcha || r.open() || r.Tab != tc.tab {
+			t.Fatalf("%s: request %+v", tc.name, r)
+		}
+		if st.record(st.request(id).Record).Used != 0 || len(st.receiver(mac.rcv).Known) != known {
+			t.Fatalf("%s: the record counts as used or known", tc.name)
+		}
+	}
+
+	// A malformed tab on captcha is refused like on done.
+	id, err := fillAndReport(e, mac, LoginIn{Alias: "example.com"}, wire.OutcomeCaptcha, "has space")
+	if apiCode(err) != "invalid" || !e.state(a).request(id).open() {
+		t.Fatalf("captcha with a bad tab: %v", err)
+	}
+}
+
+// TestNewStatusesOnTheScreen: the recent requests name the newer outcomes in the person's language.
 func TestNewStatusesOnTheScreen(t *testing.T) {
 	e, mac, _ := setup(t)
 	a := e.alice
@@ -238,6 +295,7 @@ func TestNewStatusesOnTheScreen(t *testing.T) {
 			{wire.OutcomeNotAccepted, "status.not_accepted"},
 			{wire.OutcomeLoginRejected, "status.login_rejected"},
 			{wire.OutcomeLoginSent, "status.login_sent"},
+			{wire.OutcomeCaptcha, "status.captcha"},
 		} {
 			id, err := fillAndReport(e, mac, LoginIn{Alias: "example.com"}, tc.outcome, "")
 			if err != nil {

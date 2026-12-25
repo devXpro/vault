@@ -34,6 +34,7 @@ var waitText = map[string]string{
 	statusRejected:        "The password was sent, but the site still asks for it. Nothing more was tried, so retries cannot lock the account. Tell the owner.",
 	statusLoginRejected:   "The login was sent, but the site did not go on to the password step. The password was not sent. Nothing more was tried. Tell the owner.",
 	statusNotAccepted:     "The site's form did not take the login, so nothing was sent. Nothing more was tried. Tell the owner.",
+	statusCaptcha:         "The site showed a 'verify you are human' check that waits for a person, but the receiver could not hand you that page safely and closed it. Nothing more was tried. Ask the owner to open the site in your tab and finish the login there. Do not log in again. Log out of the site when you are done.",
 	statusDenied:          "The owner declined. Do not ask again unless the owner tells you to.",
 	statusExpired:         "Nobody approved in time. Ask the owner whether to try again.",
 	statusWrongSite:       "The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.",
@@ -44,9 +45,12 @@ var waitText = map[string]string{
 	statusFailed:          "The login could not be completed (%s). Nothing more was tried. Tell the owner.",
 }
 
-// waitTabText replaces waitText for a done, needs_code or login_sent request whose receiver handed its own tab to the agent
-// (wire.Report.Tab); %s is that tab.
+// waitTabText replaces waitText for a done, needs_code, login_sent or captcha request whose receiver handed its own tab
+// to the agent (wire.Report.Tab); %s is that tab.
 var waitTabText = map[string]string{
+	statusCaptcha: "The site shows a 'verify you are human' check and waits for a person, in your tab %s (your login " +
+		"tab was closed). Nothing more was tried. Ask the owner to solve the check in that tab. Do not log in again. " +
+		"Log out of the site when you are done.",
 	statusDone: "The password was sent and the site no longer asks for it, in a new tab of yours: %s. Your login tab " +
 		"was closed; continue in the new one. Check the page: some sites (banks) still wait for a confirmation in " +
 		"their app. Log out of the site when you are done.",
@@ -58,10 +62,13 @@ var waitTabText = map[string]string{
 }
 
 // waitBrowserText replaces waitText for a request whose target is the browser module's (browser:<session>/<tab>): a
-// needs_code or login_sent without a tab (the module fills in the agent's own tab of the person's browser session, so
-// the page stays open there and nothing was closed), and a receiver_offline (the module publishes no key for a session
-// that no longer runs). Paseo targets keep waitText (PROTOCOL §6.3, §8.10).
+// needs_code, login_sent or captcha without a tab (the module fills in the agent's own tab of the person's browser
+// session, so the page stays open there and nothing was closed), and a receiver_offline (the module publishes no key
+// for a session that no longer runs). Paseo targets keep waitText (PROTOCOL §6.3, §8.10).
 var waitBrowserText = map[string]string{
+	statusCaptcha: "The site shows a 'verify you are human' check and waits for a person. Nothing more was tried. The " +
+		"page stays open in the owner's browser session: call browser_handoff so the owner solves it there. Do not " +
+		"log in again. Log out of the site when you are done.",
 	statusReceiverOffline: "The browser's receiver stopped answering, so nothing was filled. Check browser_status: if " +
 		"the browser session ended, start it again (browser_start) and repeat the login (browser_login, then " +
 		"vault_login).",

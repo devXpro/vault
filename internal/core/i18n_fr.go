@@ -81,6 +81,7 @@ var textsFR = map[string]string{
 	"status.login_sent":       "le site attend une confirmation",
 	"status.login_rejected":   "identifiant refusé",
 	"status.not_accepted":     "le formulaire a refusé la saisie",
+	"status.captcha":          "captcha à résoudre",
 	"status.done_left":        "connecté, puis un autre site",
 
 	"confirm.login_title":     "Se connecter à %s ?",

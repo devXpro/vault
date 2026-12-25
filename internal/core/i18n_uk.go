@@ -81,6 +81,7 @@ var textsUK = map[string]string{
 	"status.login_sent":       "сайт чекає підтвердження",
 	"status.login_rejected":   "логін не підійшов",
 	"status.not_accepted":     "форма не прийняла введення",
+	"status.captcha":          "потрібно пройти капчу",
 	"status.done_left":        "вхід виконано, потім інший сайт",
 
 	"confirm.login_title":     "Увійти в %s?",

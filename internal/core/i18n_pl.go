@@ -81,6 +81,7 @@ var textsPL = map[string]string{
 	"status.login_sent":       "strona czeka na potwierdzenie",
 	"status.login_rejected":   "login nie pasuje",
 	"status.not_accepted":     "formularz nie przyjął danych",
+	"status.captcha":          "captcha do rozwiązania",
 	"status.done_left":        "zalogowano, potem inna strona",
 
 	"confirm.login_title":     "Zalogować na %s?",

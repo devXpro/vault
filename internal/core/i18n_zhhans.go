@@ -81,6 +81,7 @@ var textsZHHans = map[string]string{
 	"status.login_sent":       "网站等待确认",
 	"status.login_rejected":   "登录名被拒绝",
 	"status.not_accepted":     "表单未接受输入",
+	"status.captcha":          "需要完成人机验证",
 	"status.done_left":        "已登录，随后转到其他网站",
 
 	"confirm.login_title":     "登录 %s？",

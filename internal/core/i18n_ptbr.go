@@ -81,6 +81,7 @@ var textsPTBR = map[string]string{
 	"status.login_sent":       "site aguarda confirmação",
 	"status.login_rejected":   "login recusado",
 	"status.not_accepted":     "o formulário recusou os dados",
+	"status.captcha":          "captcha a resolver",
 	"status.done_left":        "login feito, depois outro site",
 
 	"confirm.login_title":     "Entrar em %s?",

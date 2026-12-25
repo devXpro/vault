@@ -471,7 +471,8 @@ func waitResult(st *State, r *Request) ToolResult {
 			text = t // the browser module's own sentence (waitBrowserText)
 		}
 	}
-	withTab := r.Tab != "" && (status == statusDone || status == statusNeedsCode || status == statusLoginSent)
+	withTab := r.Tab != "" && (status == statusDone || status == statusNeedsCode || status == statusLoginSent ||
+		status == statusCaptcha)
 	if withTab {
 		text = fmt.Sprintf(waitTabText[status], r.Tab)
 	}
@@ -826,9 +827,10 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 				rc.Known = append(rc.Known, rec.ID)
 			}
 		}
-	case wire.OutcomeLoginSent:
-		// The login step went out and the site moved on without a password or a code: the tab is handed over like after
-		// needs_code, but no password was sent, so the record's Known and Used stay as they were.
+	case wire.OutcomeLoginSent, wire.OutcomeCaptcha:
+		// login_sent: the login step went out and the site moved on without a password or a code; captcha: a step went
+		// out and the site waits for a person to solve a challenge. The tab is handed over like after needs_code, but
+		// nothing tells that the site took the password, so the record (Known, Used, a sign-up's mark) stays as it was.
 		s.end(st, r, outcome, "", t)
 		r.Tab = p.Tab // already checked against wire.TabSyntax by the API
 	case wire.OutcomeRejected, wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite,

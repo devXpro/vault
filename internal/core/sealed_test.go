@@ -333,6 +333,9 @@ func TestBrowserWaitSentences(t *testing.T) {
 		"owner's browser session: continue in that tab. It may wait for an e-mail link or a confirmation in an app: " +
 		"check the page and ask the owner, or call browser_handoff so the owner finishes it themselves. Do not open " +
 		"the site again. Log out of the site when you are done."
+	captcha := "The site shows a 'verify you are human' check and waits for a person. Nothing more was tried. The page " +
+		"stays open in the owner's browser session: call browser_handoff so the owner solves it there. Do not log in " +
+		"again. Log out of the site when you are done."
 	for _, tc := range []struct {
 		name     string
 		r        *receiver
@@ -343,6 +346,7 @@ func TestBrowserWaitSentences(t *testing.T) {
 	}{
 		{"browser needs_code", browser, "browser", browserTarget, wire.OutcomeNeedsCode, "", needsCode},
 		{"browser login_sent", browser, "browser", browserTarget, wire.OutcomeLoginSent, "", loginSent},
+		{"browser captcha", browser, "browser", browserTarget, wire.OutcomeCaptcha, "", captcha},
 		{"browser done", browser, "browser", browserTarget, wire.OutcomeDone, "", waitText[statusDone]},
 		{"browser needs_code with a tab", browser, "browser", browserTarget, wire.OutcomeNeedsCode, "tab_9",
 			"The site asks for a one-time code, in your tab tab_9 (your login tab was closed). Ask the owner for the " +
@@ -350,6 +354,7 @@ func TestBrowserWaitSentences(t *testing.T) {
 		{"both, a browser target", both, "both", "browser:ses_2/tab_2", wire.OutcomeNeedsCode, "", needsCode},
 		{"both, a Paseo target: needs_code", both, "both", target, wire.OutcomeNeedsCode, "", waitText[statusNeedsCode]},
 		{"both, a Paseo target: login_sent", both, "both", target, wire.OutcomeLoginSent, "", waitText[statusLoginSent]},
+		{"both, a Paseo target: captcha", both, "both", target, wire.OutcomeCaptcha, "", waitText[statusCaptcha]},
 	} {
 		id, err := reportOn(e, tc.r, tc.rcv, tc.tgt, tc.outcome, tc.tab)
 		if err != nil {

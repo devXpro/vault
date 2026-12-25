@@ -81,6 +81,7 @@ var textsNL = map[string]string{
 	"status.login_sent":       "site wacht op bevestiging",
 	"status.login_rejected":   "login geweigerd",
 	"status.not_accepted":     "formulier nam invoer niet aan",
+	"status.captcha":          "captcha op te lossen",
 	"status.done_left":        "ingelogd, daarna andere site",
 
 	"confirm.login_title":     "Inloggen op %s?",

@@ -171,7 +171,8 @@ type Request struct {
 	Deadline int64                `json:"deadline,omitempty"` // when the current open state times out
 	Ended    int64                `json:"ended,omitempty"`
 
-	// Tab is the receiver's own tab the site's session continues in, handed to the agent (done, needs_code and login_sent only).
+	// Tab is the receiver's own tab the site's session continues in, handed to the agent (done, needs_code, login_sent
+	// and captcha only).
 	Tab string `json:"tab,omitempty"`
 
 	// A sign-up's own fields (PROTOCOL §7.4). Site holds its origin, as for a login; Record is set when the phone's
@@ -211,6 +212,7 @@ const (
 	statusRejected        = "rejected"
 	statusLoginRejected   = "login_rejected"
 	statusNotAccepted     = "not_accepted"
+	statusCaptcha         = "captcha" // v1.4: the site shows a challenge that waits for a person
 	statusDenied          = "denied"
 	statusExpired         = "expired"
 	statusWrongSite       = "wrong_site"

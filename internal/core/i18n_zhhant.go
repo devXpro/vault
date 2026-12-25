@@ -81,6 +81,7 @@ var textsZHHant = map[string]string{
 	"status.login_sent":       "網站等待確認",
 	"status.login_rejected":   "登入名稱遭拒",
 	"status.not_accepted":     "表單未接受輸入",
+	"status.captcha":          "需要完成人機驗證",
 	"status.done_left":        "已登入，接著轉到其他網站",
 
 	"confirm.login_title":     "登入 %s？",

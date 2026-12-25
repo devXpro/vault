@@ -205,6 +205,12 @@ func TestSignupEndToEnd(t *testing.T) {
 		e.filling(r, lid)
 		r.report(lid, outcome)
 	}
+	// A challenge after the password step (v1.4, EF1b): the site did not show that it took the password, the mark stays
+	// and the login is not marked used.
+	login(wire.OutcomeCaptcha)
+	if got := e.state(a).record(rec.ID); got.Signup == nil || got.Used != 0 {
+		t.Fatalf("captcha changed the record: %+v", got)
+	}
 	// needs_code may follow a login-only step: it proves nothing of the password, the mark stays (SR-A L9).
 	login(wire.OutcomeNeedsCode)
 	if e.state(a).record(rec.ID).Signup == nil {
@@ -522,6 +528,7 @@ func TestSignupRecordTable(t *testing.T) {
 		{"backend_unavailable", report(wire.OutcomeBackendUnavailable), statusFailed, failBackend, ""},
 		{"timeout", report(wire.OutcomeTimeout), statusFailed, failTimeout, ""}, // a sign-up's timeout: nothing filled
 		{"a login's outcome", report(wire.OutcomeDone), statusFailed, failInternal, signupUnclear},
+		{"a login's captcha", report(wire.OutcomeCaptcha), statusFailed, failInternal, signupUnclear},
 		{"envelope never taken", func(e *env, _ *receiver, _ string) { e.clock.add(envelopeLife) },
 			statusReceiverOffline, "", ""},
 		{"no report", func(e *env, r *receiver, id string) { e.filling(r, id); e.clock.add(fillTimeout) },
