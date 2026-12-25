@@ -82,6 +82,19 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   "Log in" beside a show-password button (outside the field's wrapper) clicks "Log in" instead of submitting the form
   by GET (`no_login_form`/`form_method`, nothing sent): a button labelled show, hide, back or cancel is never the form's
   only control.
+- **A late page function never fills** (EF4): every round of a fill has a deadline (a login's 8 s, a sign-up's 11 s
+  from the arm: a sign-up waits 8 s for the page function's result, a login 5 s) and `vaultd` waits for the result
+  until it has passed; its clear sets a cancel mark. The page function checks both before it decrypts, before each
+  field and right before it sends, and once either has passed it empties what it filled and stops; `vaultd` reports
+  that as `timeout`, detail `page_late` (a sign-up's record goes: nothing was sent). Until now a page busy with its own
+  work (or another heavy tab of the site) could hold the function past the wait, and it filled and sent the form after
+  `vaultd` had reported `signup_unclear` and emptied the agent's tab.
+- **The fill engine after the campaign's next findings** (EF4): a page whose consent manager wraps `createElement` and
+  `appendChild` (it blocks scripts and frames until consent) gets its pristine realm by a frame parsed into place, so
+  its wrapped event methods and timers no longer refuse the fill (`page_builtins`); a login form with no control of its
+  own is sent by the control its `form` attribute ties to it ("Log In" beside a forum's form), no longer by
+  `requestSubmit()`, which sent it natively to an address that only leads home (`done` for a right and a wrong
+  password alike).
 
 ## [1.3.1] - 2026-12-24
 

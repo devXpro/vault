@@ -115,8 +115,8 @@ read files in its workspace.
   `String.prototype.charCodeAt` and `Uint8Array` (base64 decoding), the value getter and setter, `dispatchEvent`, the
   event constructors and the event getters it reads, `click`, `focus`, `blur`, `setTimeout`, the attribute methods,
   the form getters, `URL` and its `origin` getter, `checkValidity`, `requestSubmit`,
-  `Reflect.apply`, `Object.getOwnPropertyDescriptor`, and `DataTransfer` with its `setData` (the paste's clipboard
-  data: a value goes in there). It calls them only through the
+  `Reflect.apply`, `Object.getOwnPropertyDescriptor`, `DataTransfer` with its `setData` (the paste's clipboard
+  data: a value goes in there), and `Date.now` (the round's deadline, v1.4 EF4). It calls them only through the
   `Reflect.apply` it took, so a replacement made **after** the arm (`Function.prototype.call`, a prototype's method or
   setter, a global) is never called with a value. `clear.js`, which runs after the fill, calls the value getter and
   setter through `.call`: a replaced `Function.prototype.call` there receives the field and the empty string, never a
@@ -132,7 +132,14 @@ read files in its workspace.
   read through them) are native by that judge and print the same text as the frame's own (v1.4: a `Proxy` or a bound
   function prints native code without the function's name), the frame's window is the form window's child at an index
   (a script cannot redefine a `WindowProxy` index), its `frameElement` is the element just made and its document an
-  empty `about:blank`; otherwise the page's `toString` judges, exactly as before v1.1.8. It marks the frame with the
+  empty `about:blank`. When the page wrapped `createElement` or `appendChild` (v1.4, EF4: a consent manager that
+  blocks scripts and frames until consent wraps every way to make or add an element it knows of, and the page was
+  refused whole, the bench's F19), that frame is removed and a second one is parsed into place with
+  `insertAdjacentHTML`, trusted on the same terms with `insertAdjacentHTML` and the `lastElementChild` getter in place
+  of the first two; a page that wraps those too gives no realm. Otherwise the page's `toString` judges, exactly as
+  before v1.1.8. Either way the only page code that can run between the frame's insertion and its reads is what any
+  insertion of a frame runs: a `load` listener the page put on the document in the capture phase hears the new frame's
+  load synchronously, and could tamper with its realm (the residual below of a script that ran first). It marks the frame with the
   frame's own `setAttribute` (v1.4: with the page's, which is on no value path, a shop's script-address rewriter kept
   the realm from being built and had the whole page refused, the bench's F7).
   **The pristine builtins (v1.4).** Every builtin the page replaced (not native by the judge, or printing another
@@ -783,7 +790,8 @@ and the record after Face ID, and the receiver fills the sign-up form in the age
   unconfirmed record.** A new attempt for the same site and login replaces an unconfirmed one only when the site took
   the new password (`signed_up`); until then both are kept and marked "unconfirmed", so no password the site may hold
   is lost. After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
-  sent nothing delete it (a sign-up's `timeout` is one: a receiver reports it only before anything was filled).
+  sent nothing delete it (a sign-up's `timeout` is one: a receiver reports it only before anything was filled, or
+  when the page function said it stopped before sending, `page_late`, v1.4 EF4).
   An approval on another phone than the one the receiver pinned ends `device_changed` before anything is written or
   handed out. An unclear sign-up for an account the person already has (the commonest cause) leaves their stored
   login working unless its site text is the sign-up's origin exactly (PROTOCOL §4.3); `needs_code` after a login with
@@ -829,7 +837,16 @@ tab (4.19) can arrange it. What still holds:
   (`pagehide`). The password is
   in the agent's page for about a second when the form goes away, and up to the end of the watch (at most 15 s) when
   the site keeps it on the page (an error, "e-mail taken"): an agent polling its tab during that window reads it
-  directly, as in 4.2's timing note.
+  directly, as in 4.2's timing note. **A late page function fills nothing** (v1.4, EF4): the round has a deadline
+  the page function counts from its arm by `Date.now` (3 + 8 s for a sign-up), `vaultd` waits for its slot until that
+  has passed, and its clear sets a cancel mark; before it decrypts, before each field and right before it sends, the
+  function checks both and, once either has passed, empties what it filled and stops. Until EF4 a page whose own work
+  (or another heavy tab of the site in the same process) held the function past `vaultd`'s wait had it fill and send
+  after `vaultd` had reported and emptied the tab, leaving the password in the agent's page. Residuals: a field filled
+  right before the deadline holds the value until the function's next check (one field's paste, a fraction of a
+  second) or the clear; the deadline rests on the page's clock (the pristine realm's `Date.now` when the page replaced
+  its own), so a system clock set back during a fill lengthens it, and the cancel mark then still stops the function
+  once the clear has run.
 - The tab stays the agent's, emptied. When it could not be emptied, or its URL carries the password (a page script
   sent the form by GET), it is closed. **Page memory** (4.2) applies here, and more so: there is no hand-over
   boundary, the agent keeps the very tab, and after `signup_unclear` (the common case: an error, "e-mail taken") the

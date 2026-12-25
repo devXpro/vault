@@ -900,7 +900,7 @@ app, then ask again.`
 | report `signed_up` | `signed_up` | `new`; joins the receiver's `known`; every **other** record that is `unclear` with the same sign-up key is deleted |
 | report `signup_unclear` | `signup_unclear` | `unclear`; joins `known` |
 | report `wrong_site`, `no_signup_form`, `login_mismatch`, `password_rules`, `target_gone`, `not_accepted` | the same | deleted (nothing was sent) |
-| report `envelope_invalid`, `backend_unavailable`, `timeout` | `failed`/<outcome> | deleted (a sign-up's `timeout` means nothing was filled, §9.7) |
+| report `envelope_invalid`, `backend_unavailable`, `timeout` | `failed`/<outcome> | deleted (a sign-up's `timeout` means nothing was sent, §9.7) |
 | any other report (a login's outcome) | `failed`/`internal` | `unclear` |
 | approved on another phone than the receiver pinned | `failed`/`device_changed` | none (never written) |
 | approved, the envelope never taken (60 s) | `receiver_offline` | deleted |
@@ -1684,13 +1684,19 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    (`crypto.subtle.importKey`/`decrypt`, `JSON.parse`, `TextDecoder`, `atob`, `URL`, `Event`, `KeyboardEvent`,
    `InputEvent`, `FocusEvent`, `dispatchEvent`, `addEventListener`, `setTimeout`, the input value setter and getter,
    the form and button `action`/`method` getters, `requestSubmit`, `click`, `focus`, `blur`, `removeAttribute`,
-   `getAttributeNames`) before any value exists. Since v1.1.8 "native" is judged by the
+   `getAttributeNames`, and since v1.4 EF4 `Date.now`, the clock of the round's deadline) before any value exists. Since v1.1.8 "native" is judged by the
    `Function.prototype.toString` of a **pristine realm**: a hidden `about:blank` iframe it creates in the form
    document in the same task, used only when it is a real, fresh child (the page's `createElement`, `appendChild`,
    `contentWindow` getter, `Reflect.apply` and `getOwnPropertyDescriptor` native by its judge and, v1.4, printing the
    same text as the frame's own; the window at one of the form window's indices, its `frameElement` the element just
    made, an empty `about:blank` document, another realm) and then marked, with the frame's own `setAttribute` (v1.4),
-   with the attribute `<mark>-p`; else the page's own `toString` judges, as before. A builtin that is not native, or
+   with the attribute `<mark>-p`. When the page wrapped `createElement` or `appendChild` (v1.4, EF4: a consent manager
+   that blocks scripts and frames until consent wraps the ways to make and add elements it knows of, and its
+   `dispatchEvent` and listener wrappers then refused the whole page, the bench's F19), that frame is removed and a
+   second one is parsed into place as the root's last child with `insertAdjacentHTML` (`<iframe hidden
+   style="display:none !important">`), which counts on the same terms, `insertAdjacentHTML` and the `lastElementChild`
+   getter in place of the first two (a page that enforces Trusted Types refuses the string: no realm); else the page's
+   own `toString` judges, as before. A builtin that is not native, or
    (with a pristine realm) whose text differs from its pristine counterpart's (a wrapper, a `Proxy`, a bound
    function), is taken from the pristine realm and called on the page's objects; since v1.4 that includes the value
    path (`Reflect.apply`, `getOwnPropertyDescriptor`, `getPrototypeOf`, `hasOwnProperty`, `importKey`/`decrypt`,
@@ -1768,7 +1774,11 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    nothing is sent.
    **The submit control** of the password field (else of the login field): in its form, a visible
    `button[type=submit]`, `input[type=submit]`, `input[type=image]` or `button` without a type; else, in a form without
-   one, its single visible `button`, `input[type=button]` or `[role=button]`; else `requestSubmit()` on the form; with
+   one, its single visible `button`, `input[type=button]` or `[role=button]`; a form with no candidate of its own for
+   either: the same among the controls its `form` attribute ties to it from outside (v1.4, EF4: a forum's "Log In"
+   `type=button` beside its form, whose script logs in; `requestSubmit()` sent the form natively to an address that
+   only leads home, not logged in, and the watch read `done` for a right and a wrong password alike, the bench's F20);
+   else `requestSubmit()` on the form; with
    no form, the nearest ancestor's submit control (all 5 levels are searched for one first), else its single visible
    button. In the last two rules a control inside the field's own wrapper (its parent element, when that is not the
    form or the body and holds no other shown input) or inside a `label` holding it, one with `aria-pressed`, or one whose `aria-controls` names the field never counts (a show-password
@@ -1810,8 +1820,21 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    that. Every emptying (here, at `pagehide` and in `clear.js`) also strips copies of a value: the field's `value`
    attribute (React mirrors a controlled input's value there) and its `data-*` attributes but the mark (input-mask
    helpers keep the previous value there), and sets `''` once more without events when the page put a value back.
-7. **Read the result** with `browser_evaluate` (`read.js`), polling every 250 ms for at most 5 s (the page function may
-   take about 2.5 s: the value check and a disabled control): `submitted` → the watch; `not_accepted` →
+   **The round's deadline** (v1.4, EF4). The constants carry `t`, the round's time in ms (step 7), which the function
+   counts from its arm by `Date.now` (taken and judged with the other builtins); `clear.js` (step 9) sets the cancel
+   mark, the property `<mark>-c` of the top window, read as an own data property. Before it decrypts, before it fills
+   each field (and once more right before the value goes in through the setter) and right before it sends (from there
+   to the click nothing awaits), the handler checks both; when the deadline has passed or the mark is set it empties
+   what it filled, records `late` (detail `deadline` or `cancelled`, the flags `l` and `p`) and stops: no value and no
+   submission reach the page after `vaultd` stopped waiting for the round (a page whose own work held the main thread,
+   or another heavy tab of the site in the same process, delayed the function past `vaultd`'s wait, and it filled and
+   sent after `vaultd` had reported and cleared, the bench's F18 on Camoufox). A clock that fails, or gives no number,
+   counts as passed.
+7. **Read the result** with `browser_evaluate` (`read.js`), polling every 250 ms until the round's deadline has passed
+   (v1.4, EF4: `t` = `UploadWait` + `ResultWait`, 3 + 5 s, cut to end 0.5 s before the fill's deadline, counted from the
+   arm answer, which comes after the page function's own start, plus 0.5 s for a coarse page clock; until EF4 5 s
+   after the hand-over) (the page function may take about 2.5 s: the value check and a disabled control): `late` →
+   `timeout`, detail `page_late` (the page function stopped before sending); `submitted` → the watch; `not_accepted` →
    `not_accepted` with the slot's detail (`value_reset`, `button_disabled`, `wrong_control`, `form_invalid`);
    `no_submit`, `wrong_site`, `no_fields`, `error` → their outcomes (§9.7); no slot any more (the page left the
    origin's session) → sent. Whether a password went out is the round's type from the arm answer (step 4) in every
@@ -1890,10 +1913,12 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    attempt, no retries: no round ever follows a password round, and a third step ends `no_login_form`, detail
    `rounds`. The whole fill has 45 s (`MaxFill`): when the deadline passes, `done`, `needs_code`, `login_sent` and
    `captcha` stand and every other outcome becomes `timeout`, detail `deadline`.
-9. **After every outcome** (SR2 H1), once a value may have reached the page: `clear.js` empties, in `vaultd`'s tab and
-   its same-origin frames, every field carrying the fill's mark (copies made with `cloneNode` carry it too), every
-   `input[type=password]` (hidden and disabled ones included) and every hidden input whose name, id or autocomplete says
-   password. Then:
+9. **After every outcome** (SR2 H1), once a value may have reached the page: `clear.js` first sets the cancel mark
+   (v1.4, EF4: `<mark>-c` on the top window, step 6's deadline: a page function still at work, one `vaultd` stopped
+   waiting for early, by the fill's deadline or a failed call, then fills and sends nothing more), then empties, in
+   `vaultd`'s tab and its same-origin frames, every field carrying the fill's mark (copies made with `cloneNode` carry it
+   too), every `input[type=password]` (hidden and disabled ones included) and every hidden input whose name, id or
+   autocomplete says password. Then:
    - **the URL check** (SR4 L2), before any hand-over: `vaultd` reads its tab's URL from `browser_list_tabs` (what
      the agent would see) and compares it, in Go, with the password it holds until `Fill` returns: as is, and after
      percent-decoding the URL once with `+` read as a space and once without (so a raw value, `url.QueryEscape`,
@@ -1916,7 +1941,8 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
 
 Timings (`paseo.Backend`, tests shorten them): `PageWait` 10 s, `PageGrace` 3 s (v1.1.5: how long a page on an
 allowed origin whose snapshot shows no text box is given before the fill goes on, step 2), `Watch` 15 s, `ResultWait`
-5 s, `Step` 250 ms (the probe every 2 Steps, the quiet before round 1 2 Steps, the watch's start 4 Steps, the login
+5 s (with `UploadWait` the round's deadline, step 7; a sign-up's is `SignupResultWait`, 8 s, v1.4 EF4: the agent's tab
+can be heavy), `Step` 250 ms (the probe every 2 Steps, the quiet before round 1 2 Steps, the watch's start 4 Steps, the login
 opener's polls 1 Step), `UploadWait` 3 s, `OpenWait` 6 s (v1.1.4: the most to wait for a login field after the
 opener's click); `MaxFill` 45 s.
 
@@ -2015,8 +2041,11 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
 4. **The slot** (step 7): `submitted` or no slot → the watch; `not_accepted`, `wrong_site`, `no_submit` (→
    `no_signup_form`, detail `no_submit`, or `form_method` for a GET), `no_signup_form`, `login_mismatch`,
    `password_rules`, `no_fields` (→ `no_signup_form`), `error` (→ `no_signup_form`/`page_error`, or
-   `backend_unavailable`/`page_builtins`) → their outcomes, nothing sent; a page that never read the drop file →
-   `timeout`/`drop_unread`; one that read it and never said what came of it within 5 s → `signup_unclear`/`page_result`.
+   `backend_unavailable`/`page_builtins`), `late` (v1.4, EF4: the page function stopped itself before sending, step 6's
+   deadline → `timeout`/`page_late`) → their outcomes, nothing sent; a page that never read the drop file →
+   `timeout`/`drop_unread`; one that read it and never said what came of it before the round's deadline (step 7, with
+   `SignupResultWait` 8 s: 3 + 8 s from the arm, 5 s after the hand-over until EF4) → `signup_unclear`/`page_result`
+   (from then on it fills and sends nothing, but whether it sent before is unknown: the record stays).
 5. **The watch** of step 8, with this table (early: two equal readings with `rs`; at the end: the last reading):
 
    | reading (in this order) | outcome |
@@ -2041,10 +2070,11 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    clear failed twice, or when its URL carries the password (step 9's check; the outcome becomes
    `signup_unclear`/`form_method`), the agent's tab is closed.
 
-**Sent or not.** A receiver MUST report a sign-up's `timeout` only when nothing was filled (the drop file never
-read, or the deadline before the upload): vault then deletes the record. Once the drop file was uploaded, a sign-up
+**Sent or not.** A receiver MUST report a sign-up's `timeout` only when nothing was sent (the drop file never
+read, the deadline before the upload, or the page function's own word that it stopped before sending, `page_late`):
+vault then deletes the record. Once the drop file was uploaded, a sign-up
 ends `signed_up` or `signup_unclear` unless the page function or `vaultd` said the form stayed unsent (`not_accepted`, `password_rules`, `login_mismatch`,
-`no_signup_form`, `wrong_site`, `backend_unavailable`/`page_builtins`, `timeout`/`drop_unread`): a Paseo failure, a
+`no_signup_form`, `wrong_site`, `backend_unavailable`/`page_builtins`, `timeout`/`drop_unread`, `timeout`/`page_late`): a Paseo failure, a
 refusal or the deadline after that point is `signup_unclear` with its detail (`deadline` for the deadline), because
 the site may hold the password and vault must keep the record. `signed_up` and `signup_unclear` stand when the deadline
 passes after them.
@@ -2086,7 +2116,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `no_login_form` | no usable fields (`no_fields`; `no_textbox`, no text box in Paseo's snapshot, is sent only by a `vaultd` before v1.1.5), or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed); the login opener (§9.6 step 2, v1.1.4) found no login control (`no_trigger`), several (`many_triggers`), or clicked one and no login field showed within 6 s (`trigger_no_form`) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
 | `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: its agent endpoint turned off or moved), found no owner socket or one that failed its checks (`paseo_socket`, §9.6), could not open `vaultd`'s tab (`new_tab`), or a page builtin that no pristine one can stand in for is not native (`page_builtins`, §9.6 step 4) | no | closed | `failed` |
-| `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved); for a sign-up only before anything was filled (`drop_unread`, `deadline`), never after the upload | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
+| `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved), or the page function outlived its round's deadline and stopped before sending (`page_late`, v1.4 EF4; `page_result`: a login's page function that never said what came of the round); for a sign-up only when nothing was sent (`drop_unread`, `deadline` before the upload, `page_late`) | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (detail `mode`: a mode the backend does not know, a sign-up's context without the phone's mint mark or a marked envelope for a login, or a mode other than the key's; `target`: a target other than the key's, §9.5) | no | closed | `failed` |
 | `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code), or the site answered with the new account's page (v1.4, EF3, detail `account`: a password change form beside a log-out control) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
 | `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error` (since v1.4 EF3 also a field of the agent's part marked invalid beside the form), `asked_again`, `form_stays`, `captcha` (v1.4: a challenge shows, never `signed_up`), `login_page` (v1.4, EF2: only the site's login form asks for a password), `next_step` (v1.4, EF2: a further sign-up step asks for more), `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
@@ -2097,7 +2127,8 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 A sign-up's outcomes (v1.4) end the request as §7.4 says, which also decides its record: kept (`new` or `unclear`)
 or deleted. vault takes `signed_up`, `signup_unclear` and the three refusals for a sign-up only (a login that reports
 one fails `internal`, and a sign-up that reports a login's outcome fails `internal` with its record kept `unclear`);
-A receiver MUST report a sign-up's `timeout` only when nothing was filled; after the upload every end is
+A receiver MUST report a sign-up's `timeout` only when nothing was sent (v1.4 EF4: also `page_late`, a page function
+that stopped itself before sending, its fields emptied); after the upload every end is
 `signed_up` or `signup_unclear` unless the page function or the receiver knows the form stayed unsent (§9.6 "Sent or
 not"). vault therefore deletes the record of a `timeout`, `envelope_invalid` or `backend_unavailable`; any other
 failure after the envelope was taken (no report in time, a revocation while filling, a login's outcome) keeps it
