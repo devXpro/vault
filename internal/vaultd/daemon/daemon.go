@@ -18,6 +18,7 @@ import (
 
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 
+	"github.com/devXpro/vault/internal/origin"
 	"github.com/devXpro/vault/internal/vaultd/api"
 	"github.com/devXpro/vault/internal/vaultd/backend"
 	"github.com/devXpro/vault/internal/vaultd/store"
@@ -43,6 +44,8 @@ const (
 	maxKeyAhead    = 5 * time.Minute
 	clockSkew      = 2 * time.Minute
 	republishAfter = 3 * time.Second
+	precheckFor    = 8 * time.Second // a sign-up's pre-check (§9.4); vault waits 20 s for the key or the report
+	maxSignupLogin = 256             // bytes of a sign-up's login (§9.4)
 	recentFills    = 10
 	// busyWait is the longest pause after a poll whose only events are envelopes vaultd is still filling (vault
 	// repeats them until the report): the end of the fill ends it sooner.
@@ -144,6 +147,9 @@ type shortKey struct {
 	pub       []byte
 	notAfter  int64
 	published time.Time
+	// A sign-up's key goes out with its mode and the rules its pre-check read (§8.6); a login's has neither.
+	mode  string
+	rules *wire.Rules
 }
 
 // doneReq is a request vaultd finished: its outcome, and whether vault has the report.
@@ -174,6 +180,7 @@ type Daemon struct {
 	keys      map[string]map[int]*shortKey
 	done      map[string]*doneReq
 	filling   map[string]bool
+	checks    map[string]bool // sign-ups whose pre-check runs
 	recent    []Fill
 	aliases   map[string]string // request id → alias, for recent
 	targets   map[string]*sync.Mutex
@@ -219,6 +226,7 @@ func New(cfg Config) *Daemon {
 		keys:    map[string]map[int]*shortKey{},
 		done:    map[string]*doneReq{},
 		filling: map[string]bool{},
+		checks:  map[string]bool{},
 		aliases: map[string]string{},
 		targets: map[string]*sync.Mutex{},
 		wake:    make(chan struct{}, 1),
@@ -660,8 +668,19 @@ func (d *Daemon) keyNeeded(ctx context.Context, p *store.Pairing, client *api.Cl
 		d.log.Warn("key_needed refused: not_after out of range", "req", ev.Req)
 		return
 	}
+	switch ev.Mode {
+	case "":
+	case wire.ModeSignup:
+		if !signupEvent(ev) {
+			d.log.Warn("key_needed refused: a sign-up without one site or a login", "req", ev.Req)
+			return // vault times the request out (receiver_offline)
+		}
+	default:
+		d.log.Warn("key_needed refused: unknown mode", "req", ev.Req)
+		return
+	}
 	d.mu.Lock()
-	if _, finished := d.done[ev.Req]; finished || d.filling[ev.Req] {
+	if _, finished := d.done[ev.Req]; finished || d.filling[ev.Req] || d.checks[ev.Req] {
 		d.mu.Unlock()
 		return
 	}
@@ -671,21 +690,161 @@ func (d *Daemon) keyNeeded(ctx context.Context, p *store.Pairing, client *api.Cl
 		d.keys[ev.Req] = rounds
 	}
 	k := rounds[ev.Round]
+	if k == nil && ev.Mode == wire.ModeSignup {
+		// A sign-up's tab is pre-checked before any key exists for it (§9.4): its key carries the form's rules.
+		d.checks[ev.Req] = true
+		d.mu.Unlock()
+		d.fills.Go(func() { d.precheck(ctx, p, client, ev) })
+		return
+	}
 	if k == nil {
-		priv, err := ecdh.P256().GenerateKey(rand.Reader)
-		if err != nil {
+		var err error
+		if k, err = d.newKey(ev.NotAfter, "", nil); err != nil {
 			d.mu.Unlock()
 			d.log.Error("cannot make a key", "error", err.Error())
 			return
 		}
-		k = &shortKey{priv: priv, pub: priv.PublicKey().Bytes(), notAfter: ev.NotAfter}
 		rounds[ev.Round] = k
 	}
+	d.mu.Unlock()
+	d.publish(ctx, p, client, ev, k)
+}
+
+// signupEvent reports whether a sign-up's key_needed names exactly one origin and a login of 1 to 256 bytes without
+// NUL or control characters (§9.4).
+func signupEvent(ev wire.Event) bool {
+	origins, err := origin.Parse(ev.Site)
+	if err != nil || len(origins) != 1 || ev.Login == "" || len(ev.Login) > maxSignupLogin ||
+		!utf8.ValidString(ev.Login) {
+		return false
+	}
+	for _, r := range ev.Login {
+		if r < 0x20 || r == 0x7f || r >= 0x80 && r < 0xa0 {
+			return false
+		}
+	}
+	return true
+}
+
+// newKey makes a short-lived key.
+func (d *Daemon) newKey(notAfter int64, mode string, rules *wire.Rules) (*shortKey, error) {
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return &shortKey{priv: priv, pub: priv.PublicKey().Bytes(), notAfter: notAfter, mode: mode, rules: rules}, nil
+}
+
+// precheck runs a sign-up's pre-check on the agent's tab (§9.4): the target must be one the agent bound, and the
+// backend must look at it (backend.Prechecker). A refusal is reported, and no key exists; a pass makes the key and
+// publishes it with the mode and the form's rules.
+func (d *Daemon) precheck(ctx context.Context, p *store.Pairing, client *api.Client, ev wire.Event) {
+	outcome, detail, rules := d.runPrecheck(ctx, ev)
+	d.mu.Lock()
+	delete(d.checks, ev.Req)
+	if _, finished := d.done[ev.Req]; finished || d.filling[ev.Req] {
+		d.mu.Unlock()
+		return
+	}
+	if outcome != "" {
+		dr := &doneReq{outcome: outcome, detail: detail, at: d.now()}
+		d.done[ev.Req] = dr
+		d.recent = append(d.recent, Fill{Req: ev.Req, Outcome: string(outcome), At: d.now().Unix()})
+		if len(d.recent) > recentFills {
+			d.recent = d.recent[len(d.recent)-recentFills:]
+		}
+		d.mu.Unlock()
+		d.noteAlias(ev.Req, origin.Host(ev.Site))
+		d.log.Info("sign-up refused before the phone", "req", ev.Req, "outcome", string(outcome), "detail", detail)
+		d.report(ctx, p, client, ev.Req, dr)
+		return
+	}
+	rounds := d.keys[ev.Req]
+	if rounds == nil {
+		rounds = map[int]*shortKey{}
+		d.keys[ev.Req] = rounds
+	}
+	k := rounds[ev.Round]
+	if k == nil {
+		var err error
+		if k, err = d.newKey(ev.NotAfter, wire.ModeSignup, &rules); err != nil {
+			d.mu.Unlock()
+			d.log.Error("cannot make a key", "error", err.Error())
+			return
+		}
+		rounds[ev.Round] = k
+	}
+	d.mu.Unlock()
+	d.publish(ctx, p, client, ev, k)
+	d.signal()
+}
+
+// precheckOutcomes are the outcomes vault takes from a sign-up's pre-check (§8.6); any other refusal goes as
+// backend_unavailable with the outcome as its detail.
+var precheckOutcomes = []backend.Outcome{backend.WrongSite, backend.TargetGone, backend.NoSignupForm,
+	backend.LoginMismatch, backend.PasswordRules, backend.BackendUnavailable}
+
+// runPrecheck asks the target's backend whether the agent's tab holds a sign-up form vaultd may fill. It returns ""
+// and the form's rules when it does, else the outcome and detail to report.
+func (d *Daemon) runPrecheck(ctx context.Context, ev wire.Event) (backend.Outcome, string, wire.Rules) {
+	prefix := backend.Prefix(ev.Target)
+	if prefix == wire.BackendPaseo {
+		if _, ok := d.targetLabel(ev.Target); !ok {
+			// Not a target the agent made with vault_target in the last 30 minutes (SR2 L6).
+			return backend.TargetGone, "unbound", wire.Rules{}
+		}
+	}
+	b := d.backendFor(prefix)
+	if b == nil || !b.ValidTarget(ev.Target) {
+		return backend.TargetGone, "target", wire.Rules{}
+	}
+	pc, ok := b.(backend.Prechecker)
+	if !ok {
+		return backend.BackendUnavailable, "no_signup", wire.Rules{}
+	}
+	cctx, cancel := context.WithTimeout(ctx, precheckFor)
+	defer cancel()
+	origins, _ := origin.Parse(ev.Site)
+	res := pc.Precheck(cctx, backend.PrecheckRequest{Target: ev.Target, Origins: origins, Login: ev.Login})
+	detail := res.Detail
+	if !wire.DetailCode.MatchString(detail) {
+		detail = ""
+	}
+	switch {
+	case res.OK():
+		return "", "", wireRules(res.Rules)
+	case slices.Contains(precheckOutcomes, res.Outcome):
+		return res.Outcome, detail, wire.Rules{}
+	case wire.DetailCode.MatchString(string(res.Outcome)):
+		return backend.BackendUnavailable, string(res.Outcome), wire.Rules{}
+	}
+	return backend.BackendUnavailable, "", wire.Rules{}
+}
+
+// wireRules are the backend's rules as the key op carries them: lengths within 0..wire.MaxRuleLength (a longer
+// maxlength caps nothing the phone makes; a longer minlength still asks more than it can), texts within
+// wire.MaxRuleText bytes of valid UTF-8, else left out.
+func wireRules(r backend.Rules) wire.Rules {
+	w := wire.Rules{MinLength: min(max(r.MinLength, 0), wire.MaxRuleLength),
+		MaxLength: min(max(r.MaxLength, 0), wire.MaxRuleLength), Pattern: r.Pattern, PasswordRules: r.PasswordRules}
+	if len(w.Pattern) > wire.MaxRuleText || !utf8.ValidString(w.Pattern) {
+		w.Pattern = ""
+	}
+	if len(w.PasswordRules) > wire.MaxRuleText || !utf8.ValidString(w.PasswordRules) {
+		w.PasswordRules = ""
+	}
+	return w
+}
+
+// publish signs and publishes a request's short-lived key (§8.6), at most every republishAfter.
+func (d *Daemon) publish(ctx context.Context, p *store.Pairing, client *api.Client, ev wire.Event, k *shortKey) {
+	now := d.now()
+	d.mu.Lock()
 	if !k.published.IsZero() && now.Sub(k.published) < republishAfter {
 		d.mu.Unlock()
 		return
 	}
-	pub, notAfter := k.pub, k.notAfter
+	pub, notAfter, mode, rules := k.pub, k.notAfter, k.mode, k.rules
 	label := ""
 	if bt, ok := d.bound[ev.Target]; ok && now.Before(bt.until) {
 		label = bt.label // the agent that made the target, for the confirmation (SR2 L6)
@@ -704,7 +863,7 @@ func (d *Daemon) keyNeeded(ctx context.Context, p *store.Pairing, client *api.Cl
 	defer cancel()
 	err = client.Call(cctx, idKey, wire.OpKey, wire.Key{
 		Common: d.common(p), Req: ev.Req, Round: ev.Round, Kid: confirm.KID(pub), Pub: confirm.Encode(pub),
-		NotAfter: notAfter, Sig: confirm.Encode(sig), Label: label,
+		NotAfter: notAfter, Sig: confirm.Encode(sig), Label: label, Mode: mode, Rules: rules,
 	}, nil)
 	if err != nil {
 		if api.IsCode(err, wire.ErrRevoked) {
