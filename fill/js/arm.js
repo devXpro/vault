@@ -475,7 +475,12 @@
   // In 2 and 4's second search, a button whose own label (text, aria-label) reads as a stop word (sign up, passkey...)
   // never counts. Sign-up mode (su, by default the round's mode; the login mode's sign-up check asks for it too): a
   // control whose label (text, aria-label, title, value) reads as a log-in (triggerText) or as signupStop (social and
-  // passkey sign-ups, back, cancel, show...) never counts, in 1 too; sign-up words do.
+  // passkey sign-ups, back, cancel, show...) never counts, in 1 too; sign-up words do. And in the sign-up mode's round
+  // (not the login mode's check), for a password field that says it is a new one (its id or name reads as a sign-up,
+  // or "new-password"), a form with neither (3) is sent by the one control outside it, in the nearest of its 5
+  // ancestors that holds one, that belongs to no other form and reads as a sign-up (kind 5: a forum's "Sign Up" below
+  // its form, EF2 F12; a submit control its form attribute ties to the form is kind 1); none when there are several,
+  // or when a control tied to the form reads as a log-in.
   const pick = (list) => list.find((b) => shown(b) && enabled(b)) || list.find(shown) || null;
   const ctlWords = (b) => {
     const out = [words(b.textContent), words(b.getAttribute('aria-label')), words(b.getAttribute('title'))];
@@ -495,6 +500,20 @@
       const btns = Array.from(f.form.querySelectorAll(
         'button:not([type="reset"]), input[type="button"], [role="button"]')).filter((x) => shown(x) && go(x));
       if (btns.length === 1) return { form: f.form, button: btns[0], kind: 2 };
+      if (su && SIGNUP && btns.length === 0 && isPassword(f) && (codeSignup(f) || tokens(f).includes('new-password'))) {
+        let n = f.form.parentElement;
+        for (let i = 0; n && i < 5; i++, n = n.parentElement) {
+          const near = Array.from(n.querySelectorAll('button:not([type="reset"]), input[type="button"], ' +
+            'input[type="submit"], [role="button"]')).filter((x) => !f.form.contains(x) && shown(x));
+          // A log-in control of this form (its form attribute names it) says it is a login form.
+          if (near.some((x) => x.form === f.form && reads(RX.triggerText, ctlWords(x)))) break;
+          const out = near.filter((x) => (!x.form || x.form === f.form) && go(x) && reads(RX.signup, ctlWords(x)));
+          if (out.length === 1) {
+            return { form: f.form, button: out[0], kind: out[0].form === f.form && out[0].matches(SUBMITS) ? 1 : 5 };
+          }
+          if (out.length > 1) break;
+        }
+      }
       return { form: f.form, button: null, kind: 3 };
     }
     let n = f.parentElement;
@@ -614,14 +633,15 @@
   // ancestors that holds a shown control that is not a field's adornment). Each group is judged; exactly one that
   // passes is the sign-up form (none: the first group's refusal; several: many_forms). A group is refused for 3 or more
   // password fields (many_passwords), a current-password one (autocomplete, or its words: current_password; a field
-  // marked "new-password" only by the words a person reads, never its id or name, EF1 F5), one that already holds a
-  // value (password_filled), change-password words on a heading or the submit control (change_password), a form whose
-  // action leaves the allowed origins (form_action). It passes as a new/repeat pair (two password fields); it is
-  // refused as a login form (login_form) when every submit control of the group reads as a log-in; it passes when its
-  // submit control reads as a sign-up and no control of the group reads as a log-in; else when a heading reads as a
-  // sign-up, or the page's path does, or a password field is "new-password" (for the login mode's check, not beside a
-  // log-in heading or a forgotten-password link: loginSigns); else no_evidence. The method is checked only when the
-  // browser sends the form (a single-page app's form is GET by default and its script sends it).
+  // marked "new-password" only by the words a person reads, never its id or name, EF1 F5; one marked
+  // "current-password" whose id or name reads as a sign-up likewise, EF2 F12), one that already holds a value
+  // (password_filled), change-password words on a heading or the submit control (change_password), a form whose action
+  // leaves the allowed origins (form_action). It passes as a new/repeat pair (two password fields); it is refused as a
+  // login form (login_form) when every submit control of the group reads as a log-in; it passes when its submit control
+  // reads as a sign-up and no control of the group reads as a log-in; else when a heading reads as a sign-up, or the
+  // page's path does, or a password field is "new-password" (for the login mode's check, not beside a log-in heading or
+  // a forgotten-password link: loginSigns); else no_evidence. The method is checked only when the browser sends the
+  // form (a single-page app's form is GET by default and its script sends it).
   const CTLS = 'button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]';
   const container = (f) => {
     let n = f.parentElement;
@@ -683,9 +703,16 @@
     return out;
   };
   // A current-password field: autocomplete "current-password", or its words reading so; for a field the page marks
-  // "new-password", only the words a person reads (a site may name its sign-up field "current-password", EF1 F5).
-  const currentField = (p) => tokens(p).includes('current-password') ||
-    reads(RX.currentPassword, tokens(p).includes('new-password') ? readWords(p) : labelWords(p));
+  // "new-password", only the words a person reads (a site may name its sign-up field "current-password", EF1 F5). A
+  // field marked "current-password" whose own id or name reads as a sign-up ("new-account-password": a forum's sign-up
+  // form, EF2 F12) is current only by the words a person reads; its group still needs the sign-up rule's evidence.
+  const codeSignup = (p) => reads(RX.signup, [words(getA(p, 'id')), words(getA(p, 'name'))]);
+  const currentField = (p) => {
+    const t = tokens(p);
+    if (t.includes('current-password') && !codeSignup(p)) return true;
+    return reads(RX.currentPassword, t.includes('new-password') || t.includes('current-password') ? readWords(p) :
+      labelWords(p));
+  };
   // ev: the group passed on positive evidence, not only as a new/repeat pair (the login mode refuses it, SR-A L6);
   // forLogin: the login mode's check asks.
   const judge = (scope, pws, forLogin) => {

@@ -592,6 +592,39 @@ const pages = {
         '</option><option>1</option></select><select name="year"><option>Year</option><option>2000</option></select>' +
         '<button type="submit">Join</button></form><p>Already a member? <a href="/login">Log in</a></p>')}; });
     </script>`),
+  // F12: a forum's sign-up page at a path that says nothing: a form (id "login-form") with the e-mail, a username, a
+  // password field marked "current-password" but named "new-account-password", a show-password toggle, a hidden
+  // trap field marked "new-password" and an optional name; "Sign Up" and "Log In" are type=button controls below the
+  // form, outside it. The page keeps the fields' values from input events and posts them with fetch when "Sign Up" is
+  // clicked. ?login=1: the forum's login page instead
+  // ("login-account-password", "current-password" or, with &ac=off, no autocomplete; "Log In" a submit control tied to
+  // the form by its form attribute). A click on any button but "Sign Up" is recorded in sessionStorage "clicks".
+  '/su/forum': (u) => {
+    const login = u.searchParams.has('login');
+    const ac = u.searchParams.get('ac') === 'off' ? '' : ' autocomplete="current-password"';
+    return page(`<h1>${login ? 'Welcome back!' : 'Welcome!'}</h1><div class="body"><div class="fields">
+    <form id="login-form">${login ? `<input id="login-account-name" autocomplete="username">
+    <input id="login-account-password" type="password"${ac}>` : `<input id="new-account-email" name="email"
+    type="email"><label for="new-account-email">Email</label><input id="new-account-username" name="username"
+    autocomplete="off"><label for="new-account-username">Username</label><input id="new-account-password"
+    type="password" autocomplete="current-password"><label for="new-account-password">Password</label>
+    <button type="button" title="Show password" class="eye">Show</button><div style="display:none">
+    <input id="new-account-confirmation" autocomplete="new-password"></div><input id="new-account-name" name="name">
+    <label for="new-account-name">Name (optional)</label>`}</form></div><div class="cta">${login ?
+    '<button type="submit" form="login-form" id="login">Log In</button><button type="button" id="go">Sign Up</button>' :
+    '<button type="button" id="go">Sign Up</button><span>Already have an account?</span>' +
+    '<button type="button" id="login">Log In</button>'}</div></div><script>
+    const model = {};
+    document.querySelectorAll('#login-form input').forEach((i) => i.addEventListener('input', () => {
+      model[i.id] = i.value; }));
+    document.querySelectorAll('button:not(#go)').forEach((b) => b.addEventListener('click', () =>
+      sessionStorage.setItem('clicks', b.id || b.className)));
+    document.getElementById('go').addEventListener('click', async () => {
+      if (${login}) return;
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(model) });
+      document.querySelector('.body').innerHTML = '<p>Activate your account: we sent you an e-mail.</p>'; });
+    </script>`);
+  },
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -3053,5 +3086,30 @@ test('EF2 F11: a sign-up whose password step is not the last (a username and a b
     assert.equal(got.site.length, before + 1, q);
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
     await own.close();
+  }
+});
+
+test('EF2 F12: a forum\'s sign-up (a "current-password" field named "new-account-password", "Sign Up" below the form, a path that says nothing): the e-mail and the new password go in and "Sign Up" is clicked, never "Log In" or the toggle; the forum\'s login page stays refused', async () => {
+  const own = await tab('/su/forum');
+  await own.fill('#new-account-username', 'bella'); // the agent's part
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES });
+  assert.deepEqual(await untouched(own), [], 'the pre-check left nothing');
+  const before = got.site.length;
+  const r = await signupRound(own);
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await own.waitForSelector('text=Activate your account');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('new-account-email'), f.get('new-account-username'), f.get('new-account-password'),
+    f.get('new-account-confirmation')], [LOGIN, 'bella', NEW_PW, null], 'the trap field left alone');
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('clicks')), null, 'neither "Log In" nor the toggle');
+  await own.close();
+
+  for (const [q, d] of [['?login=1', 'current_password'], ['?login=1&ac=off', 'no_evidence']]) {
+    const lg = await tab('/su/forum' + q);
+    assert.deepEqual(await precheck(lg, LOGIN), { a: 'no_signup_form', d }, q);
+    assert.deepEqual(await signupArm(lg), { a: 'no_signup_form', d }, q);
+    assert.deepEqual(await untouched(lg), [], q);
+    await lg.close();
   }
 });
