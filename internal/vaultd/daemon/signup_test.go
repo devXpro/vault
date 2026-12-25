@@ -10,6 +10,7 @@ import (
 
 	"github.com/devXpro/vault/internal/vaultd/backend"
 	"github.com/devXpro/vault/internal/vaultd/store"
+	"github.com/devXpro/vault/internal/vaultd/vaulttest"
 	"github.com/devXpro/vault/internal/wire"
 )
 
@@ -27,7 +28,8 @@ type checkBackend struct {
 	asked    []backend.PrecheckRequest
 	deadline time.Duration // how far off the pre-check's deadline was when it was called
 	modes    []string
-	block    bool // the pre-check waits for its deadline
+	block    bool          // the pre-check waits for its deadline
+	gate     chan struct{} // when set, the pre-check waits for it to close (or for its deadline)
 }
 
 func (b *checkBackend) Precheck(ctx context.Context, r backend.PrecheckRequest) backend.PrecheckResult {
@@ -36,11 +38,18 @@ func (b *checkBackend) Precheck(ctx context.Context, r backend.PrecheckRequest) 
 	if dl, ok := ctx.Deadline(); ok {
 		b.deadline = time.Until(dl)
 	}
-	res, block := b.result, b.block
+	res, block, gate := b.result, b.block, b.gate
 	b.cmu.Unlock()
 	if block {
 		<-ctx.Done()
 		return backend.PrecheckResult{Outcome: backend.Timeout, Detail: "deadline"}
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return backend.PrecheckResult{Outcome: backend.Timeout, Detail: "deadline"}
+		}
 	}
 	return res
 }
@@ -238,5 +247,86 @@ func TestSignupRulesAndDeadline(t *testing.T) {
 	rep := report(t, e.v)
 	if rep.Outcome != wire.OutcomeBackendUnavailable || rep.Detail != "timeout" || time.Since(start) > 10*time.Second {
 		t.Fatalf("report %+v after %v", rep, time.Since(start))
+	}
+}
+
+// SR-A M1: a key fills only the mode and the target it was made for. An honest login's key never opens a sign-up's
+// envelope (the agent's own tab), a sign-up's key never a login's, and neither one for another target; nothing is
+// filled.
+func TestEnvelopeKeyModeAndTarget(t *testing.T) {
+	b := &checkBackend{}
+	e := newEnv(t, store.NewMemory(""), b)
+	r := e.pair(t)
+	e.start(t)
+	const other = "browser:s1/t2"
+	for i, c := range []struct {
+		name   string
+		key    func(req string) vaulttest.Key
+		seal   func(k vaulttest.Key) string
+		detail string
+	}{
+		{"a login's key, an envelope marked sign-up", func(req string) vaulttest.Key { return login(t, e, r.ID, req, target) },
+			func(k vaulttest.Key) string {
+				return e.v.SealSignup(e.dev, k, signupSite, signupLogin, "pw-new-1", target, exp())
+			}, "mode"},
+		{"a sign-up's key, a login's envelope", func(req string) vaulttest.Key {
+			e.v.Push(r.ID, signupEvent(req, target))
+			return key(t, e.v)
+		}, func(k vaulttest.Key) string { return e.v.Seal(e.dev, k, signupSite, "a", "b", target, exp()) }, "mode"},
+		{"a login's key, another target", func(req string) vaulttest.Key { return login(t, e, r.ID, req, target) },
+			func(k vaulttest.Key) string { return e.v.Seal(e.dev, k, site, "a", "b", other, exp()) }, "target"},
+		{"a sign-up's key, another target", func(req string) vaulttest.Key {
+			e.v.Push(r.ID, signupEvent(req, target))
+			return key(t, e.v)
+		}, func(k vaulttest.Key) string {
+			return e.v.SealSignup(e.dev, k, signupSite, signupLogin, "pw-new-1", other, exp())
+		}, "target"},
+	} {
+		req := "lr_MMMMMMMMMMMMMMMMMMMMM" + string(rune('A'+i))
+		k := c.key(req)
+		e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req, Envelope: c.seal(k)})
+		if rep := report(t, e.v); rep.Req != req || rep.Outcome != wire.OutcomeEnvelopeInvalid || rep.Detail != c.detail {
+			t.Fatalf("%s: report %+v", c.name, rep)
+		}
+	}
+	b.cmu.Lock()
+	defer b.cmu.Unlock()
+	if len(b.modes) != 0 || len(b.got) != 0 {
+		t.Fatalf("filled %v %v", b.modes, b.got)
+	}
+}
+
+// SR-A I5: at most two pre-checks run at once; a third sign-up's key_needed waits for vault's next repeat.
+func TestPrecheckCap(t *testing.T) {
+	gate := make(chan struct{})
+	b := &checkBackend{gate: gate}
+	e := newEnv(t, store.NewMemory(""), b)
+	r := e.pair(t)
+	e.start(t)
+	asked := func() int {
+		b.cmu.Lock()
+		defer b.cmu.Unlock()
+		return len(b.asked)
+	}
+	reqs := []string{"lr_PPPPPPPPPPPPPPPPPPPPPA", "lr_PPPPPPPPPPPPPPPPPPPPPB", "lr_PPPPPPPPPPPPPPPPPPPPPC"}
+	for _, req := range reqs {
+		e.v.Push(r.ID, signupEvent(req, target))
+	}
+	for i := 0; i < 50 && asked() < 2; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := asked(); n != 2 {
+		t.Fatalf("%d pre-checks at once", n)
+	}
+	close(gate)
+	got := map[string]bool{}
+	for range 2 {
+		got[key(t, e.v).Req] = true
+	}
+	// vault repeats the third's key_needed: now it runs.
+	e.v.Push(r.ID, signupEvent(reqs[2], target))
+	if k := key(t, e.v); k.Req != reqs[2] || got[reqs[2]] || asked() != 3 {
+		t.Fatalf("the third: %+v, keys %v, %d pre-checks", k, got, asked())
 	}
 }

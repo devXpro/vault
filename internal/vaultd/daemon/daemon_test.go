@@ -210,16 +210,16 @@ func noKey(t *testing.T, v *vaulttest.Vault, d time.Duration) {
 
 func notAfter() int64 { return time.Now().Add(3 * time.Minute).Unix() }
 
-// login runs one request through both rounds (probe, real key) and returns the round-2 key.
-func login(t *testing.T, e *env, rcv, req string) vaulttest.Key {
+// login runs one request for tgt through both rounds (probe, real key) and returns the round-2 key.
+func login(t *testing.T, e *env, rcv, req, tgt string) vaulttest.Key {
 	t.Helper()
-	e.v.Push(rcv, wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 1, NotAfter: notAfter()})
+	e.v.Push(rcv, wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 1, NotAfter: notAfter(), Target: tgt})
 	k1 := key(t, e.v)
 	if k1.Req != req || k1.Round != 1 {
 		t.Fatalf("probe key for %s/%d", k1.Req, k1.Round)
 	}
 	e.v.Push(rcv, wire.Event{Type: wire.EventCancel, Req: req, Round: 1})
-	e.v.Push(rcv, wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 2, NotAfter: notAfter()})
+	e.v.Push(rcv, wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 2, NotAfter: notAfter(), Target: tgt})
 	k2 := key(t, e.v)
 	if k2.Round != 2 || bytes.Equal(k1.Pub, k2.Pub) {
 		t.Fatal("round 2 must get a new key")
@@ -255,7 +255,7 @@ func TestReportCarriesTab(t *testing.T) {
 		b.outcome, b.tab = c.outcome, c.tab
 		b.mu.Unlock()
 		req := "lr_TTTTTTTTTTTTTTTTTTTTT" + string(rune('A'+i))
-		k := login(t, e, r.ID, req)
+		k := login(t, e, r.ID, req, target)
 		e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
 			Envelope: e.v.Seal(dev, k, site, "bella@example.com", "pw", target, exp())})
 		if rep := report(t, e.v); rep.Outcome != string(c.outcome) || rep.Tab != c.want {
@@ -288,7 +288,7 @@ func TestReportFallback(t *testing.T) {
 		b.outcome, b.tab = c.outcome, c.tab
 		b.mu.Unlock()
 		req := "lr_FFFFFFFFFFFFFFFFFFFFF" + string(rune('A'+i))
-		k := login(t, e, r.ID, req)
+		k := login(t, e, r.ID, req, target)
 		start := time.Now()
 		e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
 			Envelope: e.v.Seal(e.dev, k, site, "bella@example.com", "pw", target, exp())})
@@ -337,7 +337,7 @@ func TestPairLoginReport(t *testing.T) {
 	}
 	e.start(t)
 	req := "lr_AAAAAAAAAAAAAAAAAAAAAA"
-	k := login(t, e, r.ID, req)
+	k := login(t, e, r.ID, req, target)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
 		Envelope: e.v.Seal(e.dev, k, site, "bella@example.com", "pw-1", target, exp())})
 	rep := report(t, e.v)
@@ -423,7 +423,7 @@ func TestEnvelopeRefusals(t *testing.T) {
 
 	// An envelope for a request vaultd made no key for.
 	req0 := "lr_DDDDDDDDDDDDDDDDDDDDDD"
-	k0 := login(t, e, r.ID, req0)
+	k0 := login(t, e, r.ID, req0, target)
 	k0.Req = "lr_EEEEEEEEEEEEEEEEEEEEEE"
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: k0.Req,
 		Envelope: e.v.Seal(dev, k0, site, "a", "b", target, exp())})
@@ -433,14 +433,14 @@ func TestEnvelopeRefusals(t *testing.T) {
 
 	// The phone paired opens; another device is refused: device_changed, nothing filled.
 	req1 := "lr_FFFFFFFFFFFFFFFFFFFFFF"
-	k1 := login(t, e, r.ID, req1)
+	k1 := login(t, e, r.ID, req1, target)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req1, Envelope: e.v.Seal(dev, k1, site, "a", "b", target, exp())})
 	if rep := report(t, e.v); rep.Outcome != "done" {
 		t.Fatalf("report %+v", rep)
 	}
 	other := vaulttest.NewDevice()
 	req2 := "lr_GGGGGGGGGGGGGGGGGGGGGG"
-	k2 := login(t, e, r.ID, req2)
+	k2 := login(t, e, r.ID, req2, target)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req2, Envelope: e.v.Seal(other, k2, site, "a", "b", target, exp())})
 	if rep := report(t, e.v); rep.Outcome != "envelope_invalid" || rep.Detail != "device_changed" {
 		t.Fatalf("report %+v", rep)
@@ -454,7 +454,7 @@ func TestEnvelopeRefusals(t *testing.T) {
 		t.Fatalf("status after polls %+v", st)
 	}
 	req3 := "lr_HHHHHHHHHHHHHHHHHHHHHH"
-	k3 := login(t, e, r.ID, req3)
+	k3 := login(t, e, r.ID, req3, target)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req3, Envelope: e.v.Seal(dev, k3, site, "a", "b", target, exp())})
 	if rep := report(t, e.v); rep.Outcome != "done" {
 		t.Fatalf("the paired phone refused: %+v", rep)
@@ -566,7 +566,7 @@ func TestRepairAfterRestart(t *testing.T) {
 				t.Fatalf("pin after the re-pair: %v", st.Devices)
 			}
 			req := "lr_AAAAAAAAAAAAAAAAAAAAAA"
-			k := login(t, &env{v: e.v, d: d2}, nr.ID, req)
+			k := login(t, &env{v: e.v, d: d2}, nr.ID, req, target)
 			e.v.Push(nr.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
 				Envelope: e.v.Seal(e.dev, k, site, "a", "b", target, exp())})
 			if rep := report(t, e.v); rep.Outcome != "done" {
@@ -598,7 +598,7 @@ func TestNoLeak(t *testing.T) {
 	}
 	dev := e.dev
 	req := "lr_KKKKKKKKKKKKKKKKKKKKKK"
-	k := login(t, e, r.ID, req)
+	k := login(t, e, r.ID, req, fp.Target())
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
 		Envelope: e.v.Seal(dev, k, site, markerLogin, markerPassword, fp.Target(), exp())})
 	// The report names vaultd's own tab, which the agent continues in; its login tab was closed.
@@ -613,7 +613,7 @@ func TestNoLeak(t *testing.T) {
 	fp.Reset()
 	fp.ReopenAgentTab()
 	req2 := "lr_LLLLLLLLLLLLLLLLLLLLLL"
-	k2 := login(t, e, r.ID, req2)
+	k2 := login(t, e, r.ID, req2, fp.Target())
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req2,
 		Envelope: e.v.Seal(dev, k2, site, markerLogin, markerPassword, fp.Target(), exp())})
 	if rep := report(t, e.v); rep.Outcome != "rejected" || rep.Tab != "" || !fp.AgentTabOpen() {
@@ -692,7 +692,7 @@ func TestPaseoAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	fillOnce := func(req string) vaulttest.Report {
-		k := login(t, e, r.ID, req)
+		k := login(t, e, r.ID, req, fp.Target())
 		e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
 			Envelope: e.v.Seal(e.dev, k, site, markerLogin, markerPassword, fp.Target(), exp())})
 		return report(t, e.v)
@@ -783,7 +783,7 @@ func TestIssuerFromThePairAnswer(t *testing.T) {
 	}
 	e.start(t)
 	req := "lr_AAAAAAAAAAAAAAAAAAAAAA"
-	k := login(t, e, r.ID, req)
+	k := login(t, e, r.ID, req, target)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req,
 		Envelope: e.v.Seal(e.dev, k, site, "bella@example.com", "pw-1", target, exp())})
 	if rep := report(t, e.v); rep.Outcome != "done" {
@@ -855,7 +855,7 @@ func TestRepairPinsTheApprovingPhone(t *testing.T) {
 	}
 	nr := e.v.Only()
 	run := func(dev *ecdsa.PrivateKey, req string) vaulttest.Report {
-		k := login(t, &env{v: e.v, d: d2}, nr.ID, req)
+		k := login(t, &env{v: e.v, d: d2}, nr.ID, req, target)
 		e.v.Push(nr.ID, wire.Event{Type: wire.EventEnvelope, Req: req, Envelope: e.v.Seal(dev, k, site, "a", "b", target, exp())})
 		return report(t, e.v)
 	}

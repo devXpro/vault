@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -43,17 +42,17 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	if err != nil {
 		return backend.EnvelopeInvalid, "format"
 	}
-	var priv *ecdh.PrivateKey
+	var key *shortKey
 	for _, k := range rounds {
 		if confirm.KID(k.pub) == kid && k.notAfter > d.now().Unix() {
-			priv = k.priv
+			key = k
 		}
 	}
 	clear(rounds) // the keys go with this call
-	if priv == nil {
+	if key == nil {
 		return backend.EnvelopeInvalid, "no_key"
 	}
-	opened, err := envelope.Open(priv, value, envelope.Params{
+	opened, err := envelope.Open(key.priv, value, envelope.Params{
 		Hub: p.HubIssuer(), Rcv: p.Rcv, Req: req, Now: d.now(), Devices: p.Devices, Backend: d.backendFor,
 	})
 	if err != nil {
@@ -66,6 +65,15 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 		return backend.EnvelopeInvalid, envelope.RefusalCode(err)
 	}
 	defer opened.Fields.Wipe()
+	// The key was made for one mode and target (§9.5 step 4, SR-A M1): a sign-up's key only after its pre-check of
+	// that tab, a login's for a login. An envelope that names another one is refused: a login's key never fills in
+	// sign-up mode (the agent's own tab), and every sign-up fill had its pre-check.
+	switch {
+	case opened.Mode != key.mode:
+		return backend.EnvelopeInvalid, "mode"
+	case opened.Target != key.target:
+		return backend.EnvelopeInvalid, "target"
+	}
 	d.noteAlias(req, opened.Alias)
 	b := d.backendFor(backend.Prefix(opened.Target))
 	if b == nil {

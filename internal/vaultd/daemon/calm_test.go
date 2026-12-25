@@ -55,7 +55,7 @@ func TestNoRateLimitAroundAFill(t *testing.T) {
 	r := e.pair(t)
 	e.start(t)
 	req := "lr_TTTTTTTTTTTTTTTTTTTTTT"
-	k := login(t, e, r.ID, req)
+	k := login(t, e, r.ID, req, target)
 	polls := e.v.CallCount(wire.OpPoll)
 	e.v.PushEnvelope(r.ID, req, e.v.Seal(e.dev, k, site, "a", "b", target, exp()))
 	if rep := report(t, e.v); rep.Outcome != "done" {
@@ -121,11 +121,11 @@ func TestBackToBackLogins(t *testing.T) {
 	for i := range 3 {
 		req := fmt.Sprintf("lr_back%018d", i)
 		asked := time.Now()
-		e.v.Push(r.ID, wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 1, NotAfter: notAfter()})
+		e.v.Push(r.ID, wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 1, NotAfter: notAfter(), Target: target})
 		keyWithin(t, e.v, req, 1, 10*time.Second)
 		probed := time.Now()
 		e.v.Push(r.ID, wire.Event{Type: wire.EventCancel, Req: req, Round: 1},
-			wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 2, NotAfter: notAfter()})
+			wire.Event{Type: wire.EventKeyNeeded, Req: req, Round: 2, NotAfter: notAfter(), Target: target})
 		k := keyWithin(t, e.v, req, 2, 10*time.Second)
 		approved := time.Now()
 		e.v.PushEnvelope(r.ID, req, e.v.Seal(e.dev, k, site, "a", "b", target, exp()))

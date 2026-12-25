@@ -22,7 +22,7 @@ func TestPaseoTargetMustBeBound(t *testing.T) {
 	const tgt = "paseo:agent-1/1765480000000-abc"
 
 	req := "lr_MMMMMMMMMMMMMMMMMMMMMM"
-	k := login(t, e, r.ID, req)
+	k := login(t, e, r.ID, req, tgt)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req, Envelope: e.v.Seal(dev, k, site, "a", "b", tgt, exp())})
 	if rep := report(t, e.v); rep.Outcome != "target_gone" || rep.Detail != "unbound" {
 		t.Fatalf("an unbound target: %+v", rep)
@@ -65,7 +65,7 @@ func TestNoFirstUsePin(t *testing.T) {
 	p.Devices = nil
 	e.start(t)
 	req := "lr_OOOOOOOOOOOOOOOOOOOOOO"
-	k := login(t, e, r.ID, req)
+	k := login(t, e, r.ID, req, target)
 	e.v.Push(r.ID, wire.Event{Type: wire.EventEnvelope, Req: req, Envelope: e.v.Seal(e.dev, k, site, "a", "b", target, exp())})
 	if rep := report(t, e.v); rep.Outcome != "envelope_invalid" || rep.Detail != "device_changed" {
 		t.Fatalf("an envelope with nothing pinned: %+v", rep)

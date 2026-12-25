@@ -45,6 +45,7 @@ const (
 	clockSkew      = 2 * time.Minute
 	republishAfter = 3 * time.Second
 	precheckFor    = 8 * time.Second // a sign-up's pre-check (§9.4); vault waits 20 s for the key or the report
+	maxPrechecks   = 2               // pre-checks at once: vault keeps at most two requests open per receiver (§9.4)
 	maxSignupLogin = 256             // bytes of a sign-up's login (§9.4)
 	recentFills    = 10
 	// busyWait is the longest pause after a poll whose only events are envelopes vaultd is still filling (vault
@@ -150,6 +151,9 @@ type shortKey struct {
 	// A sign-up's key goes out with its mode and the rules its pre-check read (§8.6); a login's has neither.
 	mode  string
 	rules *wire.Rules
+	// target is the target of the key_needed the key was made for: an envelope it opens must name the same, and the
+	// same mode (§9.5 step 4).
+	target string
 }
 
 // doneReq is a request vaultd finished: its outcome, and whether vault has the report.
@@ -691,6 +695,13 @@ func (d *Daemon) keyNeeded(ctx context.Context, p *store.Pairing, client *api.Cl
 	}
 	k := rounds[ev.Round]
 	if k == nil && ev.Mode == wire.ModeSignup {
+		if len(d.checks) >= maxPrechecks {
+			// Poll answers are not signed: a flood of sign-up events must not drive the agent's tab (SR-A I5). vault
+			// repeats key_needed on the next poll.
+			d.mu.Unlock()
+			d.log.Debug("key_needed deferred: pre-checks are running", "req", ev.Req)
+			return
+		}
 		// A sign-up's tab is pre-checked before any key exists for it (§9.4): its key carries the form's rules.
 		d.checks[ev.Req] = true
 		d.mu.Unlock()
@@ -699,7 +710,7 @@ func (d *Daemon) keyNeeded(ctx context.Context, p *store.Pairing, client *api.Cl
 	}
 	if k == nil {
 		var err error
-		if k, err = d.newKey(ev.NotAfter, "", nil); err != nil {
+		if k, err = d.newKey(ev.NotAfter, "", nil, ev.Target); err != nil {
 			d.mu.Unlock()
 			d.log.Error("cannot make a key", "error", err.Error())
 			return
@@ -726,13 +737,14 @@ func signupEvent(ev wire.Event) bool {
 	return true
 }
 
-// newKey makes a short-lived key.
-func (d *Daemon) newKey(notAfter int64, mode string, rules *wire.Rules) (*shortKey, error) {
+// newKey makes a short-lived key for a key_needed of target.
+func (d *Daemon) newKey(notAfter int64, mode string, rules *wire.Rules, target string) (*shortKey, error) {
 	priv, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	return &shortKey{priv: priv, pub: priv.PublicKey().Bytes(), notAfter: notAfter, mode: mode, rules: rules}, nil
+	return &shortKey{priv: priv, pub: priv.PublicKey().Bytes(), notAfter: notAfter, mode: mode, rules: rules,
+		target: target}, nil
 }
 
 // precheck runs a sign-up's pre-check on the agent's tab (§9.4): the target must be one the agent bound, and the
@@ -767,7 +779,7 @@ func (d *Daemon) precheck(ctx context.Context, p *store.Pairing, client *api.Cli
 	k := rounds[ev.Round]
 	if k == nil {
 		var err error
-		if k, err = d.newKey(ev.NotAfter, wire.ModeSignup, &rules); err != nil {
+		if k, err = d.newKey(ev.NotAfter, wire.ModeSignup, &rules, ev.Target); err != nil {
 			d.mu.Unlock()
 			d.log.Error("cannot make a key", "error", err.Error())
 			return
