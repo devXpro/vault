@@ -631,10 +631,11 @@
   // ---- sign-up rule (sign-up mode only; docs/PROTOCOL.md §9.6 "Sign-up mode") ----
   // Groups: the shown password fields of one form, or, without a form, of one container (the nearest of a field's 5
   // ancestors that holds a shown control that is not a field's adornment). Each group is judged; exactly one that
-  // passes is the sign-up form (none: the first group's refusal; several: many_forms). A group is refused for 3 or more
-  // password fields (many_passwords), a current-password one (autocomplete, or its words: current_password; a field
-  // marked "new-password" only by the words a person reads, never its id or name, EF1 F5; one marked
-  // "current-password" whose id or name reads as a sign-up likewise, EF2 F12), one that already holds a value
+  // passes is the sign-up form (none: the first group's refusal, or no_password when every group was refused as a
+  // login form and a registration form without a password field shows, EF2 F13; several: many_forms). A group is
+  // refused for 3 or more password fields (many_passwords), a current-password one (autocomplete, or its words:
+  // current_password; a field marked "new-password" only by the words a person reads, never its id or name, EF1 F5; one
+  // marked "current-password" whose id or name reads as a sign-up likewise, EF2 F12), one that already holds a value
   // (password_filled), change-password words on a heading or the submit control (change_password), a form whose action
   // leaves the allowed origins (form_action). It passes as a new/repeat pair (two password fields); it is refused as a
   // login form (login_form) when every submit control of the group reads as a log-in; it passes when its submit control
@@ -731,6 +732,14 @@
     if (pws.length === 2 || e === 'signup') return ok;
     return no(e === 'login' ? 'login_form' : 'no_evidence');
   };
+  // A shown form with no shown password field that reads as a registration: a text-like field that is no search
+  // field, a submit control that reads as a sign-up (not as signupStop) and no heading that reads as signupStop (a
+  // newsletter). The site makes the password itself (an e-mail-only registration beside a login form, EF2 F13).
+  const passwordless = () => Array.from(doc.querySelectorAll('form')).some((form) => shown(form) &&
+    !qsa(form, 'input[type="password"]').some(shown) &&
+    qsa(form, 'input').some((f) => shown(f) && textLike(f) && !isSearch(f)) &&
+    !reads(RX.signupStop, headings(form)) &&
+    qsa(form, SUBMITS).some((b) => shown(b) && reads(RX.signup, ctlWords(b)) && !reads(RX.signupStop, ctlWords(b))));
   const signupForm = () => {
     const groups = new Map();
     shownPasswords().forEach((f) => {
@@ -741,13 +750,20 @@
     if (groups.size === 0) return { a: 'no_signup_form', d: 'no_password' };
     const passed = [];
     let first = null;
+    let logins = true; // every group was refused as a login form
     groups.forEach((pws, scope) => {
       const j = judge(scope, pws);
       if (j.a === 'ok') passed.push(j);
-      else if (!first) first = j;
+      else {
+        if (!first) first = j;
+        if (j.d !== 'current_password' && j.d !== 'login_form') logins = false;
+      }
     });
     if (passed.length > 1) return { a: 'no_signup_form', d: 'many_forms' };
-    return passed.length ? passed[0] : first;
+    if (passed.length) return passed[0];
+    // Only login forms ask for a password, and a registration form beside them asks for none (the site makes the
+    // password): no_password, as on a page with no password field.
+    return logins && passwordless() ? { a: 'no_signup_form', d: 'no_password' } : first;
   };
   // Logins are compared with only the builtins taken above: surrounding whitespace aside, ASCII letters in either case.
   const isWs = (c) => c === 32 || c === 9 || c === 10 || c === 12 || c === 13 || c === 160;

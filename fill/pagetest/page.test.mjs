@@ -625,6 +625,16 @@ const pages = {
       document.querySelector('.body').innerHTML = '<p>Activate your account: we sent you an e-mail.</p>'; });
     </script>`);
   },
+  // F13: a shop's "my account" page: a login form beside a registration form that asks only for the e-mail (the shop
+  // mails a password it makes); ?nl=1: a newsletter form ("Sign up") instead of the registration form.
+  '/su/account': (u) => page(`<h1>My account</h1><h2>Login</h2><form action="/submit" method="post">
+    <input name="username" autocomplete="username"><input name="password" type="password"
+    autocomplete="current-password"><label><input name="rememberme" type="checkbox"> Remember me</label>
+    <button type="submit" name="login">Log in</button><a href="/lost-password">Lost your password?</a></form>
+    ${u.searchParams.has('nl') ? '<h2>Newsletter</h2><form action="/submit" method="post"><input name="nl" ' +
+    'type="email"><button type="submit">Sign up</button></form>' : '<h2>Register</h2><form action="/submit" ' +
+    'method="post"><input name="email" type="email" autocomplete="email"><p>A link to set a new password will be ' +
+    'sent to your e-mail address.</p><button type="submit" name="register">Register</button></form>'}`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -3111,5 +3121,16 @@ test('EF2 F12: a forum\'s sign-up (a "current-password" field named "new-account
     assert.deepEqual(await signupArm(lg), { a: 'no_signup_form', d }, q);
     assert.deepEqual(await untouched(lg), [], q);
     await lg.close();
+  }
+});
+
+test('EF2 F13: a login form beside a registration form that asks only for the e-mail: no_password (the site makes the password), nothing filled; beside a newsletter form it stays current_password', async () => {
+  for (const [q, d] of [['', 'no_password'], ['?nl=1', 'current_password']]) {
+    const own = await tab('/su/account' + q);
+    assert.deepEqual(await precheck(own, LOGIN), { a: 'no_signup_form', d }, q);
+    assert.deepEqual(await signupArm(own), { a: 'no_signup_form', d }, q);
+    assert.deepEqual(await untouched(own), [], q);
+    assert.deepEqual((await values(own)).filter((v) => v !== 'on'), [], `${q}: nothing filled (a checkbox reads "on")`);
+    await own.close();
   }
 });
