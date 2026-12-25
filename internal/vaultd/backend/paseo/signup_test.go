@@ -273,7 +273,8 @@ func TestSignupResolve(t *testing.T) {
 }
 
 // The page never read the drop file: nothing was filled (timeout). It read it and never said what came of it: the
-// form may have gone out (signup_unclear). After the upload, Paseo's failures and a deadline are signup_unclear too.
+// form may have gone out (signup_unclear). It said it stopped before sending (late, EF4): timeout. After the upload,
+// Paseo's failures and a deadline are signup_unclear too.
 func TestSignupUnknownEnd(t *testing.T) {
 	f := newSignup(t)
 	defer f.Close()
@@ -284,6 +285,16 @@ func TestSignupUnknownEnd(t *testing.T) {
 	defer f2.Close()
 	f2.Refuse = "received" // the slot stays "received"
 	check(t, signup(t, newBackend(t, f2), f2.Target()), backend.SignupUnclear, "page_result")
+
+	// EF4: the page function stopped itself before sending (its deadline passed, or the clear's cancel mark): nothing
+	// went out, so the record goes (timeout), never signup_unclear.
+	f6 := newSignup(t)
+	defer f6.Close()
+	f6.Refuse, f6.RefuseCode = "late", "deadline"
+	check(t, signup(t, newBackend(t, f6), f6.Target()), backend.Timeout, "page_late")
+	if f6.Cleared != 1 || f6.ArmCfgs[0]["t"] != float64(400) {
+		t.Fatalf("cleared %d, CFG.t %v", f6.Cleared, f6.ArmCfgs[0]["t"])
+	}
 
 	// The upload call failed (it may still have gone through).
 	f4 := newSignup(t)

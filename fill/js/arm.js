@@ -5,6 +5,13 @@
   // which the field rule below shares with vaultd's login opener (open.js). No login value is in this text: the page
   // reads them from the file vaultd uploads into the drop input, encrypted under k.
   //
+  // The round's deadline (v1.4, EF4): t, in ms from the arm (none without it; vaultd always passes it). vaultd waits
+  // for the slot until it has passed; its clear (clear.js) sets the cancel mark, the property <m>-c of the top window,
+  // when it stops waiting earlier. Before it decrypts, before it fills each field (and again right before the value
+  // goes in) and right before it sends, the change handler checks both by the clock taken below (Date.now); when either
+  // has passed it empties what it filled, records "late" (detail deadline or cancelled) and stops: a page whose busy
+  // thread held it past vaultd's wait never gets a value or a submission after vaultd reported the round.
+  //
   // It runs in the page's main world: a login in a tab vaultd opened itself (no agent script ever ran in it), a sign-up
   // in the agent's own tab (below; docs/THREATS.md 4.20). The builtins it
   // needs are taken here, before the values exist, judged by the toString of a fresh about:blank frame (the pristine
@@ -317,6 +324,7 @@
     blur: w.HTMLElement.prototype.blur,
     getRect: w.HTMLElement.prototype.getBoundingClientRect,
     getRandomValues: w.crypto && w.crypto.getRandomValues, // optional: random pauses, fixed fallback when absent
+    now: w.Date.now, // the round's deadline (EF4)
     RegExp: w.RegExp, // sign-up mode only: the pattern check runs the password through exec
     exec: desc(w.RegExp.prototype, 'exec').value,
   });
@@ -442,6 +450,24 @@
       }
     } catch (e) { /* ignore */ }
     return (lo + hi) >> 1;
+  };
+  // The round's deadline and the cancel mark (EF4, the header). end is set when the round is armed. late() names the
+  // one that has passed ("deadline", "cancelled"), "" while neither; a clock that fails or gives no number counts as
+  // passed. onTime() throws LATE when one has: the change handler then empties what it filled and records "late".
+  let end = Infinity;
+  const LATE = { __proto__: null };
+  let lateWhy = '';
+  const late = () => {
+    try {
+      if (!(A(B.now, null, []) <= end)) return 'deadline';
+      return dataIs(win.top, CFG.m + '-c', true) ? 'cancelled' : '';
+    } catch (e) {
+      return 'deadline';
+    }
+  };
+  const onTime = () => {
+    lateWhy = late();
+    if (lateWhy) throw LATE;
   };
   const getV = (f) => A(B.getValue, f, []);
   const setV = (f, v) => A(B.setValue, f, [v]);
@@ -569,7 +595,9 @@
   // Imitates a Cmd+V paste into f: a pointer into the field, the Meta/v key chord (no character of the value), the
   // whole value through the native setter, a paste ClipboardEvent + insertFromPaste input, change, blur. The value
   // reaches the page through the setter and the paste/input events, as any real paste does (never through a key event).
+  // It checks the deadline first and right before the setter (EF4): a late round puts no value in.
   const fill = async (f, v) => {
+    onTime();
     mouse(f, ['mousedown', 'mouseup', 'click']);
     A(B.focus, f, []);
     const synthetic = doc.activeElement !== f; // a background document: focus() did not move the focus
@@ -581,6 +609,7 @@
     fire(f, new B.KeyboardEvent('keydown', { key: 'Meta', code: 'MetaLeft', keyCode: 91, metaKey: true, bubbles: true, cancelable: true }));
     await wait(rnd(20, 60));
     fire(f, new B.KeyboardEvent('keydown', { key: 'v', code: 'KeyV', keyCode: 86, metaKey: true, bubbles: true, cancelable: true }));
+    onTime(); // the pauses above may have outlived the deadline: the value goes in only on time
     setV(f, v);
     if (native(B.ClipboardEvent) && native(B.DataTransfer) && native(B.setData)) {
       const dt = new B.DataTransfer();
@@ -905,6 +934,10 @@
     if (!pw0 && !login0) { dropRealm(); return 'no_fields'; }
     pwRound = !!pw0;
   }
+  // The round's deadline (EF4): CFG.t ms from here, by the clock taken above (a clock that fails: already passed).
+  if (typeof CFG.t === 'number' && CFG.t >= 0) {
+    try { end = A(B.now, null, []) + CFG.t; } catch (e) { end = -Infinity; }
+  }
 
   const topDoc = win.top.document; // readable: allowed() required a same-origin top
   const inp = topDoc.createElement('input');
@@ -933,6 +966,7 @@
     let clicked = false; // the submit control was clicked (or requestSubmit called)
     try {
       if (!allowed()) { put('wrong_site'); return; }
+      onTime(); // a drop file read after the round's deadline (a page busy past it) is never decrypted
       // The key and the plain text pass only through awaits that run no page code (quiet).
       const kp = A(B.importKey, subtle, ['raw', b64(CFG.k), 'AES-GCM', false, ['decrypt']]);
       if (!quiet(kp)) { put('error', { d: 'page_builtins' }); return; }
@@ -1031,6 +1065,8 @@
         if (sub.button && !enabled(sub.button)) { wipe(); put('not_accepted', { d: 'button_disabled', l, p }); return; }
         if (!took()) { wipe(); put('not_accepted', { d: 'value_reset', l, p }); return; }
       }
+      // The last check of the deadline (EF4): from here to the click nothing awaits.
+      onTime();
       if (!allowed()) { wipe(); put('wrong_site', { l, p }); return; }
       let natively = false; // a native POST to an allowed origin went through: the browser built its entry list
       if (sub.form) {
@@ -1094,8 +1130,10 @@
       }
     } catch (e) {
       wipe();
-      // A sign-up whose control was clicked may have gone out: say so, never "nothing sent".
-      if (SIGNUP && clicked) put('submitted', { l, p, d: 'page_error' });
+      // A late round (EF4) stopped before it sent: the fields it filled are emptied. A sign-up whose control was
+      // clicked may have gone out: say so, never "nothing sent".
+      if (e === LATE) put('late', { d: lateWhy, l, p });
+      else if (SIGNUP && clicked) put('submitted', { l, p, d: 'page_error' });
       else put('error');
     } finally {
       set.length = 0;

@@ -736,6 +736,31 @@ const pages = {
       await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(state) });
       document.getElementById('app').innerHTML = '<p>Check your e-mail to activate your account.</p>'; });
     render();</script>`),
+  // EF4: a sign-up whose own script blocks the page's main thread once, for ?spin= ms (a busy loop; default 2500), at
+  // the moment ?at= names: "change" (the drop file's change event, caught on the document before the fill function
+  // reads the file), "focus" (the first focus of the e-mail field: the fill function is filling it) or "password" (the
+  // first password field's change: between two fields). ?hook=1 calls window.__hook() there instead (a test's stand-in
+  // for vaultd's clear landing between two fields). ?login=1: a login form (username, password) instead. Both post to
+  // /submit.
+  '/su/busy': (u) => {
+    const q = u.searchParams;
+    return page(`${q.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account
+    </h1><form action="/submit" method="post"><input name="email" type="email" autocomplete="email" placeholder="E-mail">
+    <input name="password" type="password" autocomplete="new-password"><input name="password2" type="password"
+    autocomplete="new-password" placeholder="Repeat password"><button type="submit">Create account</button></form>`}
+    <script>
+    const at = ${JSON.stringify(q.get('at') || '')};
+    let done = false;
+    const busy = () => {
+      if (done) return;
+      done = true;
+      if (${q.has('hook')}) { if (window.__hook) window.__hook(); return; }
+      for (const end = performance.now() + ${Number(q.get('spin') || 2500)}; performance.now() < end;) { /* busy */ } };
+    if (at === 'change') document.addEventListener('change', (e) => { if (e.target.type === 'file') busy(); }, true);
+    if (at === 'focus') document.querySelector('input').addEventListener('focus', busy);
+    if (at === 'password') document.querySelector('input[type=password]').addEventListener('change', busy);
+    </script>`);
+  },
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -1210,6 +1235,9 @@ after(async () => {
 });
 
 const rand = (n) => crypto.randomBytes(n).toString('hex');
+// vaultd's round deadlines (CFG.t, EF4): UploadWait + ResultWait for a login, + SignupResultWait for a sign-up.
+const LOGIN_TIME = 8000;
+const SIGNUP_TIME = 11000;
 const run = (p, src, cfg, selector) => p.evaluate(([s, c, sel]) => {
   const fn = (0, eval)(s.replace('__VAULTD_CFG__', c));
   return sel === undefined || sel === null ? fn() : fn(document.querySelector(sel));
@@ -1222,11 +1250,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the slot to leave "armed"/"received" (the page function may wait ~2.2 s for the page and a disabled button).
 // between(p, label) runs after the arm and before the upload (a misled agent evaluating in vaultd's tab; label is the
 // drop input's). key is the round's key (a fresh one by default). Returns the arm answer, the slot and whether the drop
-// file held a password.
+// file held a password. The round's deadline (t) is vaultd's: UploadWait + ResultWait.
 async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', between, dropPassword,
   key = crypto.randomBytes(32) }) {
   const cfg = { o: [SITE], k: key.toString('base64'), r, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
-    w: WORDS };
+    w: WORDS, t: LOGIN_TIME };
   const armed = await run(p, SRC.arm, cfg, selector);
   let slot = null;
   let dropHadPassword = false;
@@ -1242,14 +1270,7 @@ async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', 
 // Writes the drop file {u, p} under key, uploads it into the drop input labelled cfg.l, deletes it, and polls the
 // slot cfg.s until it leaves "armed"/"received" (about 6 s at most); returns the last slot.
 async function dropAndRead(p, cfg, key, u, pass) {
-  const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const plain = JSON.stringify({ u: Buffer.from(u).toString('base64'), p: Buffer.from(pass).toString('base64') });
-  const ct = Buffer.concat([c.update(plain), c.final(), c.getAuthTag()]);
-  const file = path.join(tmp, rand(8) + '.json');
-  fs.writeFileSync(file, JSON.stringify({ iv: iv.toString('base64'), ct: ct.toString('base64') }), { mode: 0o600 });
-  await p.locator(`input[aria-label="${cfg.l}"]`).setInputFiles(file);
-  fs.rmSync(file);
+  await uploadDrop(p, cfg, key, u, pass);
   let slot = null;
   for (let i = 0; i < 120; i++) {
     await sleep(50);
@@ -1258,6 +1279,18 @@ async function dropAndRead(p, cfg, key, u, pass) {
     if (!['armed', 'received', 'unknown'].includes(slot.s)) break;
   }
   return slot;
+}
+
+// Writes the drop file {u, p} under key, uploads it into the drop input labelled cfg.l and deletes it.
+async function uploadDrop(p, cfg, key, u, pass) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plain = JSON.stringify({ u: Buffer.from(u).toString('base64'), p: Buffer.from(pass).toString('base64') });
+  const ct = Buffer.concat([c.update(plain), c.final(), c.getAuthTag()]);
+  const file = path.join(tmp, rand(8) + '.json');
+  fs.writeFileSync(file, JSON.stringify({ iv: iv.toString('base64'), ct: ct.toString('base64') }), { mode: 0o600 });
+  await p.locator(`input[aria-label="${cfg.l}"]`).setInputFiles(file);
+  fs.rmSync(file);
 }
 
 const newMark = () => 'data-vd-' + rand(6);
@@ -2568,7 +2601,7 @@ const signupArm = (p, mark = newMark()) => run(p, SRC.arm, { o: [SITE], k: crypt
 // password, the slot (key: as vaultdRound's).
 async function signupRound(p, { mark = newMark(), creds = NEW, key = crypto.randomBytes(32) } = {}) {
   const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
-    w: WORDS, v: 'signup' };
+    w: WORDS, v: 'signup', t: SIGNUP_TIME };
   const armed = await run(p, SRC.arm, cfg, null);
   const slot = armed && armed.a === 'armed_signup' ? await dropAndRead(p, cfg, key, creds.u, creds.p) : null;
   return { armed, slot, mark };
@@ -3441,3 +3474,87 @@ test('EF3 F18: a PWA sign-up whose view tracks each field\'s value as React does
   assert.deepEqual(await probeSignup(own, mark), SU3, 'the form gone: signed_up');
   await own.close();
 });
+
+// EF4: one round as vaultd runs it with a page deadline of t ms (CFG.t): arm (sign-up mode without an element, or a
+// login on selector), before(p, cfg) if given, the upload, the slot read until it is final or until LATE_MARGIN past
+// the deadline (counted from the arm answer, as vaultd counts it), then vaultd's clear. Returns the arm answer, the
+// last slot read and the CFG.
+const LATE_MARGIN = 500; // fill.lateMargin
+async function engineRound(p, { t, mark = newMark(), selector = null, creds = NEW, before }) {
+  const key = crypto.randomBytes(32);
+  const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
+    w: WORDS, t, ...(selector ? {} : { v: 'signup' }) };
+  const armed = await run(p, SRC.arm, cfg, selector);
+  const at = Date.now();
+  if (before) await before(p, cfg);
+  await uploadDrop(p, cfg, key, creds.u, creds.p);
+  let slot = null;
+  for (;;) {
+    slot = await run(p, SRC.read, { s: cfg.s, peek: true }).catch(() => ({ s: 'unknown' }));
+    if (!['armed', 'received', 'unknown'].includes(slot.s) || Date.now() >= at + t + LATE_MARGIN) break;
+    await sleep(50);
+  }
+  await clearPage(p, mark);
+  return { armed, slot, cfg };
+}
+// Every non-empty field value seen in ms (a look every 250 ms).
+async function seen(p, ms) {
+  const out = new Set();
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) (await values(p)).forEach((v) => out.add(v));
+  return Array.from(out);
+}
+const slotOf = (p, cfg) => run(p, SRC.read, { s: cfg.s, peek: true });
+
+test('EF4: a page whose own busy loop holds the fill function past the round\'s deadline gets no value and no submission after vaultd stopped waiting: the function stops before it decrypts, before a field, or between two fields, empties what it filled and records late (deadline); the fields stay empty, nothing is sent; a login round likewise', async () => {
+  for (const [q, l, p, selector] of [['at=change', false, false], ['at=focus', false, false],
+    ['at=password', true, true], ['at=focus&login=1', false, false, 'input[name=u]']]) {
+    const own = await tab('/su/busy?' + q);
+    const before = got.site.length;
+    const r = await engineRound(own, { t: 1000, selector, creds: selector ? CREDS : NEW });
+    assert.deepEqual(r.armed, selector ? 'armed_password' : { a: 'armed_signup', d: '' }, q);
+    assert.notEqual(r.slot.s, 'submitted', q);
+    assert.deepEqual(await seen(own, 1500), [], q + ': no value after vaultd stopped waiting');
+    assert.deepEqual(await slotOf(own, r.cfg), { s: 'late', l, p, d: 'deadline' }, q);
+    assert.equal(got.site.length, before, q + ': nothing sent');
+    assert.equal(own.url(), `${SITE}/su/busy?${q}`, q);
+    await own.close();
+  }
+});
+
+test('EF4 (control): without a deadline (vaultd before EF4) the same busy page gets the values and the submission after vaultd stopped waiting', async () => {
+  const own = await tab('/su/busy?at=focus');
+  const key = crypto.randomBytes(32);
+  const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6),
+    m: newMark(), w: WORDS, v: 'signup' };
+  assert.deepEqual(await run(own, SRC.arm, cfg, null), { a: 'armed_signup', d: '' });
+  const at = Date.now();
+  await uploadDrop(own, cfg, key, NEW.u, NEW.p);
+  await sleep(Math.max(0, at + 1000 + LATE_MARGIN - Date.now()));
+  assert.equal((await slotOf(own, cfg)).s, 'received', 'the wait of the test above is over, the function still at work');
+  await own.waitForURL('**/submit');
+  assert.ok(sent(got.site.at(-1)), 'it filled and sent afterwards');
+  await own.close();
+});
+
+test('EF4: the cancel mark of vaultd\'s clear stops a fill function still within its deadline: a drop file read after the clear is never decrypted, and a clear that lands between two fields stops the fill there; it empties what it filled, records late (cancelled) and sends nothing', async () => {
+  const own = await tab('/su/busy');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await engineRound(own, { t: 60000, mark, before: (p) => clearPage(p, mark) });
+  assert.deepEqual(r.slot, { s: 'late', l: false, p: false, d: 'cancelled' });
+  assert.deepEqual(await seen(own, 500), []);
+  assert.equal(got.site.length, before);
+  await own.close();
+
+  const mid = await tab('/su/busy?at=password&hook=1');
+  const m2 = newMark();
+  await mid.evaluate(([src, m]) => {
+    window.__hook = () => (0, eval)(src.replace('__VAULTD_CFG__', JSON.stringify({ m })))();
+  }, [SRC.clear, m2]);
+  const r2 = await engineRound(mid, { t: 60000, mark: m2 });
+  assert.deepEqual(r2.slot, { s: 'late', l: true, p: true, d: 'cancelled' }, 'the e-mail and the password were in');
+  assert.deepEqual(await seen(mid, 1000), []);
+  assert.equal(got.site.length, before);
+  await mid.close();
+});
+

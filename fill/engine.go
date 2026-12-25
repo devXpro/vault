@@ -26,9 +26,13 @@ type Timings struct {
 	// on without one: Paseo's snapshot leaves out a field with opacity 0 and cuts a long page after ~1500 nodes.
 	PageGrace time.Duration
 	Watch     time.Duration // the most to watch the page after a round (cut watchReserve before the deadline)
-	// ResultWait is the most to wait for a round's slot to say what the page function did (it may take ~2.5 s: the
-	// value check and a disabled submit control).
+	// ResultWait is the most to wait for a login round's slot to say what the page function did (it may take ~2.5 s:
+	// the value check and a disabled submit control). With UploadWait it is also the page function's own deadline
+	// (pageTime): the engine waits for the slot until that deadline has passed.
 	ResultWait time.Duration
+	// SignupResultWait is ResultWait for a sign-up's round (EF4): the agent's tab can be heavy (a page busy with its own
+	// scripts, another tab of the site loading in the same process). 0 is ResultWait.
+	SignupResultWait time.Duration
 	// Step is the interval of polls; the probe runs every 2 Steps (500 ms), the page is given 2 Steps of quiet once
 	// it is loaded, and the watch starts 4 Steps (1 s) after a round.
 	Step       time.Duration
@@ -40,13 +44,14 @@ type Timings struct {
 // DefaultTimings are the protocol's timings.
 func DefaultTimings() Timings {
 	return Timings{
-		PageWait:   10 * time.Second,
-		PageGrace:  3 * time.Second,
-		Watch:      15 * time.Second,
-		ResultWait: 5 * time.Second,
-		Step:       250 * time.Millisecond,
-		UploadWait: 3 * time.Second,
-		OpenWait:   6 * time.Second,
+		PageWait:         10 * time.Second,
+		PageGrace:        3 * time.Second,
+		Watch:            15 * time.Second,
+		ResultWait:       5 * time.Second,
+		SignupResultWait: 8 * time.Second,
+		Step:             250 * time.Millisecond,
+		UploadWait:       3 * time.Second,
+		OpenWait:         6 * time.Second,
 	}
 }
 
@@ -72,6 +77,32 @@ func (e *Engine) log() *slog.Logger {
 
 // watchReserve is the time a watch leaves before the fill's deadline: for the clear, the hand-over and the report.
 const watchReserve = 3 * time.Second
+
+// lateMargin is how long past a round's page deadline (pageTime, counted from the arm answer) the engine still waits
+// for the slot: a page's clock may be coarse (a browser that rounds Date.now), and the slot may say "late".
+const lateMargin = 500 * time.Millisecond
+
+// resultWait is ResultWait, or SignupResultWait for a sign-up.
+func (j *job) resultWait() time.Duration {
+	if j.signup && j.t.SignupResultWait > 0 {
+		return j.t.SignupResultWait
+	}
+	return j.t.ResultWait
+}
+
+// pageTime is a round's page deadline (EF4), arm.js's CFG.t: the page function counts it from its arm and, once it
+// has passed, neither decrypts, fills a field nor sends (it wipes what it filled and records "late"). It is UploadWait
+// plus the result wait, cut lateMargin before the fill's deadline; the engine waits for the slot until lateMargin
+// after it (counted from the arm answer, which comes after the page's own start), so that it never reports a round
+// whose page function may still fill or send. A page function the engine stops waiting for earlier (the deadline, a
+// failed call) is stopped by the cancel mark the clear sets (clear.js).
+func (j *job) pageTime(ctx context.Context) time.Duration {
+	t := j.t.UploadWait + j.resultWait()
+	if dl, ok := ctx.Deadline(); ok {
+		t = min(t, max(0, time.Until(dl)-lateMargin))
+	}
+	return t
+}
 
 // result is a fill's end.
 func result(o Outcome, detail string) Result {
@@ -572,6 +603,7 @@ func (j *job) round(ctx context.Context, round int) (afterPassword bool, res Res
 		return false, result(BackendUnavailable, "rand"), false
 	}
 	defer clear(key)
+	pt := j.pageTime(ctx)
 	cfg := map[string]any{
 		"o": j.origins,
 		"k": base64.StdEncoding.EncodeToString(key),
@@ -580,8 +612,10 @@ func (j *job) round(ctx context.Context, round int) (afterPassword bool, res Res
 		"l": "vault-drop-" + randHex(6),
 		"m": j.mark,
 		"w": words,
+		"t": pt.Milliseconds(),
 	}
 	armed := false
+	var armedAt time.Time // when the arm answer came back: the page's deadline is at most pt after it
 	for _, ref := range refs {
 		raw, err := j.eval(ctx, armJS, cfg, ref)
 		if err != nil {
@@ -606,6 +640,7 @@ func (j *job) round(ctx context.Context, round int) (afterPassword bool, res Res
 			armed, afterPassword = true, true
 		}
 		if armed {
+			armedAt = time.Now()
 			break
 		}
 	}
@@ -628,8 +663,8 @@ func (j *job) round(ctx context.Context, round int) (afterPassword bool, res Res
 	if r, ok := j.handOver(ctx, key, drop, cfg, afterPassword); !ok {
 		return false, r, false
 	}
-	// 7. The page's result.
-	until := time.Now().Add(j.t.ResultWait)
+	// 7. The page's result, until the page's own deadline has passed (pageTime).
+	until := armedAt.Add(pt + lateMargin)
 	for {
 		st := j.read(ctx, cfg, false)
 		switch st.S {
@@ -637,6 +672,10 @@ func (j *job) round(ctx context.Context, round int) (afterPassword bool, res Res
 			// "none": the slot is gone with the page; the form was sent and the browser left this origin's session.
 			// Either way, whether a password went out is the round's type from the arm answer.
 			return afterPassword, Result{}, true
+		case "late":
+			// EF4: the page function outlived its deadline (or the clear's cancel mark): it emptied what it filled and
+			// sent nothing.
+			return false, result(Timeout, "page_late"), false
 		case "not_accepted":
 			// The form did not take the values (a field empty again, a submit control that stayed disabled, a toggle
 			// that was clicked, a form the browser found invalid): the page function emptied them and sent nothing.

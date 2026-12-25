@@ -53,6 +53,11 @@ type fakeDriver struct {
 	snapFails int
 	snapErr   error
 	snaps     int
+	// slotAfter is what the page records once it read the upload, in place of "submitted" (EF4: "received", a page
+	// function still at work; "late", one that stopped itself before sending).
+	slotAfter string
+	// armAt and clearAt: when the last fill-mode arm.js and the first clear.js ran.
+	armAt, clearAt time.Time
 }
 
 func newFake() *fakeDriver {
@@ -137,7 +142,7 @@ func (d *fakeDriver) Evaluate(_ context.Context, tab, fn, ref string) (json.RawM
 	case sameSource(fn, armJS) && cfg["x"] == true:
 		ans = d.precheck
 	case sameSource(fn, armJS):
-		d.cfg, d.slot = cfg, "armed"
+		d.cfg, d.slot, d.armAt = cfg, "armed", time.Now()
 		ans = "armed_password"
 		if cfg["v"] == ModeSignup {
 			ans = map[string]any{"a": "armed_signup", "d": ""}
@@ -147,6 +152,9 @@ func (d *fakeDriver) Evaluate(_ context.Context, tab, fn, ref string) (json.RawM
 	case sameSource(fn, probeJS):
 		ans = map[string]any{"o": true, "pw": !d.sent, "rs": true, "mv": d.sent}
 	case sameSource(fn, clearJS):
+		if d.clearAt.IsZero() {
+			d.clearAt = time.Now()
+		}
 		ans = 1
 	}
 	return json.Marshal(ans)
@@ -169,6 +177,10 @@ func (d *fakeDriver) Upload(_ context.Context, tab, ref, name string, data []byt
 		return nil //nolint:nilerr // the page's error, read from the slot
 	}
 	d.got = append(d.got, [2]string{u, p})
+	if d.slotAfter != "" {
+		d.slot = d.slotAfter
+		return nil
+	}
 	d.slot, d.sent = "submitted", true
 	return nil
 }
@@ -233,14 +245,19 @@ func testEngine() *Engine {
 	e.PageWait, e.PageGrace, e.Watch, e.ResultWait = 300*time.Millisecond, 100*time.Millisecond, 300*time.Millisecond,
 		200*time.Millisecond
 	e.Step, e.UploadWait, e.OpenWait = 5*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
+	e.SignupResultWait = 250 * time.Millisecond
 	return e
 }
 
 func fillWith(d Driver, mode string) Result {
+	return fillBy(testEngine(), d, mode, time.Now().Add(10*time.Second))
+}
+
+func fillBy(e *Engine, d Driver, mode string, deadline time.Time) Result {
 	fields := Fields{Login: []byte(testLogin), Password: []byte(testPassword)}
 	defer fields.Wipe()
-	return testEngine().Fill(context.Background(), d, Request{Tab: callerTab, Origins: testOrigins, Fields: fields,
-		Deadline: time.Now().Add(10 * time.Second), Mode: mode})
+	return e.Fill(context.Background(), d, Request{Tab: callerTab, Origins: testOrigins, Fields: fields,
+		Deadline: deadline, Mode: mode})
 }
 
 // noValue checks the Driver contract's side of the engine: no value in any argument, an upload of ciphertext only.
@@ -544,5 +561,50 @@ func TestSignupWatchOutcomes(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// EF4: every round's arm carries the page function's deadline (CFG.t, ms): UploadWait plus the result wait, the longer
+// SignupResultWait for a sign-up. The engine waits for the slot until lateMargin past it (counted from the arm answer),
+// so that a page function still at work when the engine reports can no longer fill or send; only then does it clear.
+// A slot that says "late" (the page function stopped itself before sending) ends timeout/page_late, a sign-up too:
+// nothing was sent, so never signup_unclear.
+func TestPageDeadline(t *testing.T) {
+	e := testEngine()
+	for _, c := range []struct {
+		mode string
+		t    time.Duration
+		res  Result
+	}{
+		{ModeLogin, e.UploadWait + e.ResultWait, result(Timeout, "page_result")},
+		{ModeSignup, e.UploadWait + e.SignupResultWait, result(SignupUnclear, "page_result")},
+	} {
+		d := newFake()
+		d.slotAfter = "received" // the page read the file and never said what came of it
+		if res := fillWith(d, c.mode); res != c.res {
+			t.Fatalf("%q: %+v", c.mode, res)
+		}
+		if got := d.cfg["t"]; got != float64(c.t.Milliseconds()) {
+			t.Fatalf("%q: CFG.t %v, want %d", c.mode, got, c.t.Milliseconds())
+		}
+		if waited := d.clearAt.Sub(d.armAt); waited < c.t+lateMargin {
+			t.Fatalf("%q: cleared %v after the arm, before the page's deadline and the margin (%v)", c.mode, waited,
+				c.t+lateMargin)
+		}
+		noValue(t, d)
+
+		d = newFake()
+		d.slotAfter = "late"
+		if res := fillWith(d, c.mode); res != result(Timeout, "page_late") || d.clearAt.IsZero() {
+			t.Fatalf("%q: %+v, cleared %v", c.mode, res, !d.clearAt.IsZero())
+		}
+		noValue(t, d)
+	}
+
+	// Near the fill's deadline the page's time (450 ms here) is cut to end lateMargin before it.
+	d := newFake()
+	fillBy(e, d, ModeSignup, time.Now().Add(lateMargin+300*time.Millisecond))
+	if got, _ := d.cfg["t"].(float64); got <= 0 || got > 300 {
+		t.Fatalf("CFG.t %v ms", got)
 	}
 }

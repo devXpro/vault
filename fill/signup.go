@@ -67,9 +67,9 @@ func forSignup(r Result) Result {
 }
 
 // nothingSent tells a sign-up's outcomes that say the form did not go out although the values may have reached the
-// page: the page function or the engine refused before sending, or the page never read the upload. After the upload
-// every other end (the browser stopped answering, refused a call, the tab went away, a deadline) may follow a sent
-// form.
+// page: the page function or the engine refused before sending, the page never read the upload, or the page function
+// stopped itself before sending once its deadline had passed (page_late, EF4). After the upload every other end (the
+// browser stopped answering, refused a call, the tab went away, a deadline) may follow a sent form.
 func nothingSent(r Result) bool {
 	switch r.Outcome {
 	case NotAccepted, PasswordRules, LoginMismatch, NoSignupForm, WrongSite:
@@ -77,7 +77,7 @@ func nothingSent(r Result) bool {
 	case BackendUnavailable:
 		return r.Detail == "page_builtins"
 	case Timeout:
-		return r.Detail == "drop_unread"
+		return r.Detail == "drop_unread" || r.Detail == "page_late"
 	}
 	return false
 }
@@ -110,6 +110,7 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 		return result(BackendUnavailable, "rand"), false
 	}
 	defer clear(key)
+	pt := j.pageTime(ctx)
 	cfg := map[string]any{
 		"o": j.origins,
 		"k": base64.StdEncoding.EncodeToString(key),
@@ -119,6 +120,7 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 		"m": j.mark,
 		"w": words,
 		"v": ModeSignup,
+		"t": pt.Milliseconds(),
 	}
 	ans, err := j.evalSignup(ctx, cfg)
 	if err != nil {
@@ -127,6 +129,7 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 		}
 		return result(NoSignupForm, "no_fields"), false
 	}
+	armedAt := time.Now() // the page's deadline is at most pt after it
 	switch ans.A {
 	case "armed_signup":
 		j.armed = true
@@ -150,12 +153,16 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 	if r, ok := j.handOver(ctx, key, drop, cfg, true); !ok {
 		return forSignup(r), false
 	}
-	until := time.Now().Add(j.t.ResultWait)
+	until := armedAt.Add(pt + lateMargin) // the page's own deadline has passed (pageTime)
 	for {
 		st := j.read(ctx, cfg, false)
 		switch st.S {
 		case "submitted", "none":
 			return Result{}, true
+		case "late":
+			// EF4: the page function outlived its deadline (or the clear's cancel mark): it emptied what it filled and
+			// sent nothing.
+			return result(Timeout, "page_late"), false
 		case "not_accepted":
 			return result(NotAccepted, st.detail("")), false
 		case "wrong_site":
@@ -178,10 +185,12 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 		}
 		if time.Now().After(until) || !sleep(ctx, j.t.Step) {
 			if st.S == "armed" {
-				// The page never read the upload: nothing was filled.
+				// The page never read the upload: nothing was filled (and its deadline has passed: a late read fills
+				// nothing either).
 				return result(Timeout, "drop_unread"), false
 			}
-			// The page took the values and never said what came of them: the form may have gone out.
+			// The page took the values and never said what came of them: the form may have gone out. (Its deadline has
+			// passed, so it sends nothing from now on; whether it sent before is unknown, so the record stays.)
 			return result(SignupUnclear, "page_result"), false
 		}
 	}

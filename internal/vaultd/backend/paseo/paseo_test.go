@@ -46,6 +46,7 @@ func shorten(b *paseo.Backend) {
 		200*time.Millisecond, 5*time.Millisecond, 200*time.Millisecond
 	b.OpenWait = 200 * time.Millisecond
 	b.PageGrace = 100 * time.Millisecond
+	b.SignupResultWait = 200 * time.Millisecond
 }
 
 func fill(t *testing.T, b *paseo.Backend, target string) backend.FillResult {
@@ -210,6 +211,8 @@ func TestOutcomes(t *testing.T) {
 		}, nil, backend.WrongSite, "next_step_origin"},
 		{"page never reads the file", func(f *paseotest.Fake) { f.NoRead = true }, nil, backend.Timeout,
 			"page_result"},
+		{"page function outlived its deadline (EF4)", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "late", "deadline" },
+			nil, backend.Timeout, "page_late"},
 		{"field value reset", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "not_accepted", "value_reset" },
 			nil, backend.NotAccepted, "value_reset"},
 		{"submit stays disabled", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "not_accepted", "button_disabled" },
