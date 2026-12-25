@@ -544,6 +544,31 @@ const pages = {
   // EF1b: the zone-style login page in a same-origin frame of a plain page.
   '/zone-frame': () => page('<h1>Account</h1><iframe src="/zone" title="Sign in" style="width:480px;height:360px">' +
     '</iframe>'),
+  // EF2 (the bench's second wave). F8/F9: a server-rendered sign-up (?login=1: a login) whose script checks its
+  // required fields on input, change, blur and focus once the form was submitted, and marks an empty one invalid
+  // (aria-invalid) with a "required" text. A valid submit disables the button and lets the browser post the form to
+  // /slow-submit (answered after 1.5 s), so the form's document stays meanwhile; 300 ms after the submit the page runs
+  // window.__probe (set by the test: Chromium evaluates nothing from outside in a waiting document) and keeps its
+  // reading in localStorage "waiting".
+  '/su/validated': (u) => {
+    const login = u.searchParams.has('login');
+    return page(`<h1>${login ? 'Log in' : 'Create account'}</h1><form id="f" action="/slow-submit" method="post"
+    novalidate><input name="email" type="email" autocomplete="${login ? 'username' : 'email'}" required>
+    <input name="password" type="password" autocomplete="${login ? 'current-password' : 'new-password'}" required>
+    <p id="req" hidden>A password is required.</p><button type="submit">${login ? 'Log in' : 'Create account'}</button>
+    </form><script>
+    const f = document.getElementById('f'); let submitted = false;
+    const check = (i) => { const bad = submitted && i.required && i.value === '';
+      if (bad) i.setAttribute('aria-invalid', 'true'); else i.removeAttribute('aria-invalid');
+      if (i.type === 'password') document.getElementById('req').hidden = !bad; return !bad; };
+    f.querySelectorAll('input').forEach((i) => ['input', 'change', 'blur', 'focus'].forEach((t) =>
+      i.addEventListener(t, () => check(i))));
+    f.addEventListener('submit', (e) => { submitted = true;
+      if (!Array.from(f.querySelectorAll('input')).map(check).every(Boolean)) { e.preventDefault(); return; }
+      f.querySelector('button').setAttribute('disabled', 'true');
+      setTimeout(() => localStorage.setItem('waiting', JSON.stringify(window.__probe ? window.__probe() : null)), 300);
+    });</script>`);
+  },
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -2899,3 +2924,46 @@ test('EF1b: a Proxy of the native Promise as its prototype\'s constructor makes 
   assert.deepEqual(await values(late), []);
   await late.close();
 });
+
+// EF2 (vault v1.4): the engine's fixes after the fill bench's second wave (F8-F13), each on a page with the real site's
+// pattern (no site's code or name).
+
+// Has the page run probe.js (with a fresh mark) on its own and returns the reading it kept (see '/su/validated').
+const probeInPage = (p, mark) => p.evaluate(([src, cfg]) => {
+  window.__probe = (0, eval)(src.replace('__VAULTD_CFG__', cfg));
+}, [SRC.probe, JSON.stringify({ o: [SITE], m: mark })]);
+const waitingReading = async (p) => {
+  await p.waitForURL('**/slow-submit');
+  const w = JSON.parse(await p.evaluate(() => localStorage.getItem('waiting')));
+  await p.evaluate(() => localStorage.removeItem('waiting'));
+  return w;
+};
+
+test('EF2 F8/F9: after a native POST the filled fields are emptied without events: a page that checks its fields on input once submitted marks none invalid while the next page loads (no err), and the site got the values', async () => {
+  // Control: the page marks an emptied required field invalid once it was submitted.
+  const ctl = await tab('/su/validated');
+  await ctl.evaluate(() => { const f = document.getElementById('f');
+    f.addEventListener('submit', (e) => { e.preventDefault(); const p = f.querySelector('input[name=password]');
+      p.value = ''; p.dispatchEvent(new Event('input', { bubbles: true })); }); });
+  await ctl.fill('input[name=email]', LOGIN);
+  await ctl.fill('input[name=password]', NEW_PW);
+  await ctl.click('button');
+  assert.equal(await ctl.getAttribute('input[name=password]', 'aria-invalid'), 'true', 'the test must see the mark');
+  await ctl.close();
+
+  for (const login of [false, true]) {
+    const own = await tab('/su/validated' + (login ? '?login=1' : ''));
+    const mark = newMark();
+    await probeInPage(own, mark);
+    const before = got.site.length;
+    const r = login ? await vaultdRound(own, { mark, selector: 'input[name=email]' }) : await signupRound(own, { mark });
+    assert.ok(['submitted', 'none'].includes(r.slot.s), `${login}: ${JSON.stringify(r.slot)}`);
+    const w = await waitingReading(own);
+    assert.deepEqual([w.pw, w.kept, w.err], [true, true, false], `${login}: the waiting document marks nothing invalid`);
+    assert.equal(got.site.length, before + 1, String(login));
+    const f = new URLSearchParams(got.site.at(-1));
+    assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, login ? PASSWORD : NEW_PW], `${login}: the site got both`);
+    await own.close();
+  }
+});
+

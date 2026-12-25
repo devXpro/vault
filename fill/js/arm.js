@@ -587,12 +587,15 @@
   };
   // Empties a field (the page hears it: input, change); when the page puts a value back (a framework restoring its
   // state), empties it once more without events. Then strips the copies, also when the field was already empty.
-  const empty = (f) => {
+  // quiet: no events at all (after a native POST, below: the page must not take the emptied fields for the person's).
+  const empty = (f, quiet) => {
     if (getV(f) !== '') {
       setV(f, '');
-      fire(f, new B.Event('input', { bubbles: true }));
-      fire(f, new B.Event('change', { bubbles: true }));
-      if (getV(f) !== '') setV(f, '');
+      if (!quiet) {
+        fire(f, new B.Event('input', { bubbles: true }));
+        fire(f, new B.Event('change', { bubbles: true }));
+        if (getV(f) !== '') setV(f, '');
+      }
     }
     strip(f);
   };
@@ -1028,9 +1031,13 @@
         return;
       }
       // Right after the click. The copies in attributes are never submitted: strip them now. After a native POST the
-      // filled fields are no longer needed either (the browser built the entry list during the click).
+      // filled fields are no longer needed either (the browser built the entry list during the click): they are
+      // emptied without events (EF2, bench F8/F9). The page stays until the next one commits, and its validators, armed
+      // by the submit, would read an input event on an emptied field as the person's and mark it invalid; a receiver
+      // whose probe reads that waiting document (Camoufox evaluates there, Paseo waits for the commit) would take the
+      // mark for the site's answer (field_error, rejected) to a form the site took.
       touched().forEach((f) => { try { strip(f); } catch (e2) { /* ignore */ } });
-      if (natively) wipe();
+      if (natively) touched().forEach((f) => { try { empty(f, true); } catch (e2) { /* ignore */ } });
       // Still in the same task (vaultd cannot read the slot in between), after the microtasks the click queued (a
       // framework's state update): a submission never changes a password field's type, a visibility toggle does.
       await null;
