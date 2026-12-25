@@ -32,6 +32,7 @@ type fixture struct {
 	ctx    map[string]any
 	values map[string]string
 	bound  map[string]string
+	mint   bool // the phone's mint mark (confirm.Envelope.Mint)
 	hub    string
 	rcv    string
 	req    string
@@ -61,7 +62,7 @@ func (f *fixture) seal(t *testing.T) string {
 	c, _ := json.Marshal(f.ctx)
 	env, err := confirm.SealEnvelope(f.device, f.key.PublicKey().Bytes(), confirm.Envelope{
 		V: 1, Confirm: "vault:" + f.req, Request: confirm.Encode(make([]byte, 32)), Context: string(c),
-		Values: f.values, Bound: f.bound, ApprovedAt: time.Now().UnixMilli(),
+		Values: f.values, Bound: f.bound, ApprovedAt: time.Now().UnixMilli(), Mint: f.mint,
 	}, f.hub, wire.Module, f.rcv)
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +81,11 @@ func params(devices ...string) envelope.Params {
 }
 
 func pinnedOf(f *fixture) string { return confirm.Encode(confirm.PublicKey(f.device)) }
+
+// signup makes f a mint's envelope: the context's mode and the phone's mark.
+func (f *fixture) signup() {
+	f.ctx["mode"], f.mint = wire.ModeSignup, true
+}
 
 // The phone pinned at pairing opens; the alias comes from the context, or the site's host without one.
 func TestOpenPinnedDevice(t *testing.T) {
@@ -135,18 +141,17 @@ func TestOpenRefusals(t *testing.T) {
 		{"no password", func(f *fixture) { delete(f.values, "password") }, pinned, "values"},
 		// A mode the receiver does not know; a sign-up without a login, with a long one or with a NUL in it.
 		{"unknown mode", func(f *fixture) { f.ctx["mode"] = "login" }, pinned, "context"},
-		{"sign-up without a login", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup; delete(f.values, "login") },
+		{"sign-up without a login", func(f *fixture) { f.signup(); delete(f.values, "login") }, pinned, "values"},
+		{"sign-up with an empty login", func(f *fixture) { f.signup(); f.values["login"] = "" }, pinned, "values"},
+		{"sign-up with a long login", func(f *fixture) { f.signup(); f.values["login"] = strings.Repeat("a", 257) },
 			pinned, "values"},
-		{"sign-up with an empty login", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup; f.values["login"] = "" },
-			pinned, "values"},
-		{"sign-up with a long login", func(f *fixture) {
-			f.ctx["mode"], f.values["login"] = wire.ModeSignup, strings.Repeat("a", 257)
-		}, pinned, "values"},
-		{"sign-up with a NUL", func(f *fixture) { f.ctx["mode"], f.values["login"] = wire.ModeSignup, "a\x00b" },
-			pinned, "values"},
-		{"sign-up without a password", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup; f.values["password"] = "" },
-			pinned, "values"},
-		{"sign-up without a site", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup; f.bound = nil }, pinned, "values"},
+		{"sign-up with a NUL", func(f *fixture) { f.signup(); f.values["login"] = "a\x00b" }, pinned, "values"},
+		{"sign-up without a password", func(f *fixture) { f.signup(); f.values["password"] = "" }, pinned, "values"},
+		{"sign-up without a site", func(f *fixture) { f.signup(); f.bound = nil }, pinned, "values"},
+		// SR-A M1: the module's context and the phone's mint mark must agree. Stored values in a sign-up's context (the
+		// phone opened a bundle for a login and marked nothing), and a mint's values in a login's context.
+		{"a sign-up's context without the mint mark", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup }, pinned, "mode"},
+		{"a login's context with the mint mark", func(f *fixture) { f.mint = true }, pinned, "mode"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -178,10 +183,11 @@ func TestOpenWrongKey(t *testing.T) {
 	}
 }
 
-// A sign-up's envelope opens with its mode, from the phone-signed context only; a login's has none.
+// A sign-up's envelope opens with its mode, from the phone-signed context and the phone's mint mark only; a login's
+// has none.
 func TestOpenSignup(t *testing.T) {
 	f := newFixture(t)
-	f.ctx["mode"] = wire.ModeSignup
+	f.signup()
 	f.values["login"] = strings.Repeat("a", 256)
 	f.bound = map[string]string{"site": "https://shop.example.com", "alias": "example.com"}
 	o, err := envelope.Open(f.key, f.seal(t), params(pinnedOf(f)))

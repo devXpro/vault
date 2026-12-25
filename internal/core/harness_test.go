@@ -433,7 +433,7 @@ func refusalCode(err error) string {
 
 // mint does what the phone does after Face ID for a mint confirmation (family-hub §1.4): it makes every generate
 // value, seals the new bundle to itself with the given values and the bound texts, seals the same values to the
-// receiver's key and signs the v2 decision over both. It returns the result and the generated values.
+// receiver's key with the mint mark and signs the v2 decision over both. It returns the result and the generated values.
 func (p *phone) mint(item contract.OutboxItem, now time.Time) (contract.NotifyResult, map[string]string) {
 	p.t.Helper()
 	if err := confirm.CheckItem(item); err != nil {
@@ -466,7 +466,7 @@ func (p *phone) mint(item contract.OutboxItem, now time.Time) (contract.NotifyRe
 		req := confirm.RequestHash(hub, wire.Module, item)
 		if env, err = confirm.SealEnvelope(p.sign, key, confirm.Envelope{V: 1, Confirm: item.ID,
 			Request: confirm.Encode(req), Context: m.Context, Values: values, Bound: m.Bound,
-			ApprovedAt: now.UnixMilli()}, hub, wire.Module, m.Receiver.ID); err != nil {
+			ApprovedAt: now.UnixMilli(), Mint: true}, hub, wire.Module, m.Receiver.ID); err != nil {
 			p.t.Fatal(err)
 		}
 	}

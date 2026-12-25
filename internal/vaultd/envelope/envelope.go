@@ -37,8 +37,8 @@ type Context struct {
 	Alias  string `json:"alias,omitempty"`
 	Target string `json:"target"`
 	Exp    int64  `json:"exp"`
-	// Mode (v1.4) is wire.ModeSignup for a sign-up, absent for a login. The receiver takes the mode only from here: the
-	// phone signed it.
+	// Mode (v1.4) is wire.ModeSignup for a sign-up, absent for a login. The receiver takes the mode only from here (the
+	// phone signed it, as module text) and only when the phone's own mint mark agrees (confirm.Envelope.Mint).
 	Mode string `json:"mode,omitempty"`
 }
 
@@ -99,7 +99,7 @@ type Opened struct {
 }
 
 // Open opens value with priv and checks it: the HPKE binding (hub, module, receiver, key, confirmation), the device
-// signature and its pin, the context, and the values. It never returns a value in an error.
+// signature and its pin, the context and the phone's mint mark, and the values. It never returns a value in an error.
 func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 	env, err := confirm.OpenEnvelope(priv, value, p.Hub, wire.Module, p.Rcv, ConfirmID(p.Req))
 	if err != nil {
@@ -127,6 +127,13 @@ func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 	if c.V != 1 || c.Req != p.Req || c.Rcv != p.Rcv || c.Exp <= p.Now.Unix() ||
 		c.Mode != "" && c.Mode != wire.ModeSignup {
 		return nil, refuse("context")
+	}
+	if (c.Mode == wire.ModeSignup) != env.Mint {
+		// The context is the module's text; the mint mark is the phone's, under its signature, and set only on the
+		// envelope of a mint (hub CONTRACT, "Receivers and the envelope"). A sign-up of stored values (a lying vault
+		// or hub asking for a login with a sign-up's context, SR-A M1), or a mint's values taken for a login, is
+		// refused.
+		return nil, refuse("mode")
 	}
 	b := p.Backend(backend.Prefix(c.Target))
 	if b == nil || !b.ValidTarget(c.Target) {

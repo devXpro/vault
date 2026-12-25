@@ -67,7 +67,7 @@ func (w *world) startSignup(dir string, b *signupBackend) *runner {
 
 // mint does what the phone does with a mint confirmation (family-hub §1.4, its Go reference): it checks the item and
 // the receiver's key statement, makes the password with the phone's generator, seals the new bundle to itself and
-// the same values to the receiver, and signs the v2 decision over both. It returns the decision and the password.
+// the same values to the receiver (with the mint mark), and signs the v2 decision over both. It returns the decision and the password.
 func (p *phone) mint(item contract.OutboxItem) (contract.NotifyResult, string) {
 	p.t.Helper()
 	if err := confirm.CheckItem(item); err != nil {
@@ -100,7 +100,7 @@ func (p *phone) mint(item contract.OutboxItem) (contract.NotifyResult, string) {
 	req := confirm.RequestHash(issuer, wire.Module, item)
 	now := time.Now()
 	env, err := confirm.SealEnvelope(p.sign, key, confirm.Envelope{V: 1, Confirm: item.ID, Request: confirm.Encode(req),
-		Context: m.Context, Values: values, Bound: m.Bound, ApprovedAt: now.UnixMilli()}, issuer, wire.Module,
+		Context: m.Context, Values: values, Bound: m.Bound, ApprovedAt: now.UnixMilli(), Mint: true}, issuer, wire.Module,
 		m.Receiver.ID)
 	if err != nil {
 		p.t.Fatal(err)
