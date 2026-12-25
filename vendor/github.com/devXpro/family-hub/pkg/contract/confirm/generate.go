@@ -31,12 +31,13 @@ const (
 const generateBasicGroup = 7
 
 // GenerateLength is the length of the value the phone makes for r: the asked length within the phone's floor
-// (contract.GenerateFloor, but contract.GenerateMinLength when Max is below the floor), the site's Min and its Max
-// (contract.GenerateMaxLength when none). ErrRules when Min and the floor exceed Max.
+// (contract.GenerateFloor, or Max when the site caps lower, never under contract.GenerateMinLength: max(8, min(12,
+// Max))), the site's Min and its Max (contract.GenerateMaxLength when none). ErrRules when Min and the floor exceed
+// Max.
 func GenerateLength(r contract.GenerateRule) (int, error) {
 	floor := contract.GenerateFloor
-	if r.Max >= contract.GenerateMinLength && r.Max < contract.GenerateFloor {
-		floor = contract.GenerateMinLength
+	if r.Max > 0 && r.Max < contract.GenerateFloor {
+		floor = max(contract.GenerateMinLength, r.Max)
 	}
 	lo := max(floor, r.Min)
 	hi := contract.GenerateMaxLength

@@ -1,7 +1,7 @@
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/devXpro/family-hub v1.19.1-0.20261225060947-f47888eab1bd h1:3FSwe8lW8xoCTDm/00TC4desMC1A/U8+1kEX10WbCgk=
-github.com/devXpro/family-hub v1.19.1-0.20261225060947-f47888eab1bd/go.mod h1:DyacXwb8N8k8aQ5t56hnnG5GpeJKY6zKRpDeygk2b+U=
+github.com/devXpro/family-hub v1.19.1-0.20261225061828-84c213c5815b h1:99TmKx5ugeHJvM5Z/fiQYxrMoGN2uRXaKJJRCddBEYA=
+github.com/devXpro/family-hub v1.19.1-0.20261225061828-84c213c5815b/go.mod h1:DyacXwb8N8k8aQ5t56hnnG5GpeJKY6zKRpDeygk2b+U=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
 github.com/golang-jwt/jwt/v5 v5.3.1/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
