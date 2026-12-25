@@ -218,49 +218,72 @@
   // The pristine realm (docs/THREATS.md "Page builtins"): a hidden about:blank frame made here, in this task, so that
   // no page script runs between its creation and the reads below. Its Function.prototype.toString judges every builtin:
   // the page's own one may be a wrapper that prints other wrappers as native code (an error-monitoring SDK does).
-  // The frame counts only when it is a real, fresh child of win: the page's builtins that make it (createElement,
-  // appendChild, the contentWindow getter, and Reflect.apply and getOwnPropertyDescriptor, which every call and lookup
-  // here goes through) are native by its judge and print the same text as the frame's own (a Proxy or a bound function
-  // prints no name), it is win's indexed child (an index of a WindowProxy cannot be redefined by a script), its
-  // frameElement is the element made here, its document an empty about:blank, its realm not win's. Else (realm null)
-  // the check runs as before v1.1.8, judged by the page's toString. Only then is the frame marked, with its own
-  // setAttribute (the page's is no part of the realm and may be wrapped, EF1 F7): <mark>-p, which clear.js removes,
-  // aria-hidden and hidden.
+  // The frame counts only when it is a real, fresh child of win: the page's builtins that make it (createElement and
+  // appendChild, or insertAdjacentHTML and the lastElementChild getter; the contentWindow getter; and Reflect.apply and
+  // getOwnPropertyDescriptor, which every call and lookup here goes through) are native by its judge and print the same
+  // text as the frame's own (a Proxy or a bound function prints no name), it is win's indexed child (an index of a
+  // WindowProxy cannot be redefined by a script), its frameElement is the element made here, its document an empty
+  // about:blank, its realm not win's. The frame is made with createElement and appendChild, else (EF4, bench F19: a
+  // consent manager that blocks scripts and frames until consent wraps those two, and the other ways to make or add an
+  // element it knows of) parsed into place with insertAdjacentHTML; a frame that does not count is removed before the
+  // next way. Else (realm null) the check runs as before v1.1.8, judged by the page's toString. Only then is the frame
+  // marked, with its own setAttribute (the page's is no part of the realm and may be wrapped, EF1 F7): <mark>-p, which
+  // clear.js removes, aria-hidden and hidden.
   const PRISTINE = CFG.m + '-p';
   const realm = (() => {
-    let frame = null;
-    try {
+    const cw = (A(gopd, null, [win.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get;
+    // One way: make() adds the frame and returns it with made(twin, iw), which tells whether the builtins it called are
+    // twins of the frame's own.
+    const attempt = (make) => {
+      let frame = null;
+      try {
+        const m = make();
+        frame = m.frame;
+        const iw = A(cw, frame, []);
+        const T = iw.Function.prototype.toString;
+        let child = false;
+        for (let i = 0; i < 1000 && !child; i++) {
+          const w = win[i];
+          if (w === undefined) break;
+          child = w === iw;
+        }
+        const d = iw.document;
+        const fresh = child && iw !== win && iw.Function !== win.Function && iw.parent === win &&
+          iw.frameElement === frame && iw.location.href === 'about:blank' && !!d.body && d.body.firstChild === null &&
+          iw.frames.length === 0;
+        const twin = (f, g) => nativeBy(T, f) && A(T, f, []) === A(T, g, []);
+        if (fresh && nativeBy(T, T) && twin(A, iw.Reflect.apply) && twin(gopd, iw.Object.getOwnPropertyDescriptor) &&
+          twin(cw, (A(gopd, null, [iw.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get) &&
+          m.made(twin, iw)) {
+          const mark = iw.Element.prototype.setAttribute;
+          A(mark, frame, [PRISTINE, '']);
+          A(mark, frame, ['aria-hidden', 'true']);
+          A(mark, frame, ['hidden', '']);
+          return { iw, T, frame };
+        }
+      } catch (e) { /* this way gives no pristine realm */ }
+      try { if (frame) frame.remove(); } catch (e) { /* ignore */ }
+      return null;
+    };
+    const lastChild = (w) => (A(gopd, null, [w.Element.prototype, 'lastElementChild']) || {}).get;
+    return attempt(() => {
       const make = win.Document.prototype.createElement;
       const add = win.Node.prototype.appendChild;
-      const cw = (A(gopd, null, [win.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get;
-      frame = A(make, doc, ['iframe']);
+      const frame = A(make, doc, ['iframe']);
       frame.style.cssText = 'display:none !important'; // CSSOM: a CSP without unsafe-inline blocks only the attribute
       A(add, doc.documentElement, [frame]);
-      const iw = A(cw, frame, []);
-      const T = iw.Function.prototype.toString;
-      let child = false;
-      for (let i = 0; i < 1000 && !child; i++) {
-        const w = win[i];
-        if (w === undefined) break;
-        child = w === iw;
-      }
-      const d = iw.document;
-      const fresh = child && iw !== win && iw.Function !== win.Function && iw.parent === win &&
-        iw.frameElement === frame && iw.location.href === 'about:blank' && !!d.body && d.body.firstChild === null &&
-        iw.frames.length === 0;
-      const twin = (f, g) => nativeBy(T, f) && A(T, f, []) === A(T, g, []);
-      if (fresh && nativeBy(T, T) && twin(A, iw.Reflect.apply) && twin(gopd, iw.Object.getOwnPropertyDescriptor) &&
-        twin(make, iw.Document.prototype.createElement) && twin(add, iw.Node.prototype.appendChild) &&
-        twin(cw, (A(gopd, null, [iw.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get)) {
-        const mark = iw.Element.prototype.setAttribute;
-        A(mark, frame, [PRISTINE, '']);
-        A(mark, frame, ['aria-hidden', 'true']);
-        A(mark, frame, ['hidden', '']);
-        return { iw, T, frame };
-      }
-    } catch (e) { /* no pristine realm: the check below runs as before */ }
-    try { if (frame) frame.remove(); } catch (e) { /* ignore */ }
-    return null;
+      return { frame, made: (twin, iw) => twin(make, iw.Document.prototype.createElement) &&
+        twin(add, iw.Node.prototype.appendChild) };
+    }) || attempt(() => {
+      // Parsed as the root's last child (the body's context, as browsers parse for the root); hidden by its attribute
+      // when a CSP blocks the style attribute. A page that enforces Trusted Types refuses the string: no realm.
+      const put = win.Element.prototype.insertAdjacentHTML;
+      const last = lastChild(win);
+      A(put, doc.documentElement, ['beforeend', '<iframe hidden style="display:none !important"></iframe>']);
+      const frame = A(last, doc.documentElement, []);
+      return { frame, made: (twin, iw) => twin(put, iw.Element.prototype.insertAdjacentHTML) &&
+        twin(last, lastChild(iw)) };
+    });
   })();
   const fnText = realm ? realm.T : win.Function.prototype.toString;
   const native = (f) => nativeBy(fnText, f);

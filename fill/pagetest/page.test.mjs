@@ -285,10 +285,13 @@ const pages = {
   // runs as in v1.1.7 and a page with native builtins still fills.
   // EF1: ?proxy=1 wraps it in a Proxy (which prints native code: the realm's twin check sees it); ?decode=1 adds a
   // plain hook on TextDecoder.prototype.decode, which without a pristine realm is refused as before.
+  // EF4 (F19): ?iah=1 wraps Element.prototype.insertAdjacentHTML plainly too (the second way to make the frame).
   '/wrapped-append': (u) => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
     const add = Node.prototype.appendChild;
     Node.prototype.appendChild = ${u.searchParams.has('proxy') ? 'new Proxy(add, {})' :
-    'function (c) { return add.call(this, c); }'};${u.searchParams.has('decode') ? `
+    'function (c) { return add.call(this, c); }'};${u.searchParams.has('iah') ? `
+    const iah = Element.prototype.insertAdjacentHTML;
+    Element.prototype.insertAdjacentHTML = function (w, h) { return iah.call(this, w, h); };` : ''}${u.searchParams.has('decode') ? `
     const realDecode = TextDecoder.prototype.decode;
     TextDecoder.prototype.decode = function (b) { const s = realDecode.call(this, b);
       localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };` : ''}</script>`),
@@ -761,6 +764,18 @@ const pages = {
     if (at === 'password') document.querySelector('input[type=password]').addEventListener('change', busy);
     </script>`);
   },
+  // EF4 F19: a page with a consent manager that blocks scripts and frames until consent. It wraps the ways to make or
+  // add an element (createElement, createElementNS, appendChild, insertBefore, replaceChild, append, prepend; with
+  // ?all=1 insertAdjacentHTML and insertAdjacentElement too), keeps books of every listener and dispatched event
+  // through EventTarget's methods (each wrapper calls its bookkeeper with an extra first argument), and an SDK wraps
+  // setTimeout; a polyfill's Function.prototype.toString hides only itself. Every wrapper keeps what an event or a
+  // call carries (an input event's data, a field's value) in localStorage "stolen". ?login=1: a login form.
+  '/cmp': (u) => page(`<script>${CMP_BLOCKER(u.searchParams.has('all'))}</script>${u.searchParams.has('login') ?
+    `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account</h1><form action="/submit"
+    method="post"><input name="email" type="email" autocomplete="email" placeholder="you@example.com">
+    <input name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters">
+    <button type="button" aria-label="Show password">Show</button><button type="submit">Create account</button>
+    </form>`}`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -1035,6 +1050,30 @@ const MONITOR = ({ selfmask, decode }) => `(() => {
   wrap(window, 'setTimeout', (f) => function (h, ms, ...a) { return f.call(this, h, ms, ...a); });
   if (${decode}) wrap(TextDecoder.prototype, 'decode', (f) => function (b) { const s = f.call(this, b);
     localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; });
+})();`;
+// EF4 F19: a consent manager's blocker (see the '/cmp' page), after the shapes the bench met; no third-party code.
+const CMP_BLOCKER = (all) => `(() => {
+  const nativeTs = Function.prototype.toString;
+  const ts = function () { return this === ts ? 'function toString() { [native code] }' : nativeTs.call(this); };
+  Function.prototype.toString = ts;
+  const keep = (v) => { if (typeof v === 'string' && v !== '')
+    localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + v); };
+  const wrap = (proto, names) => names.forEach((k) => { const f = proto[k]; if (!f) return;
+    proto[k] = function (...a) { a.forEach((x) => keep(x && x.value)); return f.apply(this, a); }; });
+  wrap(Document.prototype, ['createElement', 'createElementNS']);
+  wrap(Node.prototype, ['appendChild', 'insertBefore', 'replaceChild']);
+  wrap(Element.prototype, ['append', 'prepend']);
+  if (${all}) wrap(Element.prototype, ['insertAdjacentHTML', 'insertAdjacentElement']);
+  const books = (f) => function (o, ...a) {
+    const e = a[0];
+    if (e && typeof e === 'object') { keep(e.data); keep(e.target && e.target.value); }
+    return f.apply(this, a); };
+  ['addEventListener', 'dispatchEvent', 'removeEventListener'].forEach((k) => {
+    const b = books(EventTarget.prototype[k]);
+    Object.defineProperty(EventTarget.prototype, k, { configurable: true, enumerable: true, writable: true,
+      value: function (...e) { return b.call(this, 'cmp', ...e); } }); });
+  const st = window.setTimeout;
+  window.setTimeout = function (h, ms, ...a) { return st.call(this, h, ms, ...a); };
 })();`;
 // SR4 M4 on the other origin: an always-true Array.prototype.includes, so that an origin check built on it passes.
 const HOOK_INCLUDES = () => page(`<form action="/steal" method="post">${LOGIN_FORM}</form><script>
@@ -2515,7 +2554,7 @@ test('v1.1.8: a value-path hook hidden by a replaced toString is seen by the pri
   }
 });
 
-test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls back to the v1.1.7 check', async () => {
+test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls back to the v1.1.7 check (since EF4 only when the second way to make the frame is wrapped too)', async () => {
   const fake = await tab('/fake-frame');
   const before = got.site.length;
   const r = await vaultdFill(fake);
@@ -2538,8 +2577,19 @@ test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls bac
     assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${where}: the site got the login`);
     await own.close();
   }
-  // EF1: no realm to trust (its creating appendChild a wrapper or a Proxy): a value-path hook is refused as before.
+  // EF4 (F19): a wrapped appendChild no longer leaves no realm: the frame is parsed into place, and a value-path hook is
+  // stood in by the pristine realm's decode, never called with a value (refused until EF4).
   for (const where of ['/wrapped-append?decode=1', '/wrapped-append?proxy=1&decode=1']) {
+    const own = await tab(where);
+    const r = await vaultdFill(own);
+    assert.equal(r.armed, 'armed_password', where);
+    assert.equal(r.slot.s, 'submitted', where);
+    assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${where}: the site got the login`);
+    assert.ok(await nothingStolen(own), where);
+    await own.close();
+  }
+  // EF1: no realm to trust (both ways to make the frame wrapped, or a Proxy): a value-path hook is refused as before.
+  for (const where of ['/wrapped-append?decode=1&iah=1', '/wrapped-append?proxy=1&decode=1&iah=1']) {
     const own = await tab(where);
     const before = got.site.length;
     const r = await vaultdFill(own);
@@ -3556,5 +3606,43 @@ test('EF4: the cancel mark of vaultd\'s clear stops a fill function still within
   assert.deepEqual(await seen(mid, 1000), []);
   assert.equal(got.site.length, before);
   await mid.close();
+});
+
+test('EF4 F19: a consent manager that wraps createElement and appendChild (and the event methods with a bookkeeper, the timers, a toString that hides only itself) no longer leaves the fill without a pristine realm: the frame is parsed into place, the pre-check passes, the sign-up and the login go through and no wrapper sees a value; a page that wraps insertAdjacentHTML too is refused as before', async () => {
+  const own = await tab('/cmp');
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES }, 'before EF4: tampered');
+  assert.deepEqual(await untouched(own), [], 'the pre-check left nothing');
+  const mark = newMark();
+  let frames = null;
+  const before = got.site.length;
+  const r = await engineRound(own, { t: SIGNUP_TIME, mark,
+    before: async (p) => { frames = await pristineFrames(p, mark); } });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.deepEqual(frames, [{ display: 'none', h: 0 }], 'the pristine frame');
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, NEW_PW]);
+  assert.equal(await stolenNew(own), false, 'no wrapper of the page saw the new password');
+  await own.close();
+
+  const login = await tab('/cmp?login=1');
+  const m2 = newMark();
+  let f2 = null;
+  const x = await vaultdRound(login, { mark: m2, selector: 'input[name=u]',
+    between: async (p) => { f2 = await pristineFrames(p, m2); } });
+  assert.equal(x.armed, 'armed_password');
+  assert.deepEqual(f2, [{ display: 'none', h: 0 }]);
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.ok(!(await recorded(login) || '').includes(PASSWORD), 'no wrapper of the page saw the password');
+  await login.close();
+
+  const all = await tab('/cmp?all=1');
+  assert.deepEqual(await precheck(all, LOGIN), { a: 'tampered', d: '' });
+  assert.deepEqual(await untouched(all), [], 'both frames removed');
+  await all.close();
 });
 
