@@ -17,8 +17,23 @@
   //        in a closed shadow root); or a shown busy region (aria-busy) holding a challenge's frame or response field,
   //        shown or not ("verifying your request"). Page structure only: frame addresses, aria-busy, the providers'
   //        response fields.
+  // With the word lists (CFG.w, js/words.json: a sign-up's watch, v1.4 EF2), two more:
+  //   li   every visible password field is one the fill did not fill, in a login form: alone in its form (without
+  //        one, its container) and not "new-password", and the group's submit controls all read as a log-in, or, none
+  //        of them reading as a sign-up, the field is "current-password" (its id or name not reading as a sign-up), a
+  //        link or control of the group reads as a forgotten password, or its heading as a log-in (a site that
+  //        answers a sign-up with its login page: "confirm your e-mail, then log in");
+  //   nx   no password field is visible and a further sign-up step is: a visible, writable field the fill did not
+  //        fill, a text-like one (no e-mail or search field) or a select, in a form (without one, a container) whose
+  //        submit controls (without one, its controls) or heading read as a sign-up and none of whose controls reads
+  //        as a log-in (a username, a birth date: the site wants more before it makes the account).
   const CFG = __VAULTD_CFG__;
   const out = { o: false, pw: false, otp: false, lg: false, err: false, kept: false, rs: false, mv: false, cap: false };
+  const W = CFG.w && typeof CFG.w === 'object' ? CFG.w : null;
+  if (W) {
+    out.li = false;
+    out.nx = false;
+  }
   try { out.o = CFG.o.includes(window.location.origin); } catch (e) { out.o = false; }
   try { out.rs = window.document.readyState === 'complete'; } catch (e) { out.rs = false; }
   if (CFG.m) {
@@ -28,9 +43,10 @@
     } catch (e) { out.mv = false; }
   }
   // As the field rule's shown(): an ancestor below the body whose overflow is not visible and whose box has no width or
-  // height clips the field to nothing (a step not opened yet).
-  const visible = (w, f) => {
-    if (!f || f.disabled) return false;
+  // height clips the field to nothing (a step not opened yet). visible() also wants it enabled.
+  const visible = (w, f) => !!f && !f.disabled && shown(w, f);
+  const shown = (w, f) => {
+    if (!f) return false;
     const st = w.getComputedStyle(f);
     if (st.visibility === 'hidden' || st.display === 'none') return false;
     if (f.getClientRects().length === 0) return false;
@@ -76,6 +92,81 @@
     return Array.from(doc.querySelectorAll('[aria-busy="true"]')).some((b) => visible(w, b) &&
       (frames.some((f) => b.contains(f)) || fields.some((f) => b.contains(f))));
   };
+  // The word lists (li, nx), compiled with flags "iu" and compared as words, as arm.js does; a missing list never
+  // matches.
+  const RX = {};
+  ['triggerText', 'signup', 'signupStop', 'forgotPassword', 'searchField', 'mailField'].forEach((k) => {
+    RX[k] = new RegExp(W && typeof W[k] === 'string' ? W[k] : '(?!)', 'iu');
+  });
+  const words = (s) => String(s || '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const reads = (rx, list) => list.some((s) => s !== '' && rx.test(s));
+  const tokens = (f) => (f.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+  const CTLS = 'button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]';
+  const SUBMITS = 'button[type="submit"], input[type="submit"], input[type="image"], button:not([type])';
+  const ctlWords = (b) => {
+    const o = [words(b.textContent), words(b.getAttribute('aria-label')), words(b.getAttribute('title'))];
+    if (b.tagName === 'INPUT') o.push(words(b.getAttribute('value')));
+    return o;
+  };
+  const shownIn = (w, scope, sel) => Array.from(scope.querySelectorAll(sel)).filter((e) => shown(w, e));
+  const loginLike = (b) => reads(RX.triggerText, ctlWords(b)) && !reads(RX.signup, ctlWords(b)) &&
+    !reads(RX.signupStop, ctlWords(b));
+  // A field's group: its form, else the nearest of its 5 ancestors holding a shown control that is no show/hide toggle
+  // or social button (signupStop), else its parent.
+  const group = (w, f) => {
+    if (f.form) return f.form;
+    let n = f.parentElement;
+    for (let i = 0; n && i < 5; i++, n = n.parentElement) {
+      if (shownIn(w, n, CTLS).some((b) => !reads(RX.signupStop, ctlWords(b)))) return n;
+    }
+    return f.parentElement || w.document.body;
+  };
+  // A group's own headings, else the nearest one before it.
+  const headings = (w, doc, scope) => {
+    const own = shownIn(w, scope, 'h1, h2, h3, h4, legend, [role="heading"]').map((h) => words(h.textContent));
+    if (own.length) return own;
+    const before = shownIn(w, doc, 'h1, h2, h3, h4, [role="heading"]').filter((h) =>
+      h.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return before.length ? [words(before[before.length - 1].textContent)] : [];
+  };
+  // li: a password field p (not the fill's) alone in a group that reads as a login form.
+  const loginForm = (w, doc, p) => {
+    const scope = group(w, p);
+    if (tokens(p).includes('new-password') || shownIn(w, scope, 'input[type="password"]').length !== 1) return false;
+    const subs = shownIn(w, scope, SUBMITS);
+    if (subs.some((b) => reads(RX.signup, ctlWords(b)))) return false;
+    if (subs.length && subs.every((b) => reads(RX.triggerText, ctlWords(b)))) return true;
+    if (tokens(p).includes('current-password') &&
+      !reads(RX.signup, [words(p.getAttribute('id')), words(p.getAttribute('name'))])) return true;
+    if (shownIn(w, scope, 'a, ' + CTLS).some((b) => reads(RX.forgotPassword, ctlWords(b)))) return true;
+    const heads = headings(w, doc, scope);
+    return reads(RX.triggerText, heads) && !reads(RX.signup, heads);
+  };
+  // nx: a field the fill did not fill that a further sign-up step asks for (text-like but no e-mail or search field,
+  // or a select), in a group that reads as a sign-up and has no log-in control.
+  const stepField = (w, f) => {
+    if ((CFG.m && f.hasAttribute(CFG.m)) || !visible(w, f) || f.readOnly) return false;
+    if (f.tagName !== 'INPUT') return true;
+    const t = (f.getAttribute('type') || 'text').toLowerCase();
+    const own = ['name', 'id', 'placeholder', 'aria-label'].map((n) => words(f.getAttribute(n)));
+    Array.from(f.labels || []).forEach((l) => own.push(words(l.textContent)));
+    return ['text', 'tel', 'number', 'date', ''].includes(t) && !tokens(f).includes('email') &&
+      !reads(RX.mailField, own) && !reads(RX.searchField, own) && !f.closest('[role="search"]');
+  };
+  const signupStep = (w, doc) => Array.from(doc.querySelectorAll('input, select')).some((f) => {
+    if (!stepField(w, f)) return false;
+    const scope = group(w, f);
+    const ctls = shownIn(w, scope, CTLS);
+    if (ctls.some(loginLike)) return false;
+    const heads = headings(w, doc, scope);
+    if (reads(RX.signupStop, heads)) return false;
+    const subs = shownIn(w, scope, SUBMITS);
+    return reads(RX.signup, heads) || (subs.length ? subs : ctls).some((b) => reads(RX.signup, ctlWords(b)) &&
+      !reads(RX.signupStop, ctlWords(b)));
+  });
+  let passwords = 0; // visible password fields (li)
+  let logins = 0; // of them, those not the fill's in a login form
   const scan = (w, depth) => {
     let doc;
     try { doc = w.document; } catch (e) { return; }
@@ -112,14 +203,25 @@
     if (CFG.m) {
       const marked = Array.from(doc.querySelectorAll('input[' + CFG.m + ']'));
       if (marked.length > 0) out.kept = true;
-      const shown = marked.filter((f) => visible(w, f));
-      if (shown.some((f) => (f.getAttribute('type') || '').toLowerCase() !== 'password')) out.lg = true;
-      if (shown.some((f) => (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true')) out.err = true;
+      const seen = marked.filter((f) => visible(w, f));
+      if (seen.some((f) => (f.getAttribute('type') || '').toLowerCase() !== 'password')) out.lg = true;
+      if (seen.some((f) => (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true')) out.err = true;
+    }
+    if (W) {
+      inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password').forEach((p) => {
+        passwords++;
+        if (!(CFG.m && p.hasAttribute(CFG.m)) && loginForm(w, doc, p)) logins++;
+      });
+      if (!out.pw && !out.nx && signupStep(w, doc)) out.nx = true;
     }
     if (depth < 3) {
       for (let i = 0; i < w.frames.length; i++) scan(w.frames[i], depth + 1);
     }
   };
   scan(window, 0);
+  if (W) {
+    out.li = passwords > 0 && logins === passwords;
+    out.nx = out.nx && !out.pw;
+  }
   return out;
 }

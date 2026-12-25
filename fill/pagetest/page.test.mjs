@@ -569,6 +569,29 @@ const pages = {
       setTimeout(() => localStorage.setItem('waiting', JSON.stringify(window.__probe ? window.__probe() : null)), 300);
     });</script>`);
   },
+  // F10: a sign-up that posts to /su/verified (with the page's query), which answers the site's login page (see the
+  // server) the way a site does that wants the e-mail confirmed first.
+  '/su/verify': (u) => page(`<header><a href="/su/verify">Sign up</a></header><h2>Sign up</h2>
+    <form action="/su/verified${u.search}" method="post"><input name="username" placeholder="Username">
+    <input name="password" type="password" autocomplete="off" placeholder="Password">
+    <input name="password_confirm" type="password" autocomplete="off" placeholder="Confirm password">
+    <input name="email" type="email" placeholder="E-mail"><button type="submit">Sign up</button></form>`),
+  // F11: a two-step sign-up (an SPA): the e-mail and the password, then (?done=1: instead a welcome page with a
+  // profile form and a newsletter form) "Pick a username" and a birth date, with "Join" and a social button.
+  '/su/steps': (u) => page(`<div id="app"><h2>Join Example</h2><form id="f"><input name="email" type="email"
+    placeholder="Add your email"><input name="password" type="password" autocomplete="new-password"
+    placeholder="Choose a password"><button type="submit">Continue with email</button></form></div><script>
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
+      document.getElementById('app').innerHTML = ${JSON.stringify(u.searchParams.has('done') ?
+        '<h2>Welcome aboard</h2><form id="p"><input name="name" placeholder="Your name"><button type="submit">Save' +
+        '</button></form><section><h3>Newsletter</h3><form id="n"><input name="nl" type="email" placeholder="E-mail">' +
+        '<button type="submit">Sign up</button></form></section>' :
+        '<h2>Join Example</h2><form id="s2" action="/submit" method="post"><button type="button">Continue with ' +
+        'Google</button><input name="username" placeholder="Pick a username"><select name="month"><option>Month' +
+        '</option><option>1</option></select><select name="year"><option>Year</option><option>2000</option></select>' +
+        '<button type="submit">Join</button></form><p>Already a member? <a href="/login">Log in</a></p>')}; });
+    </script>`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -906,6 +929,27 @@ const site = http.createServer(async (req, res) => {
     got.site.push(await body(req));
     res.setHeader('Content-Type', 'text/html');
     res.end(page(`<h1>Verify you are human</h1><p>The site needs to check your connection.</p>${CHALLENGE.turnstile}`));
+    return;
+  }
+  // EF2 F10: the site's answer to a sign-up: its login page ("confirm your e-mail first": a login form with the
+  // username in it, a reset link, the sign-up form hidden); ?again=1 the sign-up form again with an error; ?both=1
+  // the login form beside the sign-up form again (a shop's "my account" page after a refused registration).
+  if (u.pathname === '/su/verified' && req.method === 'POST') {
+    const b = await body(req);
+    got.site.push(b);
+    const name = (new URLSearchParams(b).get('username') || '').replace(/[^\w@.+-]/g, '');
+    const signupForm = (hide) => `<form action="/su/verified" method="post"${hide ? ' style="display:none"' : ''}>
+      <input name="username" placeholder="Username"><input name="password" type="password" placeholder="Password">
+      <input name="password_confirm" type="password" placeholder="Confirm password"><input name="email" type="email">
+      <button type="submit">Sign up</button></form>`;
+    const loginForm = `<form action="/login" method="post"><input name="username" placeholder="Username"
+      value="${name}"><input name="password" type="password" autocomplete="off" placeholder="Password">
+      <button type="submit">Log in</button><a href="/reset-password">Reset password</a></form>`;
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(u.searchParams.has('again') ? `<h2>Sign up</h2><p role="alert">That e-mail is taken.</p>${signupForm()}` :
+      u.searchParams.has('both') ? `<h2>Log in</h2>${loginForm}<h2>Sign up</h2>${signupForm()}` :
+        `<h2>Log in</h2><p>Account verification required: confirm your e-mail address first.</p>${loginForm}` +
+        signupForm(true)));
     return;
   }
   if (u.pathname === '/check-email') {
@@ -2967,3 +3011,47 @@ test('EF2 F8/F9: after a native POST the filled fields are emptied without event
   }
 });
 
+// A sign-up's probe: with the word lists (li, nx), as vaultd runs it in a sign-up's watch.
+const probeSignup = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS });
+async function probeSignupUntil(p, mark, ok, ms = 5000) {
+  let last = null;
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
+    last = await probeSignup(p, mark).catch(() => null);
+    if (last && ok(last)) break;
+  }
+  return last;
+}
+
+test('EF2 F10: a sign-up the site answers with its login page ("confirm your e-mail first") reads li (signed_up/login_page); the sign-up form again, or beside a login form, does not (asked_again)', async () => {
+  const SU = { ...NOTHING_ASKED, li: false, nx: false };
+  for (const [q, li] of [['', true], ['?again=1', false], ['?both=1', false]]) {
+    const own = await tab('/su/verify' + q);
+    await own.fill('input[name=username]', 'bella');
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.ok(['submitted', 'none'].includes(r.slot.s), `${q}: ${JSON.stringify(r.slot)}`);
+    await own.waitForURL('**/su/verified**');
+    const pr = await probeSignupUntil(own, mark, (x) => x.rs && x.pw);
+    assert.deepEqual(pr, { ...SU, pw: true, mv: true, li }, q);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    assert.equal((await probe(own, mark)).li, undefined, `${q}: a login's probe (no word lists) reads no li`);
+    await own.close();
+  }
+});
+
+test('EF2 F11: a sign-up whose password step is not the last (a username and a birth date follow) reads nx (signup_unclear/next_step); a welcome page with a profile and a newsletter form does not (signed_up)', async () => {
+  for (const [q, nx] of [['', true], ['?done=1', false]]) {
+    const own = await tab('/su/steps' + q);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
+    const pr = await probeSignupUntil(own, mark, (x) => !x.kept);
+    assert.deepEqual(pr, { ...NOTHING_ASKED, li: false, nx }, q);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    await own.close();
+  }
+});

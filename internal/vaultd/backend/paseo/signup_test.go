@@ -139,6 +139,26 @@ func TestSignupWatch(t *testing.T) {
 			paseotest.After{}, backend.SignupUnclear, "captcha"},
 		{"a field marked invalid beside a challenge", []paseotest.Reading{r("pw", "kept", "err", "cap")},
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		// EF2 (the bench's F10, F11): the site's login page after the sign-up is signed_up; a further sign-up step is
+		// not.
+		{"the site's login page", []paseotest.Reading{r("pw", "mv", "li")}, paseotest.After{}, backend.SignedUp,
+			"login_page"},
+		{"the login view in the same document", []paseotest.Reading{r("pw", "kept", "li")}, paseotest.After{},
+			backend.SignedUp, "login_page"},
+		{"the login page behind a challenge", []paseotest.Reading{r("pw", "mv", "li", "cap")}, paseotest.After{},
+			backend.SignupUnclear, "captcha"},
+		{"a field marked invalid beside a login form", []paseotest.Reading{r("pw", "kept", "err", "li")},
+			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		{"a further sign-up step", []paseotest.Reading{r("nx", "mv")}, paseotest.After{}, backend.SignupUnclear,
+			"next_step"},
+		{"a further step in the same document", []paseotest.Reading{r("nx")}, paseotest.After{}, backend.SignupUnclear,
+			"next_step"},
+		{"a further step behind a challenge", []paseotest.Reading{r("nx", "cap")}, paseotest.After{},
+			backend.SignupUnclear, "captcha"},
+		{"a code step beside more fields", []paseotest.Reading{r("otp", "nx", "mv")}, paseotest.After{},
+			backend.SignedUp, "code"},
+		{"loading, then a further step", append(times(3, r()), r("nx")), paseotest.After{}, backend.SignupUnclear,
+			"next_step"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -153,6 +173,11 @@ func TestSignupWatch(t *testing.T) {
 			stayed(t, f, res)
 			if len(f.Got) != 1 || f.Cleared != 1 {
 				t.Fatalf("rounds %d, cleared %d", len(f.Got), f.Cleared)
+			}
+			for _, w := range f.ProbeWords {
+				if !w {
+					t.Fatal("a sign-up's probe without the word lists (li, nx)")
+				}
 			}
 			noLeak(t, f)
 		})

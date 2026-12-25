@@ -737,6 +737,10 @@ type reading struct {
 	// Cap: a challenge shows (a captcha's frame or widget, or a busy region holding one: "verifying your request"):
 	// the site wants a person before it goes on (v1.4).
 	Cap bool
+	// Li and Nx are read in a sign-up's watch only (the probe gets the word lists there, v1.4 EF2). Li: every visible
+	// password field is the site's own login form, none the fill filled (its login page after the sign-up). Nx: no
+	// password field is visible and a further sign-up step asks for more (a username, a birth date).
+	Li, Nx bool
 }
 
 // page is what of a reading the watch compares: everything but the readiness.
@@ -747,7 +751,11 @@ func (r reading) page() reading {
 
 // probe runs probe.js; false when it gave no reading.
 func (j *job) probe(ctx context.Context) (reading, bool) {
-	raw, err := j.eval(ctx, probeJS, map[string]any{"o": j.origins, "m": j.mark}, "")
+	cfg := map[string]any{"o": j.origins, "m": j.mark}
+	if j.signup {
+		cfg["w"] = words // li and nx
+	}
+	raw, err := j.eval(ctx, probeJS, cfg, "")
 	if err != nil {
 		return reading{}, false
 	}
@@ -761,13 +769,15 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Rs   *bool `json:"rs"`
 		Mv   bool  `json:"mv"`
 		Cap  bool  `json:"cap"`
+		Li   bool  `json:"li"`
+		Nx   bool  `json:"nx"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
 		return reading{}, false
 	}
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
-		Mv: p.Mv, Cap: p.Cap}, true
+		Mv: p.Mv, Cap: p.Cap, Li: p.Li, Nx: p.Nx}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when

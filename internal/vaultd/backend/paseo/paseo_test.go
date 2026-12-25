@@ -464,6 +464,10 @@ func r(marks ...string) paseotest.Reading {
 			rd.Mv = true
 		case "cap":
 			rd.Cap = true
+		case "li":
+			rd.Li = true
+		case "nx":
+			rd.Nx = true
 		}
 	}
 	return rd
@@ -625,9 +629,12 @@ func TestWatch(t *testing.T) {
 			if f.Cleared != 1 {
 				t.Fatalf("cleared %d times", f.Cleared)
 			}
-			for _, m := range f.ProbeMarks {
+			for i, m := range f.ProbeMarks {
 				if m != f.ClearMarks[0] {
 					t.Fatalf("a probe got mark %q, the fill's is %q", m, f.ClearMarks[0])
+				}
+				if f.ProbeWords[i] {
+					t.Fatal("a login's probe got the word lists (a sign-up's watch only)")
 				}
 			}
 			noLeak(t, f)
