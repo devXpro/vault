@@ -1139,7 +1139,8 @@ confirmation as `Agent: <label>`, and drops an invalid one.
 **A sign-up's key (v1.4).** The receiver answers a sign-up's `key_needed` only after its pre-check of the agent's tab
 passed (§9.4), with `"mode": "signup"` (an echo of the event's) and `rules`: the new-password field's constraints,
 never a value: `{min_length, max_length, pattern, password_rules}` (the field's `minlength`, `maxlength`, `pattern`
-and `passwordrules`, each left out when absent). `rules` is in the call's signed body, not in the key statement.
+and `passwordrules`, each left out when absent; vault ignores `pattern`, §7.4). `rules` is in the call's signed body,
+not in the key statement.
 vault refuses (`400 invalid`) a `mode` other than absent or `signup`, lengths outside 0–4096, and a `pattern` or
 `password_rules` over 512 bytes or not UTF-8; the payload limit stays 4096 bytes. A sign-up's key without the mode
 ends the request `receiver_outdated` (§7.4). When the pre-check refuses, the receiver publishes no key and reports
@@ -1399,7 +1400,9 @@ Several requests may be keyed at once (each with its own key); fills run one at 
 
 Loop: `poll` with `wait` 25 (the client waits up to 45 s) → handle events in order → poll again. `key_needed`: make
 and publish a key (once per request and round; on a network failure retry with the **same** key). A sign-up's
-`key_needed` (v1.4, `mode` `signup`) first runs the **pre-check**, once per request and beside the loop: a Paseo
+`key_needed` (v1.4, `mode` `signup`) first runs the **pre-check**, once per request and beside the loop, at most two
+at once (vault keeps at most two requests open per receiver; poll answers are not signed, so a flood of sign-up events
+must not drive the agent's tab: a third waits for vault's next repeat of its event, SR-A I5): a Paseo
 target must be one the agent bound with `vault_target` in the last 30 minutes (else `target_gone`/`unbound`); the
 target's backend must look at the tab (`backend.Prechecker`; a backend without it refuses every sign-up,
 `backend_unavailable`/`no_signup`), with the event's origin and login, within 8 s (§9.6 "Sign-up mode"). A pass makes
@@ -1430,7 +1433,8 @@ Calm polling (the hub allows a module's public sub-path 30 calls a minute per ad
 
 ### 9.5 Opening an envelope
 
-1. Find the key by the envelope's kid; none → report `failed` `envelope_invalid`.
+1. Find the key by the envelope's kid; none → report `failed` `envelope_invalid` (detail `no_key`). Keep what the key
+   was made for: the `key_needed`'s target and mode (a sign-up's key exists only after its pre-check, §9.4).
 2. `confirm.OpenEnvelope(priv, value, hub, "vault", rcv, "vault:"+req)`, with `hub` the pairing's issuer. The HPKE
    info binds hub, module, receiver id, key id and the confirm item id, so an envelope made for another request,
    receiver, hub or key does not open. Destroy the private key immediately after, whatever the result.
@@ -1446,7 +1450,12 @@ Calm polling (the hub allows a module's public sub-path 30 calls a minute per ad
    future; `target`'s prefix is a backend we run and the backend accepts its syntax. The target is taken **only** from
    this signed context, never from an event or from vault's text. `mode` (v1.4) is absent (a login) or `signup`;
    any other is `envelope_invalid`/`context`. The mode, too, is taken only from here, and goes to the backend
-   (`FillRequest.Mode`).
+   (`FillRequest.Mode`). The context is the module's text, which the phone signs without reading it, so the mode
+   MUST agree with the phone's own **mint mark** (`confirm.Envelope.Mint`, inside the device signature, set only on
+   the envelope of a mint): `signup` with the mark, a login without it, else `envelope_invalid`/`mode` (SR-A M1: a
+   lying vault or hub must not get a stored login filled in sign-up mode, in the agent's own tab). Then the context's
+   mode and target MUST be the ones the key was made for (step 1): else `envelope_invalid` with detail `mode` or
+   `target`, so a login's key never fills in sign-up mode and every sign-up fill had its pre-check of that tab.
 5. Take `site` from the envelope's `bound` text fields (C2 binds every text field) and `login`, `password` from its
    `values`; `origin.Parse(site)` → allowed origins. `login` may be absent (C2 leaves empty fields out of a bundle): a
    password-only fill. `password` missing, a NUL byte, or an unparsable site → `envelope_invalid`. A sign-up's
@@ -1510,7 +1519,7 @@ type PrecheckResult struct {
 
 type Rules struct { // the password fields' constraints, for the generator; zero: none
 	MinLength, MaxLength   int
-	Pattern, PasswordRules string // page text: at most 256 bytes, no control characters, else ""
+	Pattern, PasswordRules string // page text: at most 512 bytes, no control characters, else ""
 }
 ```
 
@@ -1690,7 +1699,12 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    filled) when the form document shows a sign-up or password-change form: a visible password field with autocomplete
    `new-password` whose form (without one, the document) also shows a field with autocomplete `given-name`,
    `family-name` or `name`, or another password field (`new-password` alone does not count: some login forms set it to
-   keep autofill away). An unknown login sent in round 1 can bring a sign-up form up for round 2. The same check runs
+   keep autofill away); and since v1.4 (SR-A L6) when the group of the password field it would fill passes the
+   sign-up rule of "Sign-up mode" below on **positive evidence**: its submit control reads as a sign-up and no
+   control as a log-in, or, unless every submit control reads as a log-in, a `new-password` field, a heading or the
+   page's path that reads as a sign-up (a one-field registration form: an e-mail and one new password). A
+   new/repeat pair alone is no such evidence, and a login form that sets `new-password` beside a log-in button still
+   fills. An unknown login sent in round 1 can bring a sign-up form up for round 2. The same check runs
    again in the handler before any field is filled (slot `no_submit`, detail `signup`). Otherwise it returns **the
    round's type**:
    `armed_password` when a password field it can fill (visible, enabled, not read-only) is shown at that moment (a
@@ -1868,7 +1882,8 @@ so that a tab that cannot take the sign-up costs no Face ID; at most 5 s (`MaxPr
    `backend_unavailable`/`page_builtins`), the sign-up rule (`no_signup_form` with its detail), the login field
    (`login_mismatch`). Passing, it answers the rules of the password fields: the largest `minlength`, the smallest
    `maxlength`, the first `pattern` and `passwordrules`. `vaultd` keeps lengths in 1–4096 (else 0) and texts of at most
-   256 bytes, valid UTF-8 without control characters (else `""`).
+   512 bytes (the key op's bound, §8.6), valid UTF-8 without control characters (else `""`). vault reads
+   `passwordrules` and never passes the `pattern` to the phone (§7.4); the fill checks the pattern itself (step 3).
 
 `loginHash` is 32-bit FNV-1a over the UTF-16 code units of the login with surrounding whitespace (space, tab, LF, FF,
 CR, NBSP) cut and ASCII letters in lower case (`alice@example.com` and `  Alice@Example.COM` → 2493822278); a field
@@ -1984,7 +1999,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
 | `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: its agent endpoint turned off or moved), found no owner socket or one that failed its checks (`paseo_socket`, §9.6), could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved); for a sign-up only before anything was filled (`drop_unread`, `deadline`), never after the upload | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
-| `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (an unknown `mode`: detail `mode`) | no | closed | `failed` |
+| `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (detail `mode`: a mode the backend does not know, a sign-up's context without the phone's mint mark or a marked envelope for a login, or a mode other than the key's; `target`: a target other than the key's, §9.5) | no | closed | `failed` |
 | `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
 | `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error`, `asked_again`, `form_stays`, `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
 | `no_signup_form` | v1.4: no sign-up form the fill may take (`no_password`, `many_passwords`, `current_password`, `password_filled`, `change_password`, `form_action`, `login_form`, `no_evidence`, `many_forms`, `no_fields`, `no_submit`, `form_method`, `page_error`) | no | the agent's, stays | the record is deleted |

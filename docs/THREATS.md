@@ -49,7 +49,7 @@ uses, when, from which receiver); availability (being able to log in at all).
 |---|---|---|
 | Assistant (the model and its client) | the aliases of logins already used with a receiver (`known`, only for `vault_aliases`), the tab it was handed after a login (`tab`), receiver names and online state, request ids, codes, outcome words, the page after login; for a sign-up (v1.4) the login it gave and, once the person approved, the new login's alias | a login or password value of the person's records; a sign-up's password; whether an alias or a site exists (but see 4.15 for `needs_name` and the time to `expired`); capabilities, tickets, keys |
 | Paseo plugin | `vaultd`'s status (names, fingerprints, error codes), the pairing code and its QR (a public key's fingerprint), the targets its `vault_target` tool makes and the agents' titles | values, capabilities, keys, envelopes |
-| Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's bodies as it forwards them, with each receiver's capability in clear (4.6); a sign-up's login in clear (the tool call, `key_needed`, the mint item: the assistant's own input, 4.20); the bundles an export hands the app (4.21) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd`; a sign-up's password |
+| Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's bodies as it forwards them, with each receiver's capability in clear (4.6); a sign-up's login in clear (the tool call, `key_needed`, the mint item: the assistant's own input, 4.20; the tool call and the poll answers that carry `key_needed` also cross the hub's TLS front, Cloudflare); the bundles an export hands the app (4.21) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd`; a sign-up's password |
 | Push relay, Apple | sealed push payloads (hub docs/PUSH.md) | anything of vault |
 | `vault` module | aliases, sites, hints, which receiver used which login when, receiver public keys and fingerprints, capability and ticket **hashes**, bundles and envelopes as ciphertext; a new receiver's capability and ticket in clear from its pairing until the receiver fetched them (it makes them; at rest only in the sealed person state, PROTOCOL §8.3) | values; any private key |
 | `vaultd` | its identity key and capability; the values of **one** login for the seconds of its fill; the record's login page and the agent tab's URL; the pinned device keys; the targets agents made with `vault_target`; owner access to Paseo through its owner socket during a fill (4.19) | records at rest; any other login |
@@ -114,11 +114,16 @@ read files in its workspace.
   `String.prototype.charCodeAt` and `Uint8Array` (base64 decoding), the value getter and setter, `dispatchEvent`, the
   event constructors and the event getters it reads, `click`, `focus`, `blur`, `setTimeout`, `Promise` and its `then`,
   the attribute methods, the form getters, `URL` and its `origin` getter, `checkValidity`, `requestSubmit`,
-  `Reflect.apply`, `Object.getOwnPropertyDescriptor`. It refuses (`backend_unavailable`, detail `page_builtins`) when
+  `Reflect.apply`, `Object.getOwnPropertyDescriptor`, and `DataTransfer` with its `setData` (the paste's clipboard
+  data: a value goes in there; when either is not native the paste event is left out, never sent through a
+  replacement). It refuses (`backend_unavailable`, detail `page_builtins`) when
   one of them is not native code, and when `Promise.prototype.constructor` or `then` is not a native data property
   (an `await` reads them: a getter there would see the decrypted text). It calls them only through the
   `Reflect.apply` it took, so a replacement made **after** the arm (`Function.prototype.call`, a prototype's method or
-  setter, a global) is never called with a value; the promise check runs again right before the key and the
+  setter, a global) is never called with a value. `clear.js`, which runs after the fill, calls the value getter and
+  setter through `.call`: a replaced `Function.prototype.call` there receives the field and the empty string, never a
+  value as an argument, and a script that can replace it can read the field directly anyway (the residual below); the
+  promise check runs again right before the key and the
   plain text pass through an `await` (the slot then says `error`, detail `page_builtins`). The origin checks are plain
   loops, not page methods, and the check itself uses no page method it has not checked. **The judge (v1.1.8).** A
   page's own `Function.prototype.toString` is no judge: error-monitoring SDKs replace it so that their wrappers (of
@@ -316,13 +321,38 @@ vault holds metadata and ciphertext. It can:
   is the phone's decision, not the form's: a key the phone ever drew masked stays masked, and with no record it is
   masked. The prefill writes nothing and sends nothing; it is a read of what every confirmation of the record already
   names.
+- **ask for a stored login in sign-up mode** (SR-A M1): tell the agent to open a site's sign-up page and bind it,
+  send `key_needed` for a sign-up of its own making, then write an ordinary login confirmation for the stored record
+  of that site whose context says `"mode":"signup"`. The phone shows a normal login sheet and signs the context
+  without reading it (it is module text); `vaultd` would then fill the stored login and password into the sign-up
+  form of **the agent's own tab**, where a listener the agent planted reads them (4.20). Closed in v1.4 before
+  release: the phone marks the envelope of a mint itself, under its device signature (`confirm.Envelope.Mint`), and
+  `vaultd` refuses a sign-up's context without the mark and a marked envelope with a login's context
+  (`envelope_invalid`/`mode`); a short-lived key also fills only the mode and the target it was made for, so a
+  login's key never opens a sign-up's envelope and a sign-up's key exists only after `vaultd`'s own pre-check of that
+  tab (PROTOCOL §9.5). A stored login therefore fills only in `vaultd`'s own tab (4.2). Every receiver that fills
+  sign-ups MUST make both checks.
+- **mint a login under a stored record's site and alias** (SR-A L4): a mint whose bound site and alias equal those
+  of a stored record, with a login of its choosing (a look-alike e-mail it controls). One approved sign-up sheet,
+  which shows that login, gives it an authentic bundle that passes every later `expect` of the record; a later
+  `vault_login` of it (a login sheet shows no username) logs the agent into the attacker's account on that site, where
+  the agent may order, upload or pay. An honest vault never binds a taken alias (PROTOCOL §4.3); before mints this
+  harm needed a compromise during a pairing (D7). It needs a lying vault and the person's approval of a sign-up sheet
+  that shows the foreign login. Residual; the app may warn on a mint that repeats the site and alias of a bundle it
+  sealed before.
 
-It cannot open a bundle or an envelope, so it cannot get a password.
+It cannot open a bundle or an envelope, so it cannot get a password, nor have a stored one filled where an agent's
+script can read it.
 
 ### 4.5 A lying hub
 
 Everything of 4.4, plus:
 
+- **The sign-up mode** (SR-A M1): vault's answers to `vaultd` are not signed (PROTOCOL §8.1), so a hub can inject a
+  sign-up's `key_needed`, and later the envelope itself, built from bundles and key statements it relayed, to have a
+  stored login filled in the agent's own tab. The phone's mint mark and the key's mode stop it as in 4.4. Injected
+  sign-up events start at most two pre-checks at once in the agent's tab (availability only). It can also mint under a
+  stored record's site and alias (4.4, L4).
 - It could forge a phone's decision: it gets no envelope that opens (envelopes are made on the phone), and forged
   envelopes fail the device signature (H11).
 - It serves the web app's code, which could read a value typed into a web form. R5: logins are added from the iPhone
@@ -682,22 +712,32 @@ and the record after Face ID, and the receiver fills the sign-up form in the age
   it and opens it later only when everything matches.
 - **A lying vault (or hub) can mint a login for any site and login.** The person sees both on the sheet before Face
   ID, the password goes only to a receiver the phone pinned, and the harm is a record and an account the person did
-  not want (clutter). It can shorten the password to the phone's floor (12 characters, or 8 under a site's cap), never
-  choose it: the phone draws uniformly random candidates and the rules (length, pattern, runs) only reject, which
-  loses at most about 10 bits of a candidate's entropy. It cannot slip a password in as a given value: the hub refuses
-  a mint whose given values name a password field, and the sheet shows every given value in clear.
-- **The login passes the hub in clear** (the tool call, `key_needed`, the mint item): it is the assistant's own input,
-  never a value of a record. The password never does.
+  not want (clutter), or, with the site and alias of a stored record, a bundle that later logs the agent into an
+  account the attacker controls (4.4, SR-A L4). It can shorten the password to the phone's floor
+  (`max(8, min(12, max))`: 12 characters, or the site's cap when that is between 8 and 12), never choose it: the
+  phone draws uniformly random candidates and the rules (length, pattern, runs) only reject, which loses at most
+  about 10 bits of a candidate's entropy. vault never passes the page's `pattern` to the phone (the phone's regex
+  engine runs it with no time limit, SR-A L3); a lying vault still can, and stall the approval with one that
+  backtracks badly (availability). A password slipped in as a given value: the hub refuses a given value for a field
+  the manifest marks as a password, a check that rests on the module's own manifest; whatever the item says, the phone
+  shows every given value in clear, and that is the barrier.
+- **The login passes the hub and its TLS front (Cloudflare) in clear** (the tool call, `key_needed` in the poll
+  answers, the mint item): it is the assistant's own input, never a value of a record. The password never does.
 - **A misled agent can register accounts in the person's name.** It could before, with a password of its own; now
   each sign-up needs the person's Face ID, shows the site and the login on the sheet, and stays in the Activity.
 - **Old receivers never get a sign-up's envelope.** A receiver that publishes a sign-up's key without echoing its
   mode predates sign-ups and would fill the envelope as a login: vault ends the request `receiver_outdated` before the
-  phone rings. A receiver takes the mode only from the phone-signed context.
+  phone rings. A receiver takes the mode only from the phone-signed context, and only when the phone's mint mark and
+  the key it made agree with it (4.4, SR-A M1): a stored login is never filled in sign-up mode.
 - **An unconfirmed record may hold a password the site never took, and a site may hold the password of an
   unconfirmed record.** A new attempt for the same site and login replaces an unconfirmed one only when the site took
   the new password (`signed_up`); until then both are kept and marked "unconfirmed", so no password the site may hold
   is lost. After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
-  sent nothing delete it.
+  sent nothing delete it (a sign-up's `timeout` is one: a receiver reports it only before anything was filled).
+  An approval on another phone than the one the receiver pinned ends `device_changed` before anything is written or
+  handed out. An unclear sign-up for an account the person already has (the commonest cause) leaves their stored
+  login working unless its site text is the sign-up's origin exactly (PROTOCOL §4.3); `needs_code` after a login with
+  an unconfirmed record keeps its mark (only `done` proves the password).
 - **Existence oracles (4.15).** `vault_signup`'s answer and timing never depend on the records but for their count
   (`too_many_records`); the alias the login gets, and so whether the wanted one was taken, is told only after the
   person approved.
@@ -736,15 +776,24 @@ tab (4.19) can arrange it. What still holds:
   the site keeps it on the page (an error, "e-mail taken"): an agent polling its tab during that window reads it
   directly, as in 4.2's timing note.
 - The tab stays the agent's, emptied. When it could not be emptied, or its URL carries the password (a page script
-  sent the form by GET), it is closed.
+  sent the form by GET), it is closed. **Page memory** (4.2) applies here, and more so: there is no hand-over
+  boundary, the agent keeps the very tab, and after `signup_unclear` (the common case: an error, "e-mail taken") the
+  form stays mounted with its state. A single-page app's form state, a request or mutation cache, or a kept request
+  body can hold the new password well after the watch, readable with one `browser_evaluate`: longer than the second
+  or the 15 s above.
 - The sign-up mode fills only a sign-up form (the sign-up rule): never a form with a `current-password` field, three
   or more password fields, a password field already filled, a form posting to another origin, or one whose submit
   controls all read as a log-in; never the login field when it holds another login (`login_mismatch`).
 
 Accepted: the password is a fresh, random one of a **new** account, made by the phone for this sign-up only; it opens
 nothing else, and the person approved the sign-up on the phone. If in doubt, change it through Vault (the phone makes
-a new one). A login (mode absent) still fills only in `vaultd`'s own tab (4.2) and never fills a sign-up form; a
-sign-up never fills a login form.
+a new one). A login (mode absent) still fills only in `vaultd`'s own tab (4.2), and a stored login never reaches the
+agent's tab (4.4, SR-A M1). A login refuses a form the sign-up rule takes on positive evidence (a sign-up button and no
+log-in control, or, unless every submit control reads as a log-in, `new-password`, a sign-up heading or path) and a
+`new-password` field beside a name or another password field; a sign-up never fills a login form. Residual (SR-A
+L6): a registration form with none of that evidence (no `new-password`, a neutral heading, button and path) looks
+like a login form and is filled as one when a login lands on it; it is on the record's own origin, so nothing leaves
+the site.
 
 Two smaller residuals: the outcome is judged from outside (password fields gone: `signed_up`; still there:
 `signup_unclear`), so a site that shows its login page right after a successful sign-up reads as `signup_unclear`
@@ -759,9 +808,12 @@ The iPhone app moves logins to 1Password (or another app that imports) through t
 logins the person ticked, and leaves it only through the system's export to an app the person picks in the system's
 sheet; no MCP tool, no web. vault answers the list and the records' bundles to the hub, which hands them to the app's
 session only: nothing vault did not already send in every confirmation. A lying vault or hub can withhold, reorder or
-substitute bundles: only bundles this phone signed open, another of the person's own bundles carries its own bound
-site (so a password still goes to its own site's entry), `expect` catches a swap where it matters, and a wrong title
-is the residual. A plain post of the action (an old app, the web) is refused.
+substitute bundles within the logins the person ticked: only bundles this phone signed open, and another of the
+person's own bundles carries its own bound site, so a password still goes to its own site's entry. A substitution
+swaps the **credential**, not only the title (SR-A I1): another of the person's own logins leaves the phone, to the
+app the person picked in the system's sheet (usually 1Password; a hostile importer the person picks there gets that
+login). A login that needs a short name (PROTOCOL §4.3) is exported too, with `expect` of its site only. A plain post
+of the action (an old app, the web) is refused.
 
 ## 5. Not covered (accepted)
 
@@ -776,8 +828,10 @@ is the residual. A plain post of the action (an old app, the web) is refused.
   then log that Mac's agents into accounts it controls without a prompt on the phone; no value of the person's, and
   the real phone is refused, visibly.
 - After a login is handed over, what the site keeps in page memory (4.2, §1).
-- A sign-up's new password, to an agent that planted a listener in its own tab before it called `vault_signup`: the
-  fill happens in that tab (4.20).
+- A sign-up's new password, to an agent that planted a listener in its own tab before it called `vault_signup`, or
+  that reads the page's memory afterwards: the fill happens in that tab (4.20).
+- A lying vault or hub that has the person approve a sign-up sheet with a login it controls under a stored record's
+  site and alias: later logins of that record go to its account (4.4, SR-A L4).
 - A copy of the browser module's sealed receiver, made from its volume and KEK (by the hub's deployer, the server's
   root, or from a backup that holds the volume and the deployer's secrets): the login and password of every login the
   person approves to that receiver while the copy runs, not only the module's sealed data; the tripwire catches it

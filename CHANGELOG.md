@@ -19,7 +19,11 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
 - **The sign-up's record**: marked `unconfirmed` until the site took the password, then `new` for a day; its page says
   who created it through which receiver (`Created`) and, while the site did not show that it took it, what to check.
   A new attempt for the same site and login gets its own alias (`example.com-2`) and replaces an unconfirmed one only
-  once the site took it. A sign-up never moves `recent`. The activity has the new words.
+  once the site took it. A sign-up never moves `recent`. The activity has the new words. An approval on another
+  iPhone than the one the receiver was paired with ends `device_changed` before anything is saved; a receiver's
+  `timeout` (nothing filled) deletes the record; an unconfirmed record makes an older login of the site need a short
+  name only when it could stand in for it (the same site text). The page's `pattern` never goes to the phone (the
+  receiver checks it at the fill).
 - **Move to 1Password**: a login page's action and, with logins, the screen's **Move to 1Password…**; the iPhone app
   runs them (one Face ID, the system's export sheet). The module answers the hub's new `POST /hub/v1/tab/export` with
   the list of logins or their bundles; an app or the web that runs no exports gets "Moving logins to 1Password works
@@ -27,9 +31,13 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
 - **The receiver API**: a sign-up's `key_needed` carries `mode`, `site` and `login`; its `key` echoes `mode` and
   carries the field's `rules`; a sign-up may `report` its pre-check's refusal while still in `keying`. The envelope's
   context carries `"mode":"signup"`; a login's is unchanged.
-- **`vaultd`**: runs the pre-check (only for a target the agent bound with `vault_target`, at most 8 s), publishes the
-  sign-up's key with the rules or reports the refusal, and passes the envelope's mode to the fill (the Paseo backend's
-  sign-up mode: the form of the agent's own tab, THREATS 4.20).
+- **`vaultd`**: runs the pre-check (only for a target the agent bound with `vault_target`, at most 8 s, two at once),
+  publishes the sign-up's key with the rules or reports the refusal, and passes the envelope's mode to the fill (the
+  Paseo backend's sign-up mode: the form of the agent's own tab, THREATS 4.20). It fills in sign-up mode only an
+  envelope the phone marked as a mint's, opened with the key of that sign-up and target: a stored login never reaches
+  the agent's tab (`envelope_invalid`, detail `mode` or `target`). A login refuses a form the sign-up rule takes on
+  positive evidence (a one-field registration form), and the paste's clipboard data goes through the checked
+  builtins.
 
 ## [1.3.1] - 2026-12-24
 

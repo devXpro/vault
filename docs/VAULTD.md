@@ -176,9 +176,12 @@ field when it is empty and the password into the new-password field and its repe
 fields are gone) or `signup_unclear` (still there, or it could not tell); the tab is emptied and stays the agent's.
 Refusals: `no_signup_form` (no sign-up form: a `current-password` field, three password fields, a filled password
 field, a login form…), `login_mismatch`, `password_rules`. Before the key of a sign-up request is published, the
-backend's `Precheck` (at most 5 s, no value in the page) runs the same rule on the agent's tab and reads the password
-rules for the phone's generator. PROTOCOL.md §9.6 "Sign-up mode" has every step, THREATS.md 4.20 what filling in the
-agent's tab gives up.
+backend's `Precheck` (at most 5 s, no value in the page; at most two at once) runs the same rule on the agent's tab
+and reads the password rules for the phone's generator. `vaultd` fills in sign-up mode only an envelope the phone
+marked as a mint's (`confirm.Envelope.Mint`), opened with the key of that sign-up and target; anything else is
+`envelope_invalid` (detail `mode` or `target`), so a stored login never reaches the agent's tab. A login, for its part,
+refuses a form the sign-up rule takes on positive evidence (`no_login_form`, detail `signup`). PROTOCOL.md §9.5 and
+§9.6 "Sign-up mode" have every step, THREATS.md 4.4 and 4.20 what filling in the agent's tab gives up.
 
 **Paseo 0.22 and its owner socket (v1.2.1).** Paseo 0.22 serves its agent endpoint at `/_internal/mcp/agents` and
 takes a caller that names an agent with `?callerAgentId=` only with that agent's capability token, the daemon password,
