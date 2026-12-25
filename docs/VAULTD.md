@@ -169,6 +169,17 @@ field kept in the DOM) is not visible, for the fill and the watch alike; a butto
 Passkey") never counts as the form's only button, and the opener never clicks an element holding an iframe. A login
 form in a cross-origin frame is still out of reach: `no_login_form`.
 
+**Sign-ups (v1.4).** A fill whose envelope says `mode` `signup` fills the sign-up form **in the agent's own tab**
+(no tab of `vaultd`'s, no login opener, no hand-over): `arm.js` in sign-up mode puts the login into the form's login
+field when it is empty and the password into the new-password field and its repeat, after checking it against their
+`minlength`, `maxlength` and `pattern`, and sends the form at once; the watch then says `signed_up` (the password
+fields are gone) or `signup_unclear` (still there, or it could not tell); the tab is emptied and stays the agent's.
+Refusals: `no_signup_form` (no sign-up form: a `current-password` field, three password fields, a filled password
+field, a login form…), `login_mismatch`, `password_rules`. Before the key of a sign-up request is published, the
+backend's `Precheck` (at most 5 s, no value in the page) runs the same rule on the agent's tab and reads the password
+rules for the phone's generator. PROTOCOL.md §9.6 "Sign-up mode" has every step, THREATS.md 4.20 what filling in the
+agent's tab gives up.
+
 **Paseo 0.22 and its owner socket (v1.2.1).** Paseo 0.22 serves its agent endpoint at `/_internal/mcp/agents` and
 takes a caller that names an agent with `?callerAgentId=` only with that agent's capability token, the daemon password,
 or on the daemon's **owner socket** without an Authorization header; the old `/mcp/agents` answers `404`. `vaultd`
@@ -226,6 +237,13 @@ attempt per fill at most, none in round 2, nothing uploaded when no login field 
 text box shows.
 `TestNoLeak` runs whole logins with a marker password and looks for it in the logs, every body sent to vault, every
 Paseo tool argument, the status and every file left behind.
+Sign-ups (v1.4): `signup_test.go` runs the backend in sign-up mode against the fake with `Signup` (the agent's tab is
+the page): the watch's table, the refusals of the arm and of the slot, "sent or not" after the upload, the tab
+backstops, the pre-check (its two calls, the login's hash instead of the login, the rules' sanitising, its 5 s bound);
+`make pagetest` runs `arm.js` in sign-up mode on fake sign-up pages (one page with a repeat and terms, e-mail first,
+password only, a formless React-style form, a frame, a login form beside a sign-up form, password changes, `maxlength`,
+`minlength` and `pattern`, an error after sending, a login form in sign-up mode and a sign-up form in login mode, value
+hooks), plus a control test that shows the residual of THREATS 4.20.
 `calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's
 `Retry-After` holds the calls (before the fix the same login got four 429s while vault repeated the envelope), and
 three logins one right after the other with the default limits (each within 3 s of the approval, each key within

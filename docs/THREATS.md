@@ -99,7 +99,8 @@ read files in its workspace.
   it; after every other outcome it closes its own tab and leaves the agent's (§9.6). A tab created by automation has no `opener`, and no window of the agent's pages
   holds a reference to it, so a script the agent planted earlier (a listener, a wrapped value setter, a popup watching
   `window.opener`, SR2 C1) cannot reach the fill. Earlier versions reloaded the agent's own tab instead; that does
-  **not** drop such traps (a same-origin popup keeps `opener` across the reload).
+  **not** drop such traps (a same-origin popup keeps `opener` across the reload). A sign-up (v1.4) is the one
+  exception: it fills in the agent's own tab, with the residual 4.20 states.
 - **Where the form goes.** Before it sends, and again in a `submit` listener on the window that runs after the page's
   own handlers, the page function checks the form's destination (the submitter's `formaction`, else the form's
   `action`, read through the prototypes' getters so that a field named `action` cannot stand in) and refuses
@@ -669,6 +670,54 @@ as the person. Decision for the owner (SR2 H2): limit logins to agents without c
 `vault_target` for agents with shell tools, and `vaultd` would keep an allow-list), or keep them for every agent with
 this residual stated, as now.
 
+### 4.20 Sign-ups fill in the agent's own tab (v1.4)
+
+A sign-up (`vault_signup`, envelope `mode` `signup`, PROTOCOL §9.6 "Sign-up mode") is filled in **the agent's own
+tab**, not in a tab of `vaultd`'s: a sign-up is often several steps the agent has half filled (names, consents, an
+e-mail step), and a fresh tab would lose them. That gives up the protections that came from `vaultd`'s own tab (4.2):
+no window of the agent's pages holding a reference to the fill's tab, no script of the agent's having run in it, the
+fill's tab never being the agent's. In the agent's tab the agent has run whatever it liked with `browser_evaluate`
+before it called `vault_signup`.
+
+**Residual: an agent that planted a listener in its own tab before the call can read the new password.** An `input`
+or `paste` listener on the document, a wrapped value setter of a field, a `MutationObserver`, a popup or frame that
+watches `window.opener`, a poll of the field's value: the page function fills the field through the native setter
+and fires the paste and input events a real paste fires, and any of these sees the value (`pagetest`'s control test
+"THREATS 4.20" shows the listener case). A page-injected agent (4.1) or a program of the user's driving that agent's
+tab (4.19) can arrange it. What still holds:
+
+- **The value-path builtins check** (4.2 "Page builtins") is unchanged: a hook on a builtin the key, the drop file or
+  the value passes through (`crypto.subtle`, `JSON.parse`, `TextDecoder`, the value setter and getter, `Promise`,
+  `dispatchEvent`…, and in sign-up mode `RegExp` and `RegExp.prototype.exec`, which the pattern check runs the value
+  through) is refused (`backend_unavailable`, `page_builtins`), judged by a fresh `about:blank` realm's `toString`,
+  at the arm and again before the values pass an `await`. The pre-check runs the same check before the phone rings.
+  As in 4.2 it is a speed bump against a page that knows this code, not a barrier; and it says nothing about
+  listeners, which are not builtins.
+- The login and the password never travel in a tool argument: the drop file and its key in the function text, as for
+  logins; the pre-check carries a 32-bit hash of the login, not the login.
+- **The form is sent at once**, in the same task as the fill (after the short pause of a person's paste), and every
+  field the fill touched and every password field of the tab is emptied afterwards (`clear.js`); a classic POST
+  empties the filled fields right after the click and again when the document is left (`pagehide`). The password is
+  in the agent's page for about a second when the form goes away, and up to the end of the watch (at most 15 s) when
+  the site keeps it on the page (an error, "e-mail taken"): an agent polling its tab during that window reads it
+  directly, as in 4.2's timing note.
+- The tab stays the agent's, emptied. When it could not be emptied, or its URL carries the password (a page script
+  sent the form by GET), it is closed.
+- The sign-up mode fills only a sign-up form (the sign-up rule): never a form with a `current-password` field, three
+  or more password fields, a password field already filled, a form posting to another origin, or one whose submit
+  controls all read as a log-in; never the login field when it holds another login (`login_mismatch`).
+
+Accepted: the password is a fresh, random one of a **new** account, made by the phone for this sign-up only; it opens
+nothing else, and the person approved the sign-up on the phone. If in doubt, change it through Vault (the phone makes
+a new one). A login (mode absent) still fills only in `vaultd`'s own tab (4.2) and never fills a sign-up form; a
+sign-up never fills a login form.
+
+Two smaller residuals: the outcome is judged from outside (password fields gone: `signed_up`; still there:
+`signup_unclear`), so a site that shows its login page right after a successful sign-up reads as `signup_unclear`
+(the record is kept either way); and once the values reached the page a sign-up never ends with a "nothing sent"
+outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
+record (`signup_unclear`) rather than lose a password the site may hold.
+
 ## 5. Not covered (accepted)
 
 - A compromised browser, Paseo daemon, Mac session or server at the moment of a fill: that site's login and session.
@@ -682,6 +731,8 @@ this residual stated, as now.
   then log that Mac's agents into accounts it controls without a prompt on the phone; no value of the person's, and
   the real phone is refused, visibly.
 - After a login is handed over, what the site keeps in page memory (4.2, §1).
+- A sign-up's new password, to an agent that planted a listener in its own tab before it called `vault_signup`: the
+  fill happens in that tab (4.20).
 - A copy of the browser module's sealed receiver, made from its volume and KEK (by the hub's deployer, the server's
   root, or from a backup that holds the volume and the deployer's secrets): the login and password of every login the
   person approves to that receiver while the copy runs, not only the module's sealed data; the tripwire catches it
