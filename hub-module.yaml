@@ -24,9 +24,15 @@ tools:
       Asks your iPhone to approve a login, then your receiver fills the site's form. The assistant never sees the
       login or the password, and logs out when done.
     access: write
+  - name: vault_signup
+    title: Sign up on a receiver
+    description: >-
+      Asks your iPhone to create a login for a new account: the iPhone makes the password and your receiver fills the
+      sign-up form. The assistant never sees the password.
+    access: write
   - name: vault_wait
     title: Wait for a login
-    description: Waits for the outcome of a login request.
+    description: Waits for the outcome of a login or sign-up request.
     access: read
   - name: vault_reveal
     title: Show a login on the phone
@@ -35,8 +41,8 @@ tools:
 storage:
   database: mongo
 person_delete: true
-# alert: a pick ("which login?") and a revoked receiver; confirm: every login, show, pairing and re-pair, approved with
-# Face ID.
+# alert: a pick ("which login?"), a revoked receiver and a sign-up no iPhone can make; confirm: every login, sign-up,
+# show, pairing and re-pair, approved with Face ID.
 notify: [alert, confirm]
 tab:
   title:
@@ -355,6 +361,15 @@ forms:
         required: true
         scan: qr
         pins: receiver
+# The logins' bundles as a credential an app outside the hub takes: the iPhone app moves them to 1Password (the
+# login page's and the screen's "Move to 1Password" actions, docs/PROTOCOL.md §5).
+exports:
+  login:
+    kind: password
+    forms: [add, edit]
+    url: site
+    username: login
+    password: password
 limits:
   memory: 256m
   cpus: 0.5
