@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [1.4.0] - unreleased
+
+Needs Family Hub v1.20.0: the manifest declares `usage`, which an older hub refuses. The module changes; the Paseo
+plugin and `vaultd` do not, so updating the plugin is optional. No MCP tool is added or removed, so updating keeps
+every connection.
+
+- **Usage for the hub's Resources page.** `usage: true` and `GET /hub/v1/usage` (scope `usage`): the bytes the module
+  keeps for each account (its people's documents, its data key and its bound pairings, as stored) and for no one
+  (pairings not bound yet). Sizes only, never content; a scan answers for 5 minutes.
+- **Paseo plugin 1.4.0:** the version only; no change of its own.
+
 ## [1.3.1] - 2026-12-24
 
 The module changes; the Paseo plugin and `vaultd` do not, so updating the plugin is optional (an update rebuilds

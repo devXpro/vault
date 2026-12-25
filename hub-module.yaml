@@ -6,7 +6,7 @@ id: vault
 name: Vault
 description: >-
   Lets your assistants log in to websites after you approve on your iPhone. They never see the login or the password.
-version: "1.3.1"
+version: "1.4.0"
 http:
   port: 8080
   health: /healthz
@@ -35,6 +35,8 @@ tools:
 storage:
   database: mongo
 person_delete: true
+# The hub asks GET /hub/v1/usage for the bytes kept per account (sizes only, never content).
+usage: true
 # alert: a pick ("which login?") and a revoked receiver; confirm: every login, show, pairing and re-pair, approved with
 # Face ID.
 notify: [alert, confirm]
