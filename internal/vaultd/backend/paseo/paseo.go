@@ -9,6 +9,9 @@
 // every field it filled. After a login that went on (done, needs_code, login_sent) the tab is handed to the agent and
 // the agent's login tab is closed, so that a site which keeps its session in one tab is not reloaded away from it;
 // after every other outcome vaultd's tab is closed.
+//
+// A sign-up (FillRequest.Mode "signup", signup.go) is the exception: it fills the sign-up form in the agent's own tab,
+// which stays the agent's (docs/THREATS.md 4.20).
 package paseo
 
 import (
@@ -73,8 +76,9 @@ var (
 // passed as w in the CFG of open.js and arm.js. Read once; they marshal back to the same JSON object.
 var words = mustWords(wordsJSON)
 
-// wordKeys are the lists open.js and arm.js read.
-var wordKeys = []string{"triggerText", "triggerAttr", "stop", "loginField", "searchField"}
+// wordKeys are the lists open.js and arm.js read (the last seven only arm.js, in sign-up mode).
+var wordKeys = []string{"triggerText", "triggerAttr", "stop", "loginField", "searchField",
+	"signup", "signupPath", "signupStop", "currentPassword", "changePassword", "mailField", "userField"}
 
 // mustWords reads the embedded word lists: a JSON object of strings with every list of wordKeys non-empty.
 func mustWords(data []byte) map[string]string {
@@ -166,11 +170,15 @@ func result(o backend.Outcome, detail string) backend.FillResult {
 	return backend.FillResult{Outcome: o, Detail: detail}
 }
 
-// Fill fills and sends the login form in a tab of its own for the target's agent (§9.6 steps 1-10).
+// Fill fills and sends the login form in a tab of its own for the target's agent (§9.6 steps 1-10), or, in sign-up
+// mode, the sign-up form in the agent's own tab (§9.6 "Sign-up mode").
 func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.FillResult {
 	m := targetRe.FindStringSubmatch(req.Target)
 	if m == nil {
 		return result(backend.TargetGone, "bad_target")
+	}
+	if req.Mode != backend.ModeLogin && req.Mode != backend.ModeSignup {
+		return result(backend.EnvelopeInvalid, "mode")
 	}
 	if len(req.Origins) == 0 || len(req.Fields.Password) == 0 {
 		return result(backend.EnvelopeInvalid, "values")
@@ -189,21 +197,46 @@ func (b *Backend) Fill(ctx context.Context, req backend.FillRequest) backend.Fil
 		return result(backend.BackendUnavailable, DetailSocket)
 	}
 	c := &mcpClient{http: b.http, agent: m[1], seq: &b.seq}
-	f := &fill{b: b, c: c, agentTab: m[2],
+	f := &fill{b: b, c: c, agentTab: m[2], signup: req.Mode == backend.ModeSignup,
 		origins: req.Origins, fields: req.Fields, loginURL: req.URL, mark: "data-vd-" + randHex(6), deadline: deadline}
-	res := f.run(ctx)
+	var res backend.FillResult
+	if f.signup {
+		res = f.runSignup(ctx)
+	} else {
+		res = f.run(ctx)
+	}
 	switch {
-	case c.refused && !f.touched && !handsOver(res.Outcome):
+	case c.refused && !f.touched && !f.stands(res.Outcome):
 		// Paseo refused a call before any value could reach the page: whatever came of it, the cause is the access.
 		// (A refused call after that ends as its step makes it: paseo_auth where Paseo's failure is
 		// backend_unavailable, a timeout where a value may have gone out.)
 		res = result(backend.BackendUnavailable, DetailAuth)
-	case ctx.Err() != nil && !handsOver(res.Outcome):
+	case f.signup && f.touched && !f.stands(res.Outcome) && !nothingSent(res):
+		// The values reached the page and nothing says the sign-up form stayed unsent: the site may hold the password,
+		// so the record must stay (signup_unclear), never a "nothing sent" outcome.
+		if ctx.Err() != nil {
+			res.Detail = "deadline"
+		}
+		res.Outcome = backend.SignupUnclear
+	case ctx.Err() != nil && !f.stands(res.Outcome):
 		res = result(backend.Timeout, "deadline")
 	}
-	f.finish(ctx, &res)
+	if f.signup {
+		f.finishSignup(ctx, &res)
+	} else {
+		f.finish(ctx, &res)
+	}
 	b.log.Debug("paseo fill ended", "outcome", string(res.Outcome), "detail", res.Detail)
 	return res
+}
+
+// stands tells the outcomes a deadline that passed afterwards does not change: those after which the site's session
+// goes on (a login), or after which the sign-up form went out.
+func (f *fill) stands(o backend.Outcome) bool {
+	if f.signup {
+		return o == backend.SignedUp || o == backend.SignupUnclear
+	}
+	return handsOver(o)
 }
 
 // handsOver tells the outcomes after which the site's session goes on in vaultd's tab: it is handed to the agent.
@@ -361,6 +394,9 @@ type fill struct {
 	cwd      string
 	touched  bool      // a value may have reached the page
 	deadline time.Time // the fill's end: a watch stops watchReserve before it
+	// signup: a sign-up (§9.6 "Sign-up mode"): the fill works in the agent's own tab (tab is agentTab) and never
+	// hands a tab over; armed: arm.js armed that tab (its pristine frame may still be in the page).
+	signup, armed bool
 }
 
 // fail maps a tool call's error to an outcome.
@@ -392,37 +428,47 @@ type snapshot struct {
 	Snapshot string `json:"snapshot"`
 }
 
-func (f *fill) run(ctx context.Context) backend.FillResult {
-	// 1. Resolve: the tab is the agent's, on an allowed origin; the workspace comes from Paseo, never from vault.
+// resolve is step 1: the target's tab is the agent's, in the workspace Paseo reports for it, on an allowed origin;
+// the workspace directory comes from Paseo, never from vault (it sets f.cwd). It returns the agent's tab and the
+// workspace's id.
+func (f *fill) resolve(ctx context.Context) (t *tab, workspace string, res backend.FillResult, ok bool) {
 	tr, err := f.c.call(ctx, "browser_list_tabs", map[string]any{})
 	if err != nil {
 		if ce := (*callError)(nil); errors.As(err, &ce) && ce.code == "text_error" {
-			return result(backend.TargetGone, "list_tabs") // Paseo knows no such agent: it was closed or archived
+			return nil, "", result(backend.TargetGone, "list_tabs"), false // Paseo knows no such agent: closed or archived
 		}
-		return fail(err, "list_tabs")
+		return nil, "", fail(err, "list_tabs"), false
 	}
 	var lt struct {
 		Tabs []tab `json:"tabs"`
 	}
 	if json.Unmarshal(tr.Result, &lt) != nil {
-		return result(backend.BackendUnavailable, "list_tabs")
+		return nil, "", result(backend.BackendUnavailable, "list_tabs"), false
 	}
-	var t *tab
 	for i := range lt.Tabs {
 		if lt.Tabs[i].BrowserID == f.agentTab {
 			t = &lt.Tabs[i]
 		}
 	}
 	if t == nil || t.WorkspaceID != "" && tr.Context.WorkspaceID != "" && t.WorkspaceID != tr.Context.WorkspaceID {
-		return result(backend.TargetGone, "no_tab")
+		return nil, "", result(backend.TargetGone, "no_tab"), false
 	}
 	if !origin.Allowed(t.URL, f.origins) {
-		return result(backend.WrongSite, "tab_origin")
+		return nil, "", result(backend.WrongSite, "tab_origin"), false
 	}
 	if err := checkWorkspace(tr.Context.Cwd); err != nil {
-		return result(backend.BackendUnavailable, "workspace")
+		return nil, "", result(backend.BackendUnavailable, "workspace"), false
 	}
 	f.cwd = tr.Context.Cwd
+	return t, tr.Context.WorkspaceID, backend.FillResult{}, true
+}
+
+func (f *fill) run(ctx context.Context) backend.FillResult {
+	// 1. Resolve: the tab is the agent's, on an allowed origin; the workspace comes from Paseo, never from vault.
+	t, workspace, r, ok := f.resolve(ctx)
+	if !ok {
+		return r
+	}
 
 	// 2. vaultd's own tab, at the record's login page (else the agent tab's page): no script of the agent's pages
 	// ever ran in it, and none of them holds a reference to it.
@@ -430,7 +476,7 @@ func (f *fill) run(ctx context.Context) backend.FillResult {
 	if pageURL == "" {
 		pageURL = t.URL
 	}
-	if r, ok := f.open(ctx, pageURL, tr.Context.WorkspaceID); !ok {
+	if r, ok := f.open(ctx, pageURL, workspace); !ok {
 		return r
 	}
 	if r, ok := f.waitPage(ctx); !ok {
@@ -844,7 +890,7 @@ func (f *fill) watch(ctx context.Context, afterPassword bool) (res backend.FillR
 			}
 			last = &r
 			if r.Rs && same >= 2 {
-				if res, next, ok := decide(r, afterPassword, same, true); ok {
+				if res, next, ok := f.decide(r, afterPassword, same, true); ok {
 					return res, next
 				}
 			}
@@ -855,10 +901,22 @@ func (f *fill) watch(ctx context.Context, afterPassword bool) (res backend.FillR
 		}
 	}
 	if last == nil {
+		if f.signup {
+			return result(backend.SignupUnclear, "watch"), false // the form went out: the record must stay
+		}
 		return result(backend.Timeout, "watch"), false
 	}
-	res, next, _ = decide(*last, afterPassword, same, false)
+	res, next, _ = f.decide(*last, afterPassword, same, false)
 	return res, next
+}
+
+// decide is decideSignup for a sign-up, else decide.
+func (f *fill) decide(r reading, afterPassword bool, same int, early bool) (res backend.FillResult, next, ok bool) {
+	if f.signup {
+		res, ok = decideSignup(r, same, early)
+		return res, false, ok
+	}
+	return decide(r, afterPassword, same, early)
 }
 
 // sameDocDone is how many equal readings (5 s) a password round needs to end done early when the page asks for
