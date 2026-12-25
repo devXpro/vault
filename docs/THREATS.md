@@ -859,13 +859,13 @@ it is on the record's own origin, so nothing leaves the site. The reverse stays 
 mark is `new-password`, with a neutral heading and button and no forgotten-password link, has the shape of a
 one-field registration form and is refused (`no_login_form`, `signup`), nothing filled.
 
-Smaller residuals: the outcome is judged from outside (password fields gone, or only the site's login form asking
-for one: `signed_up`; the sign-up's fields still there, a further sign-up step, or a challenge on the page:
-`signup_unclear`). Since v1.4 (EF2) a site that shows its login page right after the sign-up ("confirm your e-mail,
-then log in": `signed_up`, detail `login_page`) is taken as having made the account; a site that answers a refused
-sign-up with its login page alone ("that e-mail is registered, log in") reads the same, and `signed_up` replaces the
-unconfirmed records of the same site and login (§7.4), so a password of an earlier attempt that the site did take is
-deleted with them; a site that shows the sign-up form again, or the login form beside it, stays `signup_unclear`. A
+Smaller residuals: the outcome is judged from outside (password fields gone: `signed_up`; the sign-up's fields
+still there, the site's login page, a further sign-up step, or a challenge on the page: `signup_unclear`). A site that
+shows its login page right after the sign-up cannot be told from outside whether it made the account ("confirm your
+e-mail, then log in") or refused it ("that e-mail is registered, log in"), so it reads `signup_unclear`, detail
+`login_page` (v1.4, EF2), never `signed_up`: `signed_up` replaces the unconfirmed records of the same site and login
+(PROTOCOL §7.4) and could drop the one password an earlier attempt got the site to take. Both records stay marked
+until a login with one of them reads `done`; the cost is a record that stays unconfirmed after a sign-up that worked. A
 step after the password step is told by its words (a sign-up heading or control beside a username or a select): a
 welcome page that reads as a sign-up and asks for a name reads `signup_unclear` (`next_step`, the record kept), one
 whose further step reads as nothing stays `signed_up`. A challenge the probe does not know (a site's own picture

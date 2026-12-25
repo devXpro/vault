@@ -3065,7 +3065,7 @@ async function probeSignupUntil(p, mark, ok, ms = 5000) {
   return last;
 }
 
-test('EF2 F10: a sign-up the site answers with its login page ("confirm your e-mail first") reads li (signed_up/login_page); the sign-up form again, or beside a login form, does not (asked_again)', async () => {
+test('EF2 F10: a sign-up the site answers with its login page ("confirm your e-mail first") reads li (signup_unclear/login_page, never signed_up); the sign-up form again, or beside a login form, does not (asked_again)', async () => {
   const SU = { ...NOTHING_ASKED, li: false, nx: false };
   for (const [q, li] of [['', true], ['?again=1', false], ['?both=1', false]]) {
     const own = await tab('/su/verify' + q);

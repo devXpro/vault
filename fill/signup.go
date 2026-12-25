@@ -188,11 +188,11 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 }
 
 // decideSignup maps a reading after a sign-up's round to its end (as decide does for a password round); ok false:
-// keep watching. The password fields gone (another origin, a code step, nothing asked) or only the site's login form
-// asking for one (EF2: its login page after the sign-up, detail login_page) is signed_up; a field the fill touched
-// marked invalid, a password field of the sign-up still shown, a further sign-up step (EF2: detail next_step), a
-// challenge (v1.4: the site wants a person before it takes the sign-up; detail captcha), or a page that never settled
-// is signup_unclear. It never ends a sign-up with a login's outcome.
+// keep watching. The password fields gone (another origin, a code step, nothing asked) is signed_up; a field the fill
+// touched marked invalid, a password field still shown, only the site's login form asking for one (EF2: its login
+// page, detail login_page), a further sign-up step (EF2: detail next_step), a challenge (v1.4: the site wants a person
+// before it takes the sign-up; detail captcha), or a page that never settled is signup_unclear. It never ends a
+// sign-up with a login's outcome.
 func decideSignup(r reading, same int, early bool) (Result, bool) {
 	// unclear is signup_unclear with detail d, or captcha when a challenge shows.
 	unclear := func(d string) (Result, bool) {
@@ -206,12 +206,14 @@ func decideSignup(r reading, same int, early bool) (Result, bool) {
 		return result(SignedUp, "left_origin"), true
 	case r.Err:
 		return result(SignupUnclear, "field_error"), true
-	case r.Pw && r.Li && !r.Cap:
-		// The site's login form asks for the password, not the sign-up form the fill sent: the site took the sign-up and
-		// shows its login page ("confirm your e-mail, then log in").
-		return result(SignedUp, "login_page"), true
+	case r.Pw && r.Li:
+		// The site's login form asks for the password, not the sign-up form the fill sent: "confirm your e-mail, then
+		// log in" after a sign-up it took, or "that e-mail is registered, log in" after one it refused. Never
+		// signed_up, which would replace the unconfirmed records of the same site and login (one of them may hold the
+		// password the site took).
+		return unclear("login_page")
 	case r.Pw && !r.Kept && early:
-		// A new page asks for a password: the form again with an error, or the site's login page. It cannot tell.
+		// A new page asks for a password: the sign-up form again (with an error).
 		return unclear("asked_again")
 	case r.Pw && early:
 		return Result{}, false // the filled form is still shown: the site may be at work

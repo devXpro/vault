@@ -139,12 +139,12 @@ func TestSignupWatch(t *testing.T) {
 			paseotest.After{}, backend.SignupUnclear, "captcha"},
 		{"a field marked invalid beside a challenge", []paseotest.Reading{r("pw", "kept", "err", "cap")},
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
-		// EF2 (the bench's F10, F11): the site's login page after the sign-up is signed_up; a further sign-up step is
-		// not.
-		{"the site's login page", []paseotest.Reading{r("pw", "mv", "li")}, paseotest.After{}, backend.SignedUp,
+		// EF2 (the bench's F10, F11): the site's login page after the sign-up, and a further sign-up step, are never
+		// signed_up.
+		{"the site's login page", []paseotest.Reading{r("pw", "mv", "li")}, paseotest.After{}, backend.SignupUnclear,
 			"login_page"},
 		{"the login view in the same document", []paseotest.Reading{r("pw", "kept", "li")}, paseotest.After{},
-			backend.SignedUp, "login_page"},
+			backend.SignupUnclear, "login_page"},
 		{"the login page behind a challenge", []paseotest.Reading{r("pw", "mv", "li", "cap")}, paseotest.After{},
 			backend.SignupUnclear, "captcha"},
 		{"a field marked invalid beside a login form", []paseotest.Reading{r("pw", "kept", "err", "li")},
