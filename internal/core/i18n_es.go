@@ -144,4 +144,21 @@ var textsES = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "¿Crear un acceso en %s?",
+	"badge.new":              "nuevo",
+	"badge.unconfirmed":      "sin confirmar",
+	"fact.created":           "Creado",
+	"fact.created_value":     "%s a través de %s · %s",
+	"page.signup_unclear":    "La caja fuerte no pudo saber si %s creó la cuenta: el formulario de registro seguía en la página tras enviarlo. Inicia sesión para comprobarlo; si la cuenta no existe, elimina este acceso.",
+	"status.signed_up":       "registrado",
+	"status.signup_unclear":  "registro sin confirmar",
+	"status.no_signup_form":  "sin formulario de registro",
+	"status.login_mismatch":  "otro usuario en el formulario",
+	"status.password_rules":  "contraseña fuera de las reglas",
+	"act.export":             "Mover a 1Password",
+	"act.export_all":         "Mover a 1Password…",
+	"export.note":            "Desde la caja fuerte de Family Hub",
+	"ref.export_app":         "Mover accesos a 1Password funciona en la app Family Hub en un iPhone con iOS 26. Actualiza la app allí.",
+	"alert.no_device_signup": "Ninguno de tus iPhone puede crear accesos. Actualiza la app Family Hub y vuelve a pedirlo.",
 }

@@ -28,8 +28,19 @@ const (
 		" the receiver and the target it returns, within 30 minutes). The" +
 		" owner approves on the iPhone with Face ID, then the receiver fills and sends the site's login form; you" +
 		" never see the login or the password. Show the owner the code from the answer, then call vault_wait." + rules
-	descWait = "Waits for the outcome of a login request (vault_login), up to wait seconds (default 50), and says what" +
-		" to do next." + rules
+	descSignup = "Creates a login for a new account on a website: the owner approves on the iPhone with Face ID, the" +
+		" iPhone makes a strong password and saves the login in the owner's Vault, and the receiver fills it into the" +
+		" sign-up form in your own tab and sends the form. You never see the password. Before you call it: open the" +
+		" site's sign-up page in your tab and fill in every other field yourself (name, the e-mail or username you pass" +
+		" as login, terms, consents, a captcha you can solve; hand one you cannot to the owner with browser_handoff)," +
+		" until the page asks for the new password. Then call vault_signup on that page with site (the sign-up page's" +
+		" address), login, the receiver and the target of your tab (for Paseo: call the Paseo tool vault_target with" +
+		" your browserId and pass its target; for the browser module: call browser_login on the sign-up page and pass" +
+		" the receiver and target it returns, within 30 minutes). Never type, invent or paste a password on a sign-up" +
+		" page, and do not press the sign-up button: the receiver sends the form. Show the owner the code from the" +
+		" answer, then call vault_wait. For an account that already exists use vault_login." + rules
+	descWait = "Waits for the outcome of a login or sign-up request (vault_login, vault_signup), up to wait seconds" +
+		" (default 50), and says what to do next." + rules
 	descReveal = "Shows a login on the owner's iPhone only, after Face ID, for 30 seconds. You never see it." + rules
 )
 
@@ -44,8 +55,22 @@ type loginIn struct {
 	Target   string `json:"target,omitempty" jsonschema:"your browser tab for the receiver: for Paseo the target vault_target(browserId) gives, e.g. paseo:<agent id>/<browser id>; for the browser module the target browser_login gives, e.g. browser:<session>/<tab>"`
 }
 
+type signupIn struct {
+	Site     string       `json:"site,omitempty" jsonschema:"the address of the sign-up page, e.g. https://example.com/register"`
+	Login    string       `json:"login,omitempty" jsonschema:"the e-mail or username of the new account, as typed or to be typed in the form"`
+	Receiver string       `json:"receiver,omitempty" jsonschema:"the receiver's name, from vault_aliases or browser_login"`
+	Target   string       `json:"target,omitempty" jsonschema:"your browser tab for the receiver: for Paseo the target vault_target(browserId) gives, e.g. paseo:<agent id>/<browser id>; for the browser module the target browser_login gives, e.g. browser:<session>/<tab>"`
+	Alias    string       `json:"alias,omitempty" jsonschema:"a short name for the new login (default: the site's domain)"`
+	Rules    *signupRules `json:"rules,omitempty" jsonschema:"optional password rules: length 8 to 64 (default 20), symbols none, basic (dashes, default) or extended"`
+}
+
+type signupRules struct {
+	Length  *int   `json:"length,omitempty" jsonschema:"the password's length, 8 to 64 (default 20)"`
+	Symbols string `json:"symbols,omitempty" jsonschema:"none, basic (dashes, default) or extended"`
+}
+
 type waitIn struct {
-	RequestID string `json:"request_id,omitempty" jsonschema:"the request_id vault_login answered"`
+	RequestID string `json:"request_id,omitempty" jsonschema:"the request_id vault_login or vault_signup answered"`
 	Wait      *int   `json:"wait,omitempty" jsonschema:"seconds to wait for a change, 0 to 55 (default 50)"`
 }
 
@@ -71,6 +96,16 @@ func (s *server) mcpServer() *mcp.Server {
 		Description: descLogin}, func(ctx context.Context, _ *mcp.CallToolRequest, in loginIn) (*mcp.CallToolResult, any, error) {
 		return s.tool(ctx, func(c core.Caller) (core.ToolResult, error) {
 			return s.svc.Login(ctx, c, core.LoginIn{Alias: in.Alias, Site: in.Site, Receiver: in.Receiver, Target: in.Target})
+		})
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: "vault_signup", Title: "Sign up on a receiver", Annotations: rw(),
+		Description: descSignup}, func(ctx context.Context, _ *mcp.CallToolRequest, in signupIn) (*mcp.CallToolResult, any, error) {
+		return s.tool(ctx, func(c core.Caller) (core.ToolResult, error) {
+			su := core.SignupIn{Site: in.Site, Login: in.Login, Receiver: in.Receiver, Target: in.Target, Alias: in.Alias}
+			if in.Rules != nil {
+				su.Length, su.Symbols = in.Rules.Length, in.Rules.Symbols
+			}
+			return s.svc.Signup(ctx, c, su)
 		})
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: "vault_wait", Title: "Wait for a login", Annotations: ro(),

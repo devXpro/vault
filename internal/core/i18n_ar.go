@@ -144,4 +144,21 @@ var textsAR = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "إنشاء بيانات دخول على %s؟",
+	"badge.new":              "جديد",
+	"badge.unconfirmed":      "غير مؤكَّد",
+	"fact.created":           "أُنشئ",
+	"fact.created_value":     "%s عبر %s · %s",
+	"page.signup_unclear":    "لم تتمكن الخزنة من معرفة ما إذا كان %s قد أنشأ الحساب: بقي نموذج التسجيل على الصفحة بعد الإرسال. سجّل الدخول للتحقق؛ وإن لم يكن الحساب موجودًا فاحذف بيانات الدخول هذه.",
+	"status.signed_up":       "تم التسجيل",
+	"status.signup_unclear":  "التسجيل غير مؤكَّد",
+	"status.no_signup_form":  "لا نموذج تسجيل",
+	"status.login_mismatch":  "بيانات دخول أخرى في النموذج",
+	"status.password_rules":  "قواعد كلمة المرور غير مستوفاة",
+	"act.export":             "نقل إلى 1Password",
+	"act.export_all":         "نقل إلى 1Password…",
+	"export.note":            "من خزنة Family Hub",
+	"ref.export_app":         "نقل بيانات الدخول إلى 1Password يعمل في تطبيق Family Hub على iPhone بنظام iOS 26. حدّث التطبيق هناك.",
+	"alert.no_device_signup": "لا يمكن لأي iPhone لديك إنشاء بيانات دخول. حدّث تطبيق Family Hub ثم اطلب مجددًا.",
 }

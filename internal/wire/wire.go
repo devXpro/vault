@@ -12,6 +12,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/devXpro/family-hub/pkg/contract/confirm"
 )
@@ -95,6 +96,17 @@ const (
 	OutcomePasswordRules = "password_rules"
 )
 
+// ModeSignup is the mode of a sign-up request (v1.4, §8.5, §8.6): key_needed carries it, and a receiver that pre-checked
+// the sign-up's tab echoes it in its key. A login has no mode.
+const ModeSignup = "signup"
+
+// Limits of Rules (§8.6): the lengths are the field's attributes as numbers, the texts at most MaxRuleText bytes of
+// valid UTF-8.
+const (
+	MaxRuleLength = 4096
+	MaxRuleText   = 512
+)
+
 // Limits.
 const (
 	MaxPayload = 4096 // bytes of a payload's JSON
@@ -173,6 +185,12 @@ type Event struct {
 	Envelope string `json:"envelope,omitempty"`
 	// Target is the request's target in key_needed (the receiver may name it on the confirmation: Key.Label).
 	Target string `json:"target,omitempty"`
+	// Mode, Site and Login (v1.4) are set in the key_needed of a sign-up only: ModeSignup, the origin the phone binds
+	// into the new login (e.g. "https://example.com") and the login of the new account. They are vault's texts, not the
+	// phone's: the receiver uses them for the pre-check only and checks the envelope again at fill.
+	Mode  string `json:"mode,omitempty"`
+	Site  string `json:"site,omitempty"`
+	Login string `json:"login,omitempty"`
 }
 
 // PollAnswer is poll's answer.
@@ -193,6 +211,28 @@ type Key struct {
 	// Label names the target for the person (LabelSyntax), "" when the receiver knows no name for it: for a Paseo tab,
 	// the title of the agent the vault_target tool made the target for. vault shows it on the confirmation.
 	Label string `json:"label,omitempty"`
+	// Mode (v1.4) echoes key_needed's mode: ModeSignup when the receiver pre-checked the sign-up's tab, absent for a
+	// login. A receiver that publishes a sign-up's key without it predates sign-ups (receiver_outdated).
+	Mode string `json:"mode,omitempty"`
+	// Rules (v1.4, sign-up only) are the constraints of the sign-up form's new-password field. They are in the signed
+	// body of the call, not in the key statement.
+	Rules *Rules `json:"rules,omitempty"`
+}
+
+// Rules are the constraints the receiver read from the sign-up form's new-password field: never a value.
+type Rules struct {
+	MinLength     int    `json:"min_length,omitempty"`     // the field's minlength, 0 none
+	MaxLength     int    `json:"max_length,omitempty"`     // the field's maxlength, 0 none
+	Pattern       string `json:"pattern,omitempty"`        // the field's pattern attribute
+	PasswordRules string `json:"password_rules,omitempty"` // the field's passwordrules attribute
+}
+
+// Valid reports whether the rules keep the limits of §8.6: lengths 0 to MaxRuleLength, texts at most MaxRuleText bytes
+// of valid UTF-8.
+func (r Rules) Valid() bool {
+	return r.MinLength >= 0 && r.MinLength <= MaxRuleLength && r.MaxLength >= 0 && r.MaxLength <= MaxRuleLength &&
+		len(r.Pattern) <= MaxRuleText && utf8.ValidString(r.Pattern) &&
+		len(r.PasswordRules) <= MaxRuleText && utf8.ValidString(r.PasswordRules)
 }
 
 // Report is the payload of report.

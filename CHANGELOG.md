@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+Needs the hub with mints and exports (family-hub v1.20): the manifest's `exports` is refused by an older hub. A new
+write tool (`vault_signup`) keeps every connection (only a removed tool revokes them). `vaultd` changes (the sign-up's
+pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once more for the Keychain item.
+
+- **`vault_signup`**: an assistant creates the login of a new account. It fills the sign-up page in its own tab up to
+  the new password and calls `vault_signup` with the site, the login, the receiver and its target (and optionally an
+  alias and the password's length and symbols). The receiver pre-checks the tab (the right site, a sign-up form, the
+  login field empty or equal to the login, the password field's rules) before the phone rings; vault asks the phone
+  to **mint** the login ("Create a login on example.com?"): after Face ID the phone makes the password, seals the
+  record's bundle to itself and the same values to the receiver; vault keeps the bundle as a new record, and the
+  receiver fills the login and the password in the agent's tab, sends the form and empties it. The assistant never
+  sees the password. New statuses `signed_up`, `signup_unclear`, `no_signup_form`, `login_mismatch`,
+  `password_rules`, the failure `receiver_outdated` (a receiver from before sign-ups, refused before the phone rings)
+  and the error `too_many_records`; logins and sign-ups share every limit (PROTOCOL §6.7, §7.4).
+- **The sign-up's record**: marked `unconfirmed` until the site took the password, then `new` for a day; its page says
+  who created it through which receiver (`Created`) and, while the site did not show that it took it, what to check.
+  A new attempt for the same site and login gets its own alias (`example.com-2`) and replaces an unconfirmed one only
+  once the site took it. A sign-up never moves `recent`. The activity has the new words.
+- **Move to 1Password**: a login page's action and, with logins, the screen's **Move to 1Password…**; the iPhone app
+  runs them (one Face ID, the system's export sheet). The module answers the hub's new `POST /hub/v1/tab/export` with
+  the list of logins or their bundles; an app or the web that runs no exports gets "Moving logins to 1Password works
+  in the Family Hub app on an iPhone with iOS 26." (manifest `exports.login`).
+- **The receiver API**: a sign-up's `key_needed` carries `mode`, `site` and `login`; its `key` echoes `mode` and
+  carries the field's `rules`; a sign-up may `report` its pre-check's refusal while still in `keying`. The envelope's
+  context carries `"mode":"signup"`; a login's is unchanged.
+- **`vaultd`**: runs the pre-check (only for a target the agent bound with `vault_target`, at most 8 s), publishes the
+  sign-up's key with the rules or reports the refusal, and passes the envelope's mode to the fill (the Paseo backend's
+  sign-up mode: the form of the agent's own tab, THREATS 4.20).
+
 ## [1.3.1] - 2026-12-24
 
 The module changes; the Paseo plugin and `vaultd` do not, so updating the plugin is optional (an update rebuilds

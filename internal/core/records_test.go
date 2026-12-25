@@ -526,7 +526,8 @@ func TestNeedsName(t *testing.T) {
 	}
 	page, err := e.svc.TabPage(e.ctx, a, secLogins, work.ID)
 	if err != nil || page.Badge == nil || page.Blocks[0].Type != contract.BlockText ||
-		page.Blocks[0].Text != textsEN["page.needs_name"] || len(page.Actions) != 1 || page.Actions[0].ID != actDelete ||
+		page.Blocks[0].Text != textsEN["page.needs_name"] || len(page.Actions) != 2 || page.Actions[0].ID != actExport ||
+		page.Actions[1].ID != actDelete ||
 		page.Edit == nil || page.Edit.Form != formEdit {
 		t.Fatalf("the page of a login that needs a name %+v %v", page, err)
 	}

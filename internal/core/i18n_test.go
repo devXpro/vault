@@ -49,7 +49,7 @@ func TestCatalogs(t *testing.T) {
 			case strings.HasPrefix(key, "act."):
 				limit = contract.TabMaxActionTitle
 			case strings.HasPrefix(key, "tab.") && strings.Contains(key, "online") || key == "tab.offline" ||
-				key == "tab.revoked" || key == "tab.untrusted" || key == "tab.needs_name":
+				key == "tab.revoked" || key == "tab.untrusted" || key == "tab.needs_name" || strings.HasPrefix(key, "badge."):
 				limit = contract.TabMaxBadge
 			case strings.HasPrefix(key, "ref."):
 				limit = contract.FormMaxMessage
@@ -59,8 +59,14 @@ func TestCatalogs(t *testing.T) {
 				limit = contract.TabMaxToast
 			case key == "tab.title":
 				limit = contract.TabMaxTitle
-			case key == "page.needs_name":
-				limit = contract.TabMaxBlockText
+			case key == "page.needs_name" || key == "page.signup_unclear":
+				limit = contract.TabMaxBlockText - 64 // room for the host
+			case key == "fact.created":
+				limit = contract.TabMaxFactLabel
+			case key == "fact.created_value":
+				limit = contract.TabMaxFactValue - 32 - 48 - 16 // room for the asker, the receiver and the day
+			case key == "export.note":
+				limit = 500 // contract.TabExportBundles: a note of at most 500 characters
 			case strings.HasPrefix(key, "page."):
 				limit = contract.TabMaxFactLabel
 			case key == "tab.pick_title":
@@ -68,7 +74,7 @@ func TestCatalogs(t *testing.T) {
 			case strings.HasPrefix(key, "status."):
 				limit = 40 // the activity's subtitle opens with it: a phone line holds about 40 characters
 			case strings.HasPrefix(key, "confirm.") && key != "confirm.login_title" && key != "confirm.show_title" &&
-				key != "confirm.repair_title" && key != "confirm.pair_title":
+				key != "confirm.repair_title" && key != "confirm.pair_title" && key != "confirm.signup_title":
 				limit = contract.ConfirmMaxLine - 40 // room for the value the line carries
 			case strings.HasPrefix(key, "confirm."):
 				limit = contract.ItemMaxTitle - 40
@@ -90,7 +96,7 @@ func TestEveryStatusHasAWord(t *testing.T) {
 	for _, st := range []string{statusWaiting, statusFilling, statusDone, statusNeedsCode, statusLoginSent, statusRejected,
 		statusLoginRejected, statusNotAccepted, statusDenied,
 		statusExpired, statusWrongSite, statusNoLoginForm, statusTargetGone, statusReceiverOffline, statusNoDevice,
-		statusFailed} {
+		statusFailed, statusSignedUp, statusSignupUnclear, statusNoSignupForm, statusLoginMismatch, statusPasswordRules} {
 		if _, ok := textsEN["status."+st]; !ok {
 			t.Errorf("no word for status %s", st)
 		}

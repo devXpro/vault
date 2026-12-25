@@ -85,7 +85,7 @@ func (d *Daemon) openAndFill(ctx context.Context, p *store.Pairing, req, value s
 	fctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	res := b.Fill(fctx, backend.FillRequest{Target: opened.Target, Origins: opened.Origins, URL: opened.URL,
-		Fields: opened.Fields, Deadline: deadline})
+		Fields: opened.Fields, Deadline: deadline, Mode: opened.Mode})
 	detail := res.Detail
 	if !wire.DetailCode.MatchString(detail) {
 		detail = ""
@@ -110,6 +110,7 @@ func (d *Daemon) targetLock(target string) *sync.Mutex {
 }
 
 // olderOutcome is the nearest outcome a vault from before v1.1.1 knows, for the outcomes it does not; "" for the rest.
+// A sign-up's outcomes have none: a vault that asks for a sign-up knows them (§9.7).
 func olderOutcome(o backend.Outcome) backend.Outcome {
 	switch o {
 	case backend.NotAccepted, backend.LoginRejected:

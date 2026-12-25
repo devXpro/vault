@@ -74,6 +74,50 @@ var waitBrowserText = map[string]string{
 		"open the site again. Log out of the site when you are done.",
 }
 
+// waitSignupText replaces waitText for a sign-up (PROTOCOL §6.7); %s is the alias of the login where a status names
+// it, the failure code in signupFailed and signupKept. waiting, denied, expired and too_many_confirmations read as
+// for a login.
+var waitSignupText = map[string]string{
+	statusSignedUp: "Registered: the receiver filled the new password and sent the form. Saved in the owner's vault " +
+		"as %s. Check the page: the site may send a confirmation e-mail.",
+	statusSignupUnclear: "The receiver filled the new password and sent the form, but the sign-up form is still on " +
+		"the page: the site may show an error (the e-mail is taken, a field is missing, a captcha). The password " +
+		"fields were emptied. Check the page and tell the owner. The login is saved in the owner's vault as %s, " +
+		"marked unconfirmed. If the account was not created, fix the form and call vault_signup again with the same " +
+		"site and login; never type a password yourself.",
+	statusWrongSite: "The tab was not on that site, so nothing was filled and no login was saved. Open the site's " +
+		"sign-up page in that tab and try again.",
+	statusNoSignupForm: "No sign-up form asking for a new password was found in the tab, so nothing was filled and no " +
+		"login was saved. Go to the step of the sign-up that asks for the new password, then try again. For an " +
+		"account that exists already use vault_login.",
+	statusLoginMismatch: "The sign-up form holds another e-mail or username than the login you gave, so nothing was " +
+		"filled and no login was saved. Clear that field, or pass the login it shows, then try again.",
+	statusPasswordRules: "The site's password rules cannot be met by the password the iPhone makes (its length or its " +
+		"characters), so nothing was filled and no login was saved. Tell the owner.",
+	statusTargetGone: "The tab is gone, or its target was not made in the last 30 minutes (for Paseo with " +
+		"vault_target, for the browser module with browser_login), so nothing was filled and no login was saved. " +
+		"Get the target again the same way and call vault_signup with it.",
+	statusNotAccepted: "The sign-up form did not take the values, so nothing was sent and no login was saved. Nothing " +
+		"more was tried. Tell the owner.",
+	statusReceiverOffline: "The receiver did not answer, so nothing was filled and no login was saved. Ask the owner " +
+		"to check that it is running.",
+	statusNoDevice: "No phone of the owner can create logins. The owner needs the current Family Hub app on an iPhone " +
+		"with approvals on.",
+}
+
+// The sign-up texts of a failed request (PROTOCOL §6.7).
+const (
+	txtSignupFailed = "The sign-up could not be completed (%s). Nothing more was tried and no login was saved. Tell " +
+		"the owner."
+	txtSignupKept = "The sign-up could not be completed (%s). The form may have been sent: the login is saved in the " +
+		"owner's vault as %s, marked unconfirmed. Check the page and tell the owner."
+	txtSignupOutdated = "The receiver is too old for sign-ups, so nothing was filled. Ask the owner to update it (the " +
+		"Vault plugin of Paseo, or the browser module)."
+	txtSignupBrowserOffline = "The browser's receiver stopped answering, so nothing was filled. Check browser_status: " +
+		"if the browser session ended, start it again (browser_start) and repeat the sign-up (browser_login, then " +
+		"vault_signup)."
+)
+
 // Tool errors (PROTOCOL §6.6).
 const (
 	errInvalid         = "invalid"
@@ -84,6 +128,7 @@ const (
 	errRateLimited     = "rate_limited"
 	errRequestUnknown  = "request_unknown"
 	errNeedsName       = "needs_name"
+	errTooManyRecords  = "too_many_records"
 )
 
 // ToolError is a refusal of a tool, in the fixed words an assistant passes on.
@@ -125,6 +170,8 @@ func toolErr(code string, args ...any) *ToolError {
 		t = "No such login request."
 	case errNeedsName:
 		t = txtNeedsName
+	case errTooManyRecords:
+		t = "The owner's Vault already holds 500 logins, the most it keeps. Ask the owner to delete one first."
 	}
 	return &ToolError{Code: code, Text: t}
 }
@@ -157,6 +204,7 @@ var (
 	refTooMany        = newRefusal(422, "too_many_records", "")
 	refGone           = newRefusal(404, "gone", "")
 	refUpdateApp      = newRefusal(400, "update_app", "")
+	refExportApp      = newRefusalKey(400, "update_app", "", "ref.export_app")
 	refShowLimit      = newRefusal(429, "rate_limited", "")
 )
 

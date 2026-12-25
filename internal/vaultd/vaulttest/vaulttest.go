@@ -48,6 +48,9 @@ type Key struct {
 	Pub      []byte
 	NotAfter int64
 	Label    string
+	// Mode and Rules (v1.4): a sign-up's key after its pre-check.
+	Mode  string
+	Rules *wire.Rules
 }
 
 // Report is an outcome vaultd reported.
@@ -192,6 +195,22 @@ func (v *Vault) Seal(dev *ecdsa.PrivateKey, k Key, site, login, password, target
 		V: confirm.EnvelopeVersion, Confirm: wire.Module + ":" + k.Req, Request: confirm.Encode(make([]byte, 32)),
 		Context: string(ctx), Values: values, Bound: map[string]string{"site": site},
 		ApprovedAt: time.Now().UnixMilli(),
+	}, v.issuer(), wire.Module, k.Rcv)
+	if err != nil {
+		panic(err)
+	}
+	return env
+}
+
+// SealSignup plays the phone for a sign-up (§9.5): the context carries the mode, the values the login and the
+// password the phone made, the bound texts the origin and the alias.
+func (v *Vault) SealSignup(dev *ecdsa.PrivateKey, k Key, site, login, password, target string, exp int64) string {
+	ctx, _ := json.Marshal(map[string]any{"v": 1, "req": k.Req, "rcv": k.Rcv, "alias": "example.com", "target": target,
+		"exp": exp, "mode": wire.ModeSignup})
+	env, err := confirm.SealEnvelope(dev, k.Pub, confirm.Envelope{
+		V: confirm.EnvelopeVersion, Confirm: wire.Module + ":" + k.Req, Request: confirm.Encode(make([]byte, 32)),
+		Context: string(ctx), Values: map[string]string{"login": login, "password": password},
+		Bound: map[string]string{"site": site, "alias": "example.com"}, ApprovedAt: time.Now().UnixMilli(),
 	}, v.issuer(), wire.Module, k.Rcv)
 	if err != nil {
 		panic(err)
@@ -361,7 +380,12 @@ func (v *Vault) authorized(w http.ResponseWriter, r *http.Request, op string, bo
 			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
 			return
 		}
-		v.Keys <- Key{Rcv: rc.ID, Req: k.Req, Round: k.Round, Pub: pub, NotAfter: k.NotAfter, Label: k.Label}
+		if k.Mode != "" && k.Mode != wire.ModeSignup || k.Rules != nil && !k.Rules.Valid() {
+			answer(w, http.StatusBadRequest, wire.ErrorAnswer{Error: wire.ErrInvalid})
+			return
+		}
+		v.Keys <- Key{Rcv: rc.ID, Req: k.Req, Round: k.Round, Pub: pub, NotAfter: k.NotAfter, Label: k.Label,
+			Mode: k.Mode, Rules: k.Rules}
 		answer(w, http.StatusOK, struct{}{})
 	case wire.OpReport:
 		var rep wire.Report

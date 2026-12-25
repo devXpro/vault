@@ -107,38 +107,9 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 	var req Request
 	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
 		t := now.Unix()
-		rc := st.liveReceiver(in.Receiver)
-		if rc == nil {
-			return toolErr(errReceiverUnknown, in.Receiver)
-		}
-		if !s.presence.online(rc.ID, now) {
-			if targetPrefix(in.Target) == wire.BackendBrowser && slices.Contains(rc.Backends, wire.BackendBrowser) {
-				// A browser target on a receiver that fills browser targets: it restarts, or (older) no session runs.
-				return toolErr(errReceiverOffline, in.Receiver, wire.BackendBrowser)
-			}
-			return toolErr(errReceiverOffline, in.Receiver)
-		}
-		if !slices.Contains(rc.Backends, targetPrefix(in.Target)) {
-			return toolErr(errTargetInvalid, in.Receiver)
-		}
-		var person, onReceiver int
-		for _, r := range st.Requests {
-			if !r.open() {
-				continue
-			}
-			person++
-			if r.Receiver == rc.ID {
-				onReceiver++
-			}
-			if r.Target == in.Target {
-				return toolErr(errBusy)
-			}
-		}
-		if person >= maxOpenPerson || onReceiver >= maxOpenReceiver {
-			return toolErr(errBusy)
-		}
-		if len(st.Logins) >= maxLogins {
-			return toolErr(errRateLimited)
+		rc, err := s.admit(st, in.Receiver, in.Target, now)
+		if err != nil {
+			return err
 		}
 		direct := st.direct(in.Alias, asked)
 		if direct != nil && st.needsName(direct) {
@@ -169,6 +140,46 @@ func (s *Service) Login(ctx context.Context, c Caller, in LoginIn) (ToolResult, 
 			"with request_id %s.", req.Code, req.ID),
 		Data: map[string]string{"request_id": req.ID, "code": req.Code, "status": statusWaiting},
 	}, nil
+}
+
+// admit runs the checks a login and a sign-up share, in order (PROTOCOL §6.2, §6.7): the receiver is known, online
+// and fills the target's backend; the target, the person and the receiver have room for an open request; the person
+// has calls left in the window. It returns the receiver.
+func (s *Service) admit(st *State, receiver, target string, now time.Time) (*Receiver, error) {
+	rc := st.liveReceiver(receiver)
+	if rc == nil {
+		return nil, toolErr(errReceiverUnknown, receiver)
+	}
+	if !s.presence.online(rc.ID, now) {
+		if targetPrefix(target) == wire.BackendBrowser && slices.Contains(rc.Backends, wire.BackendBrowser) {
+			// A browser target on a receiver that fills browser targets: it restarts, or (older) no session runs.
+			return nil, toolErr(errReceiverOffline, receiver, wire.BackendBrowser)
+		}
+		return nil, toolErr(errReceiverOffline, receiver)
+	}
+	if !slices.Contains(rc.Backends, targetPrefix(target)) {
+		return nil, toolErr(errTargetInvalid, receiver)
+	}
+	var person, onReceiver int
+	for _, r := range st.Requests {
+		if !r.open() {
+			continue
+		}
+		person++
+		if r.Receiver == rc.ID {
+			onReceiver++
+		}
+		if r.Target == target {
+			return nil, toolErr(errBusy)
+		}
+	}
+	if person >= maxOpenPerson || onReceiver >= maxOpenReceiver {
+		return nil, toolErr(errBusy)
+	}
+	if len(st.Logins) >= maxLogins {
+		return nil, toolErr(errRateLimited)
+	}
+	return rc, nil
 }
 
 // direct is the record a request goes straight to the confirmation with (D8): the alias, or "recent", names a record,
@@ -242,6 +253,10 @@ func (s *Service) end(st *State, r *Request, state, fail string, t int64) {
 		r.Cancel = []int{0}
 	}
 	st.dropOutbox(confirmID(r.ID), pickID(r.ID))
+	if r.Kind == kindSignup {
+		r.Login = ""
+		s.signupRecord(st, r, prev, state, fail, t)
+	}
 }
 
 func confirmID(req string) string { return "vault:" + req }
@@ -290,6 +305,8 @@ type loginContext struct {
 	Alias  string `json:"alias"`
 	Target string `json:"target"`
 	Exp    int64  `json:"exp"`
+	// Mode is wire.ModeSignup for a sign-up; absent for a login, whose context is what it was before sign-ups.
+	Mode string `json:"mode,omitempty"`
 }
 
 // confirmLogin writes the confirmation of a request with its record and the receiver's short-lived key, and moves
@@ -430,6 +447,9 @@ func (s *Service) Wait(ctx context.Context, c Caller, id string, wait *int) (Too
 }
 
 func waitResult(st *State, r *Request) ToolResult {
+	if r.Kind == kindSignup {
+		return waitSignup(st, r)
+	}
 	status := r.toolStatus()
 	var text string
 	switch status {
@@ -461,6 +481,44 @@ func waitResult(st *State, r *Request) ToolResult {
 		if rec := st.record(r.Record); rec != nil {
 			data["alias"] = rec.Alias
 		}
+	}
+	return ToolResult{Text: text, Data: data}
+}
+
+// waitSignup is vault_wait's answer for a sign-up (PROTOCOL §6.7): alias names the login it saved, once the person
+// approved and a record is kept.
+func waitSignup(st *State, r *Request) ToolResult {
+	status := r.toolStatus()
+	alias := ""
+	if rec := st.keptRecord(r); rec != nil {
+		alias = rec.Alias
+	}
+	text, ok := waitSignupText[status]
+	switch {
+	case status == statusWaiting:
+		text = fmt.Sprintf(waitText[status], r.Code)
+	case status == statusFailed && r.Fail == failConfirmLimit:
+		text = txtConfirmFailed
+	case status == statusFailed && r.Fail == failReceiverOutdated:
+		text = txtSignupOutdated
+	case status == statusFailed && alias != "":
+		text = fmt.Sprintf(txtSignupKept, r.Fail, alias)
+	case status == statusFailed:
+		text = fmt.Sprintf(txtSignupFailed, r.Fail)
+	case status == statusReceiverOffline && targetPrefix(r.Target) == wire.BackendBrowser:
+		text = txtSignupBrowserOffline
+	case status == statusSignedUp || status == statusSignupUnclear:
+		name := alias
+		if name == "" {
+			name = r.NewAlias // the person deleted the login meanwhile
+		}
+		text = fmt.Sprintf(text, name)
+	case !ok:
+		text = waitText[status] // denied, expired: as for a login
+	}
+	data := map[string]string{"request_id": r.ID, "status": status, "message": text}
+	if alias != "" && (status == statusSignedUp || status == statusSignupUnclear || status == statusFailed) {
+		data["alias"] = alias
 	}
 	return ToolResult{Text: text, Data: data}
 }
@@ -568,6 +626,10 @@ func (s *Service) Result(ctx context.Context, c Caller, res contract.NotifyResul
 			if r == nil || r.State != stConfirming || r.Item == nil {
 				return errSkip
 			}
+			if r.Kind == kindSignup {
+				s.signupResult(st, r, res, now)
+				return nil
+			}
 			s.loginResult(st, r, res, now)
 			return nil
 		})
@@ -659,6 +721,25 @@ func (s *Service) keyRound(st *State, rc *Receiver, k wire.Key, now time.Time) b
 	}
 	r.Keys[round] = k.Pub
 	switch {
+	case r.Kind == kindSignup && r.State == stKeying && k.Round == 2 && k.Mode != wire.ModeSignup:
+		// A receiver that predates sign-ups: it would take the envelope for a login's (PROTOCOL §8.6).
+		s.log.Info("a sign-up ends: the receiver is too old for sign-ups", "request", r.ID)
+		s.end(st, r, statusFailed, failReceiverOutdated, t)
+	case r.Kind != kindSignup && k.Mode != "" && (r.State == stProbing || r.State == stKeying):
+		s.log.Error("a receiver published a sign-up's key for a login", "request", r.ID)
+		s.end(st, r, statusFailed, failInternal, t)
+	case r.Kind == kindSignup && r.State == stKeying && k.Round == 2 && k.NotAfter >= t+int64(keyMinLife/time.Second):
+		if utf8.ValidString(k.Label) && wire.LabelSyntax.MatchString(k.Label) {
+			r.Label = k.Label
+		}
+		rules := wire.Rules{}
+		if k.Rules != nil {
+			rules = *k.Rules
+		}
+		r.Rules = &rules
+		s.confirmSignup(st, r, rc, k.Pub, k.NotAfter, k.Sig, now)
+	case r.Kind == kindSignup:
+		r.Cancel = append(r.Cancel, k.Round) // a late key, a key of another round, or one that would expire too soon
 	case r.State == stProbing && k.Round == 1:
 		r.Cancel = append(r.Cancel, 1)
 		if r.Pick {
@@ -705,7 +786,14 @@ const detailLoginOnly = "login_only"
 // report takes a receiver's outcome of a fill (PROTOCOL §9.7).
 func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) {
 	r := st.request(p.Req)
-	if r == nil || r.Receiver != rc.ID || r.State != stApproved && r.State != stFilling {
+	if r == nil || r.Receiver != rc.ID {
+		return
+	}
+	if r.Kind == kindSignup {
+		s.signupReport(st, r, p, now)
+		return
+	}
+	if r.State != stApproved && r.State != stFilling {
 		return
 	}
 	t := now.Unix()
@@ -724,6 +812,7 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 		}
 		if rec := st.record(r.Record); rec != nil {
 			rec.Used = t
+			rec.Signup = nil // the password works: a sign-up's record is a login like any other now
 			if !slices.Contains(rc.Known, rec.ID) {
 				rc.Known = append(rc.Known, rec.ID)
 			}
@@ -736,6 +825,9 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 	case wire.OutcomeRejected, wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite,
 		wire.OutcomeNoLoginForm, wire.OutcomeTargetGone:
 		s.end(st, r, outcome, "", t)
+	case wire.OutcomeSignedUp, wire.OutcomeSignupUnclear, wire.OutcomeNoSignupForm, wire.OutcomeLoginMismatch,
+		wire.OutcomePasswordRules:
+		s.end(st, r, statusFailed, failInternal, t) // a sign-up's outcome for a login
 	default:
 		s.end(st, r, statusFailed, outcome, t)
 	}

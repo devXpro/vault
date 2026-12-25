@@ -314,8 +314,9 @@ func TestLoginPage(t *testing.T) {
 	for _, a := range p.Actions {
 		acts = append(acts, a.ID+":"+a.Title)
 	}
-	if !slices.Equal(acts, []string{"show:Показать на iPhone", "use_next:Взять следующим", "delete:Удалить логин"}) ||
-		p.Actions[2].Style != contract.ActionDestructive || p.Actions[2].Confirm == "" {
+	if !slices.Equal(acts, []string{"show:Показать на iPhone", "use_next:Взять следующим",
+		"export:Перенести в 1Password", "delete:Удалить логин"}) || p.Actions[2].Export != exportLogin ||
+		p.Actions[2].Icon != iconExport || p.Actions[3].Style != contract.ActionDestructive || p.Actions[3].Confirm == "" {
 		t.Fatalf("actions %v", acts)
 	}
 	want := []contract.TabFact{{Label: "Последний вход", Value: "16 мин назад · Claude"},
@@ -326,7 +327,7 @@ func TestLoginPage(t *testing.T) {
 
 	// The next one: no Use next, the fact says so; used long ago: the time only. Never used: says so.
 	p = st.loginPage(st.record("rec_mail"), now, "ru")
-	if len(p.Actions) != 2 || p.Actions[0].ID != actShow ||
+	if len(p.Actions) != 3 || p.Actions[0].ID != actShow ||
 		!slices.Equal(p.Blocks[0].Facts, []contract.TabFact{{Label: "Последний вход", Value: "1 мин назад"},
 			{Label: "Ассистенты возьмут следующим", Value: "Да"}}) {
 		t.Fatalf("next login %+v", p)

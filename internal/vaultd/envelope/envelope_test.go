@@ -133,6 +133,20 @@ func TestOpenRefusals(t *testing.T) {
 		{"no site", func(f *fixture) { f.bound = nil }, pinned, "values"},
 		{"bad site", func(f *fixture) { f.bound = map[string]string{"site": "http://bank.example"} }, pinned, "values"},
 		{"no password", func(f *fixture) { delete(f.values, "password") }, pinned, "values"},
+		// A mode the receiver does not know; a sign-up without a login, with a long one or with a NUL in it.
+		{"unknown mode", func(f *fixture) { f.ctx["mode"] = "login" }, pinned, "context"},
+		{"sign-up without a login", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup; delete(f.values, "login") },
+			pinned, "values"},
+		{"sign-up with an empty login", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup; f.values["login"] = "" },
+			pinned, "values"},
+		{"sign-up with a long login", func(f *fixture) {
+			f.ctx["mode"], f.values["login"] = wire.ModeSignup, strings.Repeat("a", 257)
+		}, pinned, "values"},
+		{"sign-up with a NUL", func(f *fixture) { f.ctx["mode"], f.values["login"] = wire.ModeSignup, "a\x00b" },
+			pinned, "values"},
+		{"sign-up without a password", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup; f.values["password"] = "" },
+			pinned, "values"},
+		{"sign-up without a site", func(f *fixture) { f.ctx["mode"] = wire.ModeSignup; f.bound = nil }, pinned, "values"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -161,6 +175,27 @@ func TestOpenWrongKey(t *testing.T) {
 	other, _ := ecdh.P256().GenerateKey(rand.Reader)
 	if _, err := envelope.Open(other, env, params()); envelope.RefusalCode(err) != "no_key" {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A sign-up's envelope opens with its mode, from the phone-signed context only; a login's has none.
+func TestOpenSignup(t *testing.T) {
+	f := newFixture(t)
+	f.ctx["mode"] = wire.ModeSignup
+	f.values["login"] = strings.Repeat("a", 256)
+	f.bound = map[string]string{"site": "https://shop.example.com", "alias": "example.com"}
+	o, err := envelope.Open(f.key, f.seal(t), params(pinnedOf(f)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Fields.Wipe()
+	if o.Mode != wire.ModeSignup || !slices.Equal(o.Origins, []string{"https://shop.example.com"}) ||
+		len(o.Fields.Login) != 256 || string(o.Fields.Password) != "pw-secret-1" {
+		t.Fatalf("opened %+v", o)
+	}
+	g := newFixture(t)
+	if o, err := envelope.Open(g.key, g.seal(t), params(pinnedOf(g))); err != nil || o.Mode != "" {
+		t.Fatalf("a login: %v %+v", err, o)
 	}
 }
 

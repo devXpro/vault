@@ -199,6 +199,10 @@ func TestDoors(t *testing.T) {
 		{contract.ScopePublic, http.MethodPost, "/api/public/v1/nope", http.StatusNotFound},
 		{"", http.MethodGet, "/api/anything", http.StatusUnauthorized},
 		{contract.ScopeApp, http.MethodGet, "/api/anything", http.StatusNotFound},
+		{"", http.MethodPost, contract.PathTabExport, http.StatusUnauthorized},
+		{contract.ScopeForm, http.MethodPost, contract.PathTabExport, http.StatusUnauthorized},
+		{contract.ScopeTab, http.MethodGet, contract.PathTabExport, http.StatusMethodNotAllowed},
+		{contract.ScopeTab, http.MethodPost, contract.PathTabExport, http.StatusBadRequest},
 	} {
 		if got, body := h.do(c.scope, c.method, c.path, nil); got != c.want {
 			t.Errorf("%s %s %s: %d %s, want %d", c.scope, c.method, c.path, got, body, c.want)
@@ -210,6 +214,13 @@ func TestDoors(t *testing.T) {
 	var ref contract.FormRefusal
 	if code != http.StatusBadRequest || json.Unmarshal(body, &ref) != nil || ref.Error != "update_app" || ref.Message == "" {
 		t.Fatalf("form action as a tab action: %d %s", code, body)
+	}
+	// An export of a person without logins: 404 gone with a sentence. The export posted as a plain tab action (an app or
+	// the web that runs no exports) is refused with the sentence that names the app.
+	code, body = h.do(contract.ScopeTab, http.MethodPost, contract.PathTabExport,
+		contract.TabExportRequest{Action: "export", Export: "login"})
+	if code != http.StatusNotFound || json.Unmarshal(body, &ref) != nil || ref.Error != "gone" || ref.Message == "" {
+		t.Fatalf("an export without logins: %d %s", code, body)
 	}
 	// The page of a row the person does not have: 404 gone with a sentence.
 	code, body = h.do(contract.ScopeTab, http.MethodGet, contract.PathTabPage+"?section=receivers&row=rcv_x", nil)
@@ -327,18 +338,18 @@ func TestPairOverHTTP(t *testing.T) {
 		if !strings.Contains(tl.Description, "Never ask the owner to type a password") {
 			t.Errorf("%s: the description lacks the rules", tl.Name)
 		}
-		if tl.Name == "vault_login" {
+		if tl.Name == "vault_login" || tl.Name == "vault_signup" {
 			// Both ways to a target: Paseo's vault_target and the browser module's browser_login.
 			schema, _ := json.Marshal(tl.InputSchema)
 			for _, s := range []string{tl.Description, string(schema)} {
 				if !strings.Contains(s, "vault_target") || !strings.Contains(s, "browser_login") {
-					t.Errorf("vault_login does not name both ways to a target: %s", s)
+					t.Errorf("%s does not name both ways to a target: %s", tl.Name, s)
 				}
 			}
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"vault_aliases", "vault_login", "vault_reveal", "vault_wait"}) {
+	if !slices.Equal(names, []string{"vault_aliases", "vault_login", "vault_reveal", "vault_signup", "vault_wait"}) {
 		t.Fatalf("tools %v", names)
 	}
 	out, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "vault_aliases"})
@@ -355,7 +366,21 @@ func TestPairOverHTTP(t *testing.T) {
 	if err != nil || out.IsError || !strings.Contains(out.Content[0].(*mcp.TextContent).Text, "vault_wait") {
 		t.Fatalf("vault_login: %+v %v", out, err)
 	}
-	if strings.Contains(logs.String(), pa.Cap) || strings.Contains(logs.String(), pairing) || strings.Contains(logs.String(), "x.example") {
+	// vault_signup: its rules come through as an object; a shape it refuses names what is wrong.
+	out, err = sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "vault_signup",
+		Arguments: map[string]any{"site": "https://y.example/join", "login": "alice@y.example", "receiver": "mac",
+			"target": "paseo:a/c", "rules": map[string]any{"length": 7}}})
+	if err != nil || !out.IsError || out.Content[0].(*mcp.TextContent).Text != "The arguments are not valid: rules.length is 8 to 64." {
+		t.Fatalf("vault_signup error: %+v %v", out, err)
+	}
+	out, err = sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "vault_signup",
+		Arguments: map[string]any{"site": "https://y.example/join", "login": "alice@y.example", "receiver": "mac",
+			"target": "paseo:a/c", "rules": map[string]any{"length": 24, "symbols": "extended"}}})
+	if err != nil || out.IsError || !strings.Contains(out.Content[0].(*mcp.TextContent).Text, "vault_wait") {
+		t.Fatalf("vault_signup: %+v %v", out, err)
+	}
+	if strings.Contains(logs.String(), pa.Cap) || strings.Contains(logs.String(), pairing) || strings.Contains(logs.String(), "x.example") ||
+		strings.Contains(logs.String(), "y.example") {
 		t.Fatal("the logs hold a capability, a pairing code or an alias")
 	}
 }

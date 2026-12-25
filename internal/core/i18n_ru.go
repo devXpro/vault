@@ -144,4 +144,21 @@ var textsRU = map[string]string{
 
 	"receiver.browser":    "Браузер",
 	"receiver.browser_of": "Браузер (%s)",
+
+	"confirm.signup_title":   "Создать логин на %s?",
+	"badge.new":              "новый",
+	"badge.unconfirmed":      "не подтверждён",
+	"fact.created":           "Создан",
+	"fact.created_value":     "%s через %s · %s",
+	"page.signup_unclear":    "Сейф не смог понять, создал ли %s аккаунт: после отправки на странице осталась форма регистрации. Войдите, чтобы проверить; если аккаунта нет, удалите этот логин.",
+	"status.signed_up":       "зарегистрирован",
+	"status.signup_unclear":  "регистрация не подтверждена",
+	"status.no_signup_form":  "нет формы регистрации",
+	"status.login_mismatch":  "в форме другой логин",
+	"status.password_rules":  "пароль не подходит сайту",
+	"act.export":             "Перенести в 1Password",
+	"act.export_all":         "Перенести в 1Password…",
+	"export.note":            "Из Сейфа Family Hub",
+	"ref.export_app":         "Перенос логинов в 1Password работает в приложении Family Hub на iPhone с iOS 26. Обновите приложение там.",
+	"alert.no_device_signup": "Ни один ваш iPhone не может создавать логины. Обновите приложение Family Hub и попросите снова.",
 }

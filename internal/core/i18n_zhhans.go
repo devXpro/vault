@@ -144,4 +144,21 @@ var textsZHHans = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "在 %s 创建登录信息？",
+	"badge.new":              "新",
+	"badge.unconfirmed":      "未确认",
+	"fact.created":           "创建",
+	"fact.created_value":     "%s 通过 %s · %s",
+	"page.signup_unclear":    "保险库无法判断 %s 是否已创建账户：提交后注册表单仍在页面上。请登录查看；如果账户不存在，请删除这条登录信息。",
+	"status.signed_up":       "已注册",
+	"status.signup_unclear":  "注册未确认",
+	"status.no_signup_form":  "没有注册表单",
+	"status.login_mismatch":  "表单中是其他账号",
+	"status.password_rules":  "无法满足密码规则",
+	"act.export":             "移到 1Password",
+	"act.export_all":         "移到 1Password…",
+	"export.note":            "来自 Family Hub 保险库",
+	"ref.export_app":         "将登录信息移到 1Password 需在装有 iOS 26 的 iPhone 上的 Family Hub 应用中进行。请在那台 iPhone 上更新应用。",
+	"alert.no_device_signup": "你的 iPhone 都无法创建登录信息。请更新 Family Hub App，然后再试一次。",
 }

@@ -78,6 +78,13 @@ func (st *State) pickAlias(typed string, origins []string, self string) (string,
 			return "", refAliasTaken
 		}
 	}
+	if st.reserved(a, self) {
+		// An open sign-up binds it into the login the phone may be making now (PROTOCOL §4.3).
+		if defaulted {
+			return "", refAliasNeeded
+		}
+		return "", refAliasTaken
+	}
 	return a, nil
 }
 
@@ -378,7 +385,7 @@ func (st *State) edit(rec *Record, req contract.FormRequest, now time.Time, lang
 	rec.Alias, rec.Hint, rec.Updated = alias, hint, now.Unix()
 	if replace {
 		rec.Site, rec.Origins, rec.Form, rec.Bundle, rec.Bound = site, origins, formEdit, req.Bundle, bound
-		rec.Drift = false
+		rec.Drift, rec.Signup = false, nil
 		rec.Device = confirm.BundleKID(req.Bundle)
 		for i := range st.Receivers {
 			st.Receivers[i].Known = slices.DeleteFunc(st.Receivers[i].Known, func(id string) bool { return id == rec.ID })
@@ -398,7 +405,8 @@ func (s *Service) deleteRecord(st *State, id string, t int64) {
 		st.Recent = ""
 	}
 	for i := range st.Requests {
-		if r := &st.Requests[i]; r.open() && r.Record == id {
+		// A sign-up whose receiver fills already ends as the receiver reports: the site may take the password.
+		if r := &st.Requests[i]; r.open() && r.Record == id && (r.Kind != kindSignup || r.State != stFilling) {
 			s.end(st, r, statusFailed, failRecordGone, t)
 		}
 	}

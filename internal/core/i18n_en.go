@@ -146,4 +146,21 @@ var textsEN = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "Create a login on %s?",
+	"badge.new":              "new",
+	"badge.unconfirmed":      "unconfirmed",
+	"fact.created":           "Created",
+	"fact.created_value":     "%s through %s · %s",
+	"page.signup_unclear":    "Vault could not tell whether %s created the account: the sign-up form was still on the page after sending. Log in to check; if the account does not exist, delete this login.",
+	"status.signed_up":       "signed up",
+	"status.signup_unclear":  "sign-up not confirmed",
+	"status.no_signup_form":  "no sign-up form",
+	"status.login_mismatch":  "other login in the form",
+	"status.password_rules":  "password rules not met",
+	"act.export":             "Move to 1Password",
+	"act.export_all":         "Move to 1Password…",
+	"export.note":            "From Family Hub Vault",
+	"ref.export_app":         "Moving logins to 1Password works in the Family Hub app on an iPhone with iOS 26. Update the app there.",
+	"alert.no_device_signup": "No iPhone of yours can create logins. Update the Family Hub app, then ask again.",
 }

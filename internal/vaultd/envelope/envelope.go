@@ -37,7 +37,13 @@ type Context struct {
 	Alias  string `json:"alias,omitempty"`
 	Target string `json:"target"`
 	Exp    int64  `json:"exp"`
+	// Mode (v1.4) is wire.ModeSignup for a sign-up, absent for a login. The receiver takes the mode only from here: the
+	// phone signed it.
+	Mode string `json:"mode,omitempty"`
 }
+
+// maxSignupLogin is the longest login a sign-up envelope may carry (PROTOCOL §9.5).
+const maxSignupLogin = 256
 
 // DeviceChanged is the refusal of an envelope signed by another device than the one pinned at pairing (D7): a new
 // phone, a reset of its keys, or a key the hub slipped in. The person pairs again.
@@ -88,6 +94,8 @@ type Opened struct {
 	// Alias is the record's alias from the context, or the host of the bound site when it names none: for the
 	// status's recent logins only.
 	Alias string
+	// Mode is the context's mode: "" for a login, wire.ModeSignup for a sign-up (backend.FillRequest.Mode).
+	Mode string
 }
 
 // Open opens value with priv and checks it: the HPKE binding (hub, module, receiver, key, confirmation), the device
@@ -116,7 +124,8 @@ func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 	if err := json.Unmarshal([]byte(env.Context), &c); err != nil {
 		return nil, refuse("context")
 	}
-	if c.V != 1 || c.Req != p.Req || c.Rcv != p.Rcv || c.Exp <= p.Now.Unix() {
+	if c.V != 1 || c.Req != p.Req || c.Rcv != p.Rcv || c.Exp <= p.Now.Unix() ||
+		c.Mode != "" && c.Mode != wire.ModeSignup {
 		return nil, refuse("context")
 	}
 	b := p.Backend(backend.Prefix(c.Target))
@@ -136,6 +145,10 @@ func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 	if !okP || password == "" || strings.IndexByte(login, 0) >= 0 || strings.IndexByte(password, 0) >= 0 {
 		return nil, refuse("values")
 	}
+	if c.Mode == wire.ModeSignup && (login == "" || len(login) > maxSignupLogin) {
+		// A sign-up registers a login: it is never a password-only one (§9.5).
+		return nil, refuse("values")
+	}
 	alias := c.Alias
 	if alias == "" && len(origins) > 0 {
 		if u, err := url.Parse(origins[0]); err == nil {
@@ -148,6 +161,7 @@ func Open(priv *ecdh.PrivateKey, value string, p Params) (*Opened, error) {
 		URL:     origin.LoginURL(site),
 		Fields:  backend.Fields{Login: []byte(login), Password: []byte(password)},
 		Alias:   alias,
+		Mode:    c.Mode,
 	}, nil
 }
 

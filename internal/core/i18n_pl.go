@@ -144,4 +144,21 @@ var textsPL = map[string]string{
 
 	"receiver.browser":    "Przeglądarka",
 	"receiver.browser_of": "Przeglądarka (%s)",
+
+	"confirm.signup_title":   "Utworzyć login na %s?",
+	"badge.new":              "nowy",
+	"badge.unconfirmed":      "niepotwierdzony",
+	"fact.created":           "Utworzono",
+	"fact.created_value":     "%s przez %s · %s",
+	"page.signup_unclear":    "Sejf nie mógł ustalić, czy %s utworzył konto: po wysłaniu formularz rejestracji nadal był na stronie. Zaloguj się, aby sprawdzić; jeśli konta nie ma, usuń ten login.",
+	"status.signed_up":       "zarejestrowano",
+	"status.signup_unclear":  "rejestracja niepotwierdzona",
+	"status.no_signup_form":  "brak formularza rejestracji",
+	"status.login_mismatch":  "w formularzu inny login",
+	"status.password_rules":  "hasło nie spełnia zasad",
+	"act.export":             "Przenieś do 1Password",
+	"act.export_all":         "Przenieś do 1Password…",
+	"export.note":            "Z Sejfu Family Hub",
+	"ref.export_app":         "Przenoszenie loginów do 1Password działa w aplikacji Family Hub na iPhonie z iOS 26. Zaktualizuj tam aplikację.",
+	"alert.no_device_signup": "Żaden twój iPhone nie może tworzyć loginów. Zaktualizuj aplikację Family Hub i poproś ponownie.",
 }

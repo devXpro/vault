@@ -44,6 +44,25 @@ agent ──8 vault_wait(request_id)──▶ "Logged in … Log out of the site
 The assistant shows the request's `code` in its chat; the phone shows the same code. The person approves only when
 they match.
 
+**One sign-up, end to end (v1.4).** `vault_signup` (§6.7) creates the login of a new account: the receiver checks the
+agent's own tab first, then the phone makes the password and the record, and the receiver fills the sign-up form in
+that tab (§7.4):
+
+```
+agent ──1 vault_signup(site, login, receiver, target)──▶ hub ──▶ vault          ◀─ {request_id, code}
+vault ──2 key_needed {mode: signup, site, login}──▶ vaultd: the pre-check of the agent's tab (no value exists yet)
+vaultd ─3 key {mode: signup, rules} ──▶ vault          (or a report: wrong_site, no_signup_form, …; then nothing more)
+vault ──4 confirm item with a mint (form add: login given, password to make, site and alias bound)──▶ hub ──▶ phone
+phone ──5 Face ID; makes the password; seals the new bundle to itself, the values to vaultd's key──▶ hub ──▶ vault
+vault ──6 the phone's bundle becomes a record, in the same write that hands the envelope to vaultd
+vaultd ─7 fills the login and the new password in the agent's own tab, sends the form, empties the fields; report
+agent ──8 vault_wait(request_id)──▶ "Registered … Saved in the owner's vault as <alias>."
+```
+
+For a sign-up the login is the assistant's own input: it passes the hub in clear (the tool call, `key_needed`, the
+mint item) and vault keeps it until the request ends. The password never does: the phone makes it, and only the
+bundle (sealed to the phone) and the envelope (sealed to the receiver's short-lived key) carry it.
+
 ## 2. Repository layout
 
 One public repository, one Go module `github.com/devXpro/vault`, plus the plugin in its own folder.
@@ -132,7 +151,9 @@ Crypto (C2's, `pkg/contract/confirm`; none of it is reimplemented here):
 | `hub` | The hub's public URL, `$HUB_ISSUER`, no trailing slash. Bound into every statement, bundle and envelope. vault tells `vaultd` the exact string in the `pair_start` and `pair_wait` answers (`hub`, §8.2); `vaultd` keeps it as the pairing's `issuer` and uses it for everything it signs or checks. The address typed at pairing is only used to reach the hub. |
 | Bundle | `dsealed.v2.<kid>.<b64url ct>.<b64url sig>`, at most 3072 characters. Plaintext `{"v":1,"values":{…},"bound":{…}}` (≤ 2048 bytes), padded to a multiple of 256. `values` holds every device-sealed field with a value (`login`, `password`); `bound` holds **every text field of the submission** (`site`, `alias`, `hint`), authenticated. Bound to hub, module, account, person, **form** and kid, so a bundle of one form or person cannot be used for another. `sig` (family-hub FX-M1) is made by the phone's own **bundle key** (never registered, never leaves the phone) over `confirm.BundleStatement` (the binding and the SHA-256 of the ciphertext): the phone opens only bundles it signed itself, so nobody who holds its public agree key (the hub, a module) can make it re-seal values of their own. The signature does not bind which record a bundle is stored under: vault binds that through `expect` (`site` and `alias`, §7.2). vault keeps the string byte for byte. |
 | Envelope | `fhenv.v1.<kid of the short-lived key>.<b64url ct>`, at most 6144 characters; plaintext JSON ≤ 4096 bytes. HPKE info binds hub, module, receiver id, kid and the confirm item id (`vault:<request id>`). The plaintext carries `values`, `bound`, `context`, `confirm`, `request`, `approved_at`, the device's signing key `device_pub` and its signature over all of it (H11). `confirm.OpenEnvelope` verifies the signature. |
-| Decision | The phone signs `Tuple(fh-confirm-decision/v1, request hash, state, reason, device key, decided_at ms, SHA-256(envelope))`; vault checks an approval with `confirm.VerifyAnswer`. Denials may be unsigned. |
+| Decision | The phone signs `Tuple(fh-confirm-decision/v1, request hash, state, reason, device key, decided_at ms, SHA-256(envelope))`; vault checks an approval with `confirm.VerifyAnswer`. Denials may be unsigned. A decision of a **mint** is `fh-confirm-decision/v2`: the same fields and then SHA-256 of the bundle string, for every state. |
+| Mint (v1.4) | A `confirm` item may carry `mint` instead of `bundle` (family-hub `docs/CONTRACT.md`, "Confirmations"): `{form, values, generate, bound, receiver, context}`. After Face ID the phone makes each `generate` value (`confirm.Generate`: rejection sampling from a CSPRNG, at least 12 characters unless the site caps lower, at least 8), seals them with `values` and the `bound` texts as a new bundle of `form` sealed to itself, exactly as a submission of that form, returns that bundle in the result's `confirm.bundle`, and seals the same values into the envelope. The request hash covers the whole mint; the hub delivers a mint only to phones that list `mint` in their `confirm_features`. |
+| Sign-up key | `SignKey` of a sign-up request and record: hex SHA-256 of `Tuple("vault-signup/v1", origin, login)`. It tells a later sign-up of the same site and login (§7.4) without keeping the login text; it is not a secret (an e-mail is guessable). |
 
 Details of the envelope and the decision are in family-hub's `docs/CONTRACT.md` and `docs/SECURITY.md`.
 
@@ -151,6 +172,7 @@ Details of the envelope and the decision are in family-hub's `docs/CONTRACT.md` 
 | `bound` | vault (encrypted at rest) | the `alias` text the bundle carries bound in, exactly as the form sent it with the bundle: the record's **explicit alias**. A rename keeps the bundle and so this text; every confirmation of the record expects it (§7.2). Empty when the person left the alias empty (the domain is the alias) and for a record saved before aliases were bound: its confirmations expect the site only, and it is used only while it is the person's one login for its site (§4.3) |
 | `device` | vault (not shown) | `confirm.BundleKID(bundle)`: the kid of the device key the bundle is sealed to (H9); only that device can approve |
 | `drift` | vault (not shown) | set by a rename that keeps the bundle and changes the alias or the hint, so the text the bundle carries bound in is no longer the record's; cleared by a new bundle. A drifted record offers no bundle to the edit form (§4.2, sealed prefill). A record saved before the flag counts as drifted when its alias is not `bound` (trimmed), or, with no `bound`, not the default alias; a hint renamed before it cannot be seen and costs one refusal on the phone, mended by the next save |
+| `signup` | vault (encrypted at rest) | set on a record a sign-up wrote (§7.4): `{state, at, client, receiver, name, key}`, state `pending` (approved, no report yet), `new` (the site took it) or `unclear` (the form may have been sent, the site did not show that it took it). Cleared by the first login with it that reports `done` or `needs_code`, and by a new bundle from the edit form |
 | `created_at`, `updated_at`, `last_used_at` | vault | |
 
 No one-time-code seed (TOTP) in v1. Decision: a seed in the vault would make one approval worth two factors for good,
@@ -185,6 +207,11 @@ and every document; person delete erases the person's document; both drop the pe
 
 Records change only through module forms (C1) whose secret fields are sealed to the person's device (C2). The forms
 are offered only to clients that can seal to a device; the web cannot add or edit (H2).
+
+**One more way in, the mint (v1.4).** A sign-up's record is written from the bundle the phone returns with its
+approval of a mint confirmation (§7.4). R5 holds in substance: the phone made that bundle after Face ID, as a
+submission of the form `add` (`login` and `password` sealed, `site` and `alias` bound), and vault and the hub only
+carry it. The record is indistinguishable from one the person added with the form, but for its `signup` mark.
 
 Form `add` ("Add a login"), opened from the screen's document action "Add a login" and from the logins' first row:
 
@@ -294,6 +321,12 @@ Open requests for it end as `failed` (`record_gone`).
   stored trimmed of spaces; `bound` keeps the text as sent.
 - The syntax of §3; `recent` is refused (`alias_invalid`).
 - An alias is renamed only through `edit`. Receivers know records by id, so a rename keeps them known.
+- **Sign-up aliases** (v1.4, §7.4): a sign-up's alias is the one the assistant typed, else the site's domain; when it
+  is taken (an alias or a bound alias of a record, or the alias of another open sign-up) the first free of
+  `<base>-2` … `<base>-99`, the base cut so the result keeps the syntax and 63 characters. An open sign-up reserves its
+  alias: the forms answer `alias_taken` (typed) or `alias_needed` (left empty) for it. The mint always binds the alias,
+  so a sign-up's record never needs a name; an older login of the same site that carries none then does (the swap
+  gap below), exactly as after a second login added with the form.
 - **A second login for a site needs an explicit alias.** A form that would save a bundle with no alias while another
   login of the person has one of its origins (or the default alias is taken) is refused `alias_needed`.
 - **A login that needs a name** (swap gap, §4.2): a record whose `bound` is empty while another record of the person
@@ -352,7 +385,8 @@ day is the UTC day: the module does not know the person's time zone. The documen
 that fit, with the footer "Showing N of M logins."). One verb names the link between the vault and a computer:
 **Connect** and **Disconnect** (never pair, unpair or revoke on a screen).
 
-Document actions: one, **Add a login** (id `add`, icon `plus`, opens form `add`). The form `pair` opens from the row
+Document actions: **Add a login** (id `add`, icon `plus`, opens form `add`) and, while the person has a login,
+**Move to 1Password…** (id `export`, icon `share`, `export: login`, v1.4, below). The form `pair` opens from the row
 `pair` of the connections, and still from the document (empty section and row) for an app that shows a document of
 v1.1. Either form posted as a plain tab action (an app older than forms) is refused `update_app`.
 
@@ -383,8 +417,9 @@ Sections, in order, each only when it has a row:
 3. **Logins** (id `logins`, `preview` 4): one row per record, the last used first, then the ones never used, the last
    added first. Lead a monogram: the alias's first letter, upper-cased, keyed on the registrable domain of the first
    origin (two logins of one site share its colour). Title the alias; subtitle `place · hint`, where place is the first
-   origin's host without `www.` and with ` +N` for more origins, left out when it equals the alias. Badge only `Needs a
-   short name` (warning). `page: true`. Actions (swipe and menu, a row has at most 4): **Use next** (id `use_next`,
+   origin's host without `www.` and with ` +N` for more origins, left out when it equals the alias. Badge `Needs a
+   short name` (warning); else, for a sign-up's login (v1.4), `new` (success) for 24 hours after the approval once the
+   site took it, `unconfirmed` (warning) while it is `pending` or `unclear`. `page: true`. Actions (swipe and menu, a row has at most 4): **Use next** (id `use_next`,
    icon `pin`, marks `recent`; not on the login that is `recent`), **Show on iPhone** (id `show`, icon `faceid`, §6.5),
    **Edit** (id `edit`, icon `pencil`, form `edit`), **Delete** (id `delete`, icon `trash`); a login that needs a name
    has **Edit** and **Delete** only. Without records, the one row `first`: lead `plus` in tone accent, `Add your first
@@ -397,7 +432,11 @@ Sections, in order, each only when it has a row:
    (success) for logged in; `waiting` (accent) for waiting and logging in; `attention` (warning) for code needed, site
    awaits confirmation, wrong site, no login form, tab closed, didn't answer, no iPhone to approve; `failed`
    (danger) for password refused, login refused, form refused input, failed; `skipped` (neutral) for you declined and
-   timed out. A failure code is never shown. No action.
+   timed out. A failure code is never shown. No action. A sign-up (v1.4) is titled with its login's alias once the
+   phone made it, else the site's host; its words: `signed up` (`done`, success), `sign-up not confirmed`
+   (`attention`, warning: `signup_unclear`, and a failure that kept the login), `no sign-up form`, `other login in the
+   form`, `password rules not met` (`attention`, warning), the others as for a login. A login and a sign-up never
+   merge into one row.
 
 `empty`: title "No logins yet", text "Add one from your iPhone with Add. Assistants can then log in to that site
 after you approve on your phone." (the connections' call to action means a document always has a row, so the hub
@@ -408,13 +447,31 @@ first origin's full host, `edit` **Edit** (form `edit`); actions **Show on iPhon
 next** (unless it is `recent`), and the destructive **Delete login** with its question; facts `Last login` (`16 min
 ago · Claude` from the newest done request, the time of `used` once the request is gone, else `not used yet`),
 `Assistants use it next: Yes` on `recent`, `Sites` with two or more origins, `Hint` when set. A login that needs a name
-has a text block that says why and what to do, and no Show or Use next. A connected computer (`receivers`, receiver
+has a text block that says why and what to do, and no Show or Use next. Since v1.4 every login page has the action
+**Move to 1Password** (id `export`, icon `share`, `export: login`) after Use next and before Delete login; a
+sign-up's login has its badge, the fact `Created` (`Claude through mac · Dec 25`: the asker, the receiver's current
+label, else the one it had, and the UTC day of the approval), and, while `unclear`, the text block `Vault could not
+tell whether <host> created the account: the sign-up form was still on the page after sending. Log in to check; if
+the account does not exist, delete this login.` A connected computer (`receivers`, receiver
 id): lead `laptop` or `server`, title the name, its badge and subtitle as on the row; facts `Connected` (the day),
 `Works through` (the backends, e.g. `Paseo`, when known), `Last login` (`16 min ago · <alias>`, from the newest done
 request through it); actions **Forget login choices** (`forget`, icon `reset`, clears `known`, the list `vault_aliases`
 gives for it, with a question) and the destructive **Disconnect** (`revoke`, icon `disconnect`, question "Disconnect
 <name>? Assistants can't log in through it until you connect it again."). Any other section or row, or one that is
 gone, answers `404 gone`. A page's actions post as the row's actions.
+
+**Exports** (v1.4, hub contract "Tabs": the action kind `export`, the manifest's `exports`, §11). The iPhone app runs
+an `export` action itself: it asks the hub for the list (`POST /hub/v1/tab/export` without `ids`) or the bundles (with
+`ids`), and hands the logins it opens after one Face ID to the system's Credential Exchange, which the person sends
+to 1Password (or another app). vault authorizes the call as the action it names: the document's **Move to
+1Password…** while the person has a login, or a login page's **Move to 1Password** for an existing login, which
+exports that login only; anything else, and an export other than `login`, is `404 gone`. The list is every login, in
+the screen's order, `{id, title: alias, subtitle: host}` (at most 500). The bundles are the records the `ids` name
+(unknown ids left out; a page's action its own login only): `{id, title: alias, note: "From Family Hub Vault",
+bundle: {form, value}, expect}`, `expect` as the record's confirmations (§7.2). The hub hands bundles to the app's
+session only and checks each against the export's forms and the person's devices; vault never learns what was moved.
+An export action posted as a plain tab action (an older app, the web) is refused `400 update_app` with `Moving logins
+to 1Password works in the Family Hub app on an iPhone with iOS 26. Update the app there.`
 
 **Confirmations opened in place.** **Show on iPhone** answers the id of the show confirmation it wrote, a pick the id
 of the login confirmation it leads to (`vault:<request id>`, written once the receiver's key is in), and the form
@@ -426,19 +483,20 @@ unknown or stale row or action answers `404 gone`; a request that is no longer p
 
 ## 6. MCP tools
 
-Four tools, all person-scoped (`acc`, `sub` of the identity). Results are MCP tool results with a `text` content
+Five tools, all person-scoped (`acc`, `sub` of the identity). Results are MCP tool results with a `text` content
 (the sentence the assistant reads) and `structuredContent` (the data). Errors are `isError: true` with the text of
 §6.6 and `structuredContent` `{"error": "<code>", "message": "<text>"}`. Every input is optional in the JSON schema;
 the module checks the shape itself and answers the fixed `invalid` sentence, so a client's own schema validation never
 produces a different message. Every tool description carries the rule below. **No answer, error, timing or status ever depends on whether an alias or a site exists among the person's records,
-except `needs_name` for a login that cannot be used until it has a short name (§6.2), and the time to `expired` of a
-login nobody answers (§7.3, THREATS 4.15).**
+except `needs_name` for a login that cannot be used until it has a short name (§6.2), `too_many_records` (a count,
+§6.7), and the time to `expired` of a login nobody answers (§7.3, THREATS 4.15).**
 
 | Tool | access | Purpose |
 |---|---|---|
 | `vault_aliases` | read | the receivers, or the aliases a receiver may use |
 | `vault_login` | write | ask to log in on a receiver's tab |
-| `vault_wait` | read | wait for a login request's outcome |
+| `vault_signup` | write | create the login of a new account on a receiver's tab (v1.4, §6.7) |
+| `vault_wait` | read | wait for a login or sign-up request's outcome |
 | `vault_reveal` | write | show a login on the person's phone only |
 
 (The plan calls the last one `reveal`; tool names share the `vault_` prefix.)
@@ -511,7 +569,7 @@ held at once, a fifth gets `rate_limited` (L4).
 {"request_id": "lr_x9…", "status": "done", "alias": "bank.example", "tab": "bid_42", "message": "Logged in, in …"}
 ```
 
-`alias` only with `done` (the record is known to the receiver from then on). `tab` only with `done`, `needs_code` or
+`alias` only with `done` (the record is known to the receiver from then on); for a sign-up, §6.7. `tab` only with `done`, `needs_code` or
 `login_sent`, when the receiver's report carried one (§9.7, D4): the receiver's own tab, where the site's session now continues,
 which it handed to the agent. `message` = the text content:
 
@@ -543,8 +601,9 @@ person, or older than 24 h: error `request_unknown`. Terminal statuses are kept 
 
 ### 6.4 Limits
 
-Per person: at most 3 open requests; at most 20 `vault_login` calls in 10 minutes; one open request per target.
-Per receiver: at most 2 open requests. A pick or confirm in flight counts as open.
+Per person: at most 3 open requests; at most 20 `vault_login` and `vault_signup` calls together in 10 minutes; one
+open request per target. Per receiver: at most 2 open requests. A pick or confirm in flight counts as open. Logins and
+sign-ups share every counter, the confirmation budget included.
 
 **Confirmation budget.** The hub takes at most 6 confirmations per person and module in 10 minutes
 (`contract.ConfirmMaxPer10Min`, family-hub FX-H) and refuses the next `rate_limited`. vault writes at most that many
@@ -589,7 +648,58 @@ that phone, after one Face ID, into the form's own fields, and only beside the e
 | `busy` | `Another login is already waiting on this tab or receiver. Wait for it with vault_wait first.` |
 | `rate_limited` | `Too many login requests. Wait a few minutes and try again.` (`vault_login`); `The owner's phone already got the most approval requests the Family Hub sends in 10 minutes. Try again in <n> min.` (`vault_login`, the confirmation budget, §6.4); `Too many vault_wait calls at once. Wait for the ones already running.` (`vault_wait`, §6.3) |
 | `request_unknown` | `No such login request.` |
+| `too_many_records` | `The owner's Vault already holds 500 logins, the most it keeps. Ask the owner to delete one first.` (`vault_signup`, when the records and the person's open sign-ups are 500) |
 | `needs_name` | `Give this login a short name: another login exists for this site. Ask the owner to edit it on the Vault screen of the Family Hub and save it with a short name. Until then it cannot be used.` (`vault_login` by an alias or a site that goes straight to a login that needs a name, §4.3) |
+
+### 6.7 `vault_signup` (v1.4)
+
+Input (every property optional in the schema; vault checks the shape itself and answers `invalid`):
+
+```json
+{"site": "https://example.com/register", "login": "alice@example.com", "receiver": "macbook-pro",
+ "target": "paseo:ag_1/tab_2", "alias": "example.com", "rules": {"length": 20, "symbols": "basic"}}
+```
+
+| Field | Rule (`invalid`: `The arguments are not valid: <what>.`) |
+|---|---|
+| `site` | required; at most 2048 bytes; one origin (`origin.One`: https, or http on a loopback host). The sign-up page's address; the request keeps its origin |
+| `login` | required; 1–256 bytes of clean text (no control, format or line-separator character), not blank: the e-mail or username of the new account |
+| `receiver` | required; the receiver-name syntax |
+| `target` | required; the target syntax (§3), from `vault_target` (Paseo) or `browser_login` (the browser module), as for `vault_login` |
+| `alias` | optional; the alias syntax, not `recent`; default the site's domain (§4.3) |
+| `rules.length` | optional; 8–64, default 20 |
+| `rules.symbols` | optional; `none` (letters and digits), `basic` (with dashes, `abcdef-GHijkl-mn0pqr`, default) or `extended` (`!#$%&*+-=?@^_`) |
+
+The description tells the assistant to open the site's sign-up page in its tab and fill every other field itself
+(name, the login it passes, terms, consents, a captcha it can solve; `browser_handoff` for one it cannot), to call
+`vault_signup` on the page that asks for the new password, never to type, invent or paste a password there and not
+to press the sign-up button (the receiver sends the form), and to use `vault_login` for an account that exists.
+
+Order of checks, each an error of §6.6, none looking at a record: shape → `receiver_unknown` → `receiver_offline`
+(with the browser variant) → `target_invalid` → `busy` → `rate_limited` (calls) → `rate_limited` (the confirmation
+budget, with the minutes) → `too_many_records` (the records and the person's open sign-ups are 500: it tells a count,
+never whether a site or an alias exists) → the request (§7.4). The answer is `vault_login`'s: `{"request_id", "code",
+"status": "waiting"}` and the same sentence.
+
+`vault_wait` answers a sign-up with `{request_id, status, message}` and `alias` with `signed_up`, `signup_unclear`
+and a `failed` that kept the login (the alias is told only once the person approved). A `browser:` target uses the
+browser variant where one is given:
+
+| `status` | Text |
+|---|---|
+| `waiting`, `denied`, `expired` | as for a login (§6.3) |
+| `signed_up` | `Registered: the receiver filled the new password and sent the form. Saved in the owner's vault as <alias>. Check the page: the site may send a confirmation e-mail.` |
+| `signup_unclear` | `The receiver filled the new password and sent the form, but the sign-up form is still on the page: the site may show an error (the e-mail is taken, a field is missing, a captcha). The password fields were emptied. Check the page and tell the owner. The login is saved in the owner's vault as <alias>, marked unconfirmed. If the account was not created, fix the form and call vault_signup again with the same site and login; never type a password yourself.` |
+| `wrong_site` | `The tab was not on that site, so nothing was filled and no login was saved. Open the site's sign-up page in that tab and try again.` |
+| `no_signup_form` | `No sign-up form asking for a new password was found in the tab, so nothing was filled and no login was saved. Go to the step of the sign-up that asks for the new password, then try again. For an account that exists already use vault_login.` |
+| `login_mismatch` | `The sign-up form holds another e-mail or username than the login you gave, so nothing was filled and no login was saved. Clear that field, or pass the login it shows, then try again.` |
+| `password_rules` | `The site's password rules cannot be met by the password the iPhone makes (its length or its characters), so nothing was filled and no login was saved. Tell the owner.` |
+| `target_gone` | `The tab is gone, or its target was not made in the last 30 minutes (for Paseo with vault_target, for the browser module with browser_login), so nothing was filled and no login was saved. Get the target again the same way and call vault_signup with it.` |
+| `not_accepted` | `The sign-up form did not take the values, so nothing was sent and no login was saved. Nothing more was tried. Tell the owner.` |
+| `receiver_offline` | `The receiver did not answer, so nothing was filled and no login was saved. Ask the owner to check that it is running.` Browser: `The browser's receiver stopped answering, so nothing was filled. Check browser_status: if the browser session ended, start it again (browser_start) and repeat the sign-up (browser_login, then vault_signup).` |
+| `no_device` | `No phone of the owner can create logins. The owner needs the current Family Hub app on an iPhone with approvals on.` |
+| `failed`, nothing kept | `The sign-up could not be completed (<code>). Nothing more was tried and no login was saved. Tell the owner.`; `receiver_outdated`: `The receiver is too old for sign-ups, so nothing was filled. Ask the owner to update it (the Vault plugin of Paseo, or the browser module).`; `too_many_confirmations`: the login's text (§6.3) |
+| `failed`, login kept | `The sign-up could not be completed (<code>). The form may have been sent: the login is saved in the owner's vault as <alias>, marked unconfirmed. Check the page and tell the owner.` |
 
 ## 7. Login requests
 
@@ -700,6 +810,94 @@ match goes direct, §7.2):
 The assistant's view is the same in both paths: `waiting` until the confirm's outcome. Only the time to `expired` of a
 request nobody answers differs (about 2 minutes direct, 5 for a pick): an accepted leak, THREATS 4.15.
 
+### 7.4 Sign-up requests (v1.4)
+
+A sign-up is a request of kind `signup`: its `site` is the origin, it keeps the assistant's login (cleared when it
+ends), its wanted alias and rules, the receiver's field rules, the alias it binds and the sign-up key (§3). It has
+**no probe round** (nothing in it depends on the person's records, so the probe's purpose, THREATS 4.15, does not
+apply) and **never moves `recent`** (an assistant must not be able to steer `vault_login("recent")`).
+
+```
+created ──▶ keying (round 2: key_needed with mode signup, site, login) ──key with mode signup──▶ confirming ──approved──▶ approved
+keying ──report (the pre-check's refusal)──▶ wrong_site | target_gone | no_signup_form | login_mismatch | password_rules | failed
+keying ──key without mode signup──▶ failed (receiver_outdated)
+approved ──envelope taken──▶ filling ──report──▶ signed_up | signup_unclear | wrong_site | no_signup_form | login_mismatch | password_rules | target_gone | not_accepted | failed
+any open state ──▶ denied | expired | receiver_offline | no_device | failed
+```
+
+| State | Ends after | Then |
+|---|---|---|
+| `keying` | 20 s without a key or a report (the pre-check reads the tab first) | `receiver_offline` |
+| `confirming` | the confirm's `expires_at` (2 min) and a minute | `expired` (or the hub's result) |
+| `approved` | 60 s without the envelope being taken | `receiver_offline` |
+| `filling` | 75 s without a report | `failed` (`no_report`) |
+
+**The key.** A receiver that pre-checked the tab publishes the round-2 key with `mode: "signup"` and the new-password
+field's rules (§8.6). A key without the mode comes from a receiver that predates sign-ups, which would take the
+envelope for a login's: the request ends `failed`/`receiver_outdated` and its key is cancelled, before the phone
+rings. A login's key that carries a mode ends that login `failed`/`internal`.
+
+**Password rules** (`genRule`): what vault asks the phone to make, from the assistant's `rules` and the receiver's.
+
+1. `passwordrules`, a subset of Apple's Password Manager Resources grammar: parts split on `;`, each `name: value`
+   (names in lower case). vault reads `minlength`, `maxlength`, `max-consecutive` and `required` and `allowed` (the
+   classes `lower`, `upper`, `digit`, `special`, `ascii-printable`, `unicode`, or a custom `[…]` set). Other properties
+   are ignored; a part that does not parse makes the whole attribute ignored (the receiver checks `minlength`,
+   `maxlength` and `pattern` again at the fill).
+2. `min` = the larger of the field's `minlength` and the attribute's; `max` = the smaller non-zero of the field's
+   `maxlength` and the attribute's, 0 above 64. `max` of 1 to 7, `min` above 64, or `min` above `max` → `password_rules`.
+3. The allowed characters are every `required` and `allowed` class (every character when the attribute names none);
+   they MUST hold all of lower, upper and digit, else `password_rules`. The symbols are the assistant's, lowered to
+   `extended` when the allowed characters hold all of `!#$%&*+-=?@^_`, else `basic` when they hold `-`, else `none`.
+4. Every `required` property must be met by every password the phone can make: a whole class of lower, upper or digit
+   always is; a dash by `basic`; all the extended symbols by `extended`; otherwise `password_rules`.
+5. `max_consecutive` = `max-consecutive` clamped to 1–9; `pattern` = the field's pattern when it is printable ASCII
+   of at most 512 bytes (any other pattern → `password_rules`); `length` = the assistant's. The phone applies its
+   floor (12, or 8 under a site cap) and keeps only uniformly random candidates that fit; vault never lowers it.
+
+**The confirmation** (in the same write as the key, as for a login): `genRule`; the alias (§4.3); the budget (§6.4);
+then the item, checked with `confirm.CheckItem`: `id` `vault:<request id>`, `requires` `device`, the code, `title`
+`Create a login on <host>?`, `lines` `Through: <receiver>`, `Agent: <label>` (when the key carried one), `Asked by:
+<client>` (no site or login line: the phone shows what the mint seals), and `mint`:
+
+```json
+{"form": "add", "values": {"login": "alice@example.com"},
+ "generate": {"password": {"length": 20, "symbols": "basic", "max": 32}},
+ "bound": {"site": "https://example.com", "alias": "example.com"},
+ "receiver": {"id": "rcv_…", "name": "macbook-pro", "identity": "B…", "key": "B…", "key_exp": 1800000300,
+              "key_nonce": "lr_x9…", "key_sig": "…"},
+ "context": "{\"v\":1,\"req\":\"lr_x9…\",\"rcv\":\"rcv_…\",\"alias\":\"example.com\",\"target\":\"paseo:ag_1/tab_2\",\"exp\":1800000180,\"mode\":\"signup\"}"}
+```
+
+The context is a login's with `"mode":"signup"` (a login's context is byte for byte what it was). The hub refuses a
+mint whose `values` name a password field (`CheckMintForms`): a password is only ever made by the phone.
+
+**The result.** `approved`: `confirm.VerifyAnswer` (v2; a failure ends `failed`/`internal`), then, in the same write,
+a record `{alias, site: origin, origins: [origin], form: add, bundle: the phone's, bound: alias, device:
+BundleKID(bundle), signup: {state: pending, at, client, receiver, name, key}}`, the request `approved` with the
+envelope, the receiver trusted. The records may pass 500 by the open sign-ups (at most 3). `denied`, `expired`,
+`refused` as for a login; `failed` with the phone's reason (`rules` → `password_rules`); `no_devices` → `no_device`
+and an alert to the person (`vault:nodev:<request id>`): `No iPhone of yours can create logins. Update the Family Hub
+app, then ask again.`
+
+**The record when the request ends:**
+
+| End | Request status | Record |
+|---|---|---|
+| report `signed_up` | `signed_up` | `new`; joins the receiver's `known`; every **other** record that is `unclear` with the same sign-up key is deleted |
+| report `signup_unclear` | `signup_unclear` | `unclear`; joins `known` |
+| report `wrong_site`, `no_signup_form`, `login_mismatch`, `password_rules`, `target_gone`, `not_accepted` | the same | deleted (nothing was sent) |
+| report `envelope_invalid`, `backend_unavailable` | `failed`/<outcome> | deleted |
+| report `timeout`; any other report | `failed`/`timeout`, `failed`/`internal` | `unclear` |
+| approved, the envelope never taken (60 s) | `receiver_offline` | deleted |
+| filling, no report (75 s) | `failed`/`no_report` | `unclear` |
+| the receiver revoked | `failed`/`receiver_revoked` | deleted while approved, `unclear` while filling |
+| the person deleted the login | approved: `failed`/`record_gone` (the key is cancelled, nothing is filled); filling: as reported | — |
+
+**Replace only on `signed_up`.** A new attempt for the same site and login gets its own alias (`example.com-2`) and
+replaces an unconfirmed record only when the site took the new one: replacing at the approval could drop the one
+password a site did take (it registered, but its page kept the form). Until then both are kept and marked.
+
 ## 8. Receiver API
 
 ### 8.1 Transport
@@ -757,8 +955,8 @@ minute while idle (one held poll every ~25 s) and 2–3 more per login.
 | `pair_start` | `pub` (the new identity key, X9.63), `name` (a suggestion: the computer's name), `backends` (e.g. `["paseo"]`), `mode` (`keychain`, `memory` or `sealed`, §8.10, §9.1), `ts`, `n`, `inst`? — no `rcv`/`cap`; signed by the key in `pub` | `{"code","expires_at","hub"}` |
 | `pair_wait` | `pub`, `wait` (0–25 s), `ts`, `n`, `inst`? — signed by the key in `pub` | `{"status":"waiting"}` / `{"status":"confirming","name"}` / `{"status":"paired","name","rcv","cap","fingerprint","hub","device","ticket"?}` (`ticket` in memory mode only) / `{"status":"denied"}` / `{"status":"expired"}` / `403 denied` |
 | `poll` | `wait` (0–25 s) | `{"events":[…]}` |
-| `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6) | `{}` |
-| `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done`, `needs_code` or `login_sent`, `wire.TabSyntax`) | `{}` |
+| `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6), `mode`? and `rules`? (a sign-up's, v1.4, §8.6) | `{}` |
+| `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done`, `needs_code` or `login_sent`, `wire.TabSyntax`); a sign-up may report in `keying` (§8.6) | `{}` |
 | `repair` | `old` (the previous receiver id), `ticket`, `name`, `pub` (the new identity key), `wait` (0–25), `ts`, `n` — signed by the new key | `{"status":"pending"}` / `{"status":"approved","rcv","cap","ticket","fingerprint","device"}` / `403 denied` |
 | `unpair` | — | `{}` (the receiver is revoked) |
 
@@ -897,7 +1095,11 @@ Events, oldest first, at most 20 per answer:
 ```
 
 - `key_needed` repeats in every answer until a key for that request arrives or the request ends. `target` is the
-  request's target (since this version), so that the receiver can name it in its key (§8.6).
+  request's target (since this version), so that the receiver can name it in its key (§8.6). A sign-up's (v1.4) also
+  carries `"mode": "signup"`, `site` (the origin the phone binds into the new login) and `login` (the new account's):
+  vault's texts, not the phone's, which the receiver uses for its pre-check only (§9.4) and checks again in the
+  envelope at the fill. A receiver MUST publish nothing for a `mode` it does not know, and nothing for a sign-up whose
+  `site` is not exactly one origin or whose `login` is not 1–256 bytes without NUL or control characters.
 - `envelope` repeats until vault gets a `report` for that request or the request leaves `approved`/`filling`; vault
   sets `filling` when it first hands the envelope out. The envelope is deleted on the report or at expiry, whichever
   comes first; vault never keeps one longer.
@@ -920,6 +1122,18 @@ repeated `key_needed` gets the same key again (no faster than every 3 s), also a
 bidirectional formatting characters (`wire.LabelSyntax`). `vaultd` sends the title of the Paseo agent that made the
 target with `vault_target` (§10); vault keeps a valid label of the round-2 key on the request and shows it on the
 confirmation as `Agent: <label>`, and drops an invalid one.
+
+**A sign-up's key (v1.4).** The receiver answers a sign-up's `key_needed` only after its pre-check of the agent's tab
+passed (§9.4), with `"mode": "signup"` (an echo of the event's) and `rules`: the new-password field's constraints,
+never a value: `{min_length, max_length, pattern, password_rules}` (the field's `minlength`, `maxlength`, `pattern`
+and `passwordrules`, each left out when absent). `rules` is in the call's signed body, not in the key statement.
+vault refuses (`400 invalid`) a `mode` other than absent or `signup`, lengths outside 0–4096, and a `pattern` or
+`password_rules` over 512 bytes or not UTF-8; the payload limit stays 4096 bytes. A sign-up's key without the mode
+ends the request `receiver_outdated` (§7.4). When the pre-check refuses, the receiver publishes no key and reports
+instead, with the request still in `keying`: `wrong_site`, `target_gone`, `no_signup_form`, `login_mismatch`,
+`password_rules` or `backend_unavailable` (then `failed`/`backend_unavailable`) end it at once and cancel its keys;
+any other outcome is ignored there. A sign-up's report never hands a tab over (`tab` is dropped): the fill is in the
+agent's own tab.
 
 ### 8.7 Re-pairing after a restart (memory mode)
 
@@ -1171,7 +1385,16 @@ Several requests may be keyed at once (each with its own key); fills run one at 
 ### 9.4 The pull loop
 
 Loop: `poll` with `wait` 25 (the client waits up to 45 s) → handle events in order → poll again. `key_needed`: make
-and publish a key (once per request and round; on a network failure retry with the **same** key). `envelope`: open and
+and publish a key (once per request and round; on a network failure retry with the **same** key). A sign-up's
+`key_needed` (v1.4, `mode` `signup`) first runs the **pre-check**, once per request and beside the loop: a Paseo
+target must be one the agent bound with `vault_target` in the last 30 minutes (else `target_gone`/`unbound`); the
+target's backend must look at the tab (`backend.Prechecker`; a backend without it refuses every sign-up,
+`backend_unavailable`/`no_signup`), with the event's origin and login, within 8 s (§9.6 "Sign-up mode"). A pass makes
+the key and publishes it with the mode and the rules (lengths kept within 0–4096, texts within 512 bytes); a refusal
+is reported through the report path below (an outcome vault does not take in `keying` goes as
+`backend_unavailable` with that outcome as its detail), and no key is ever made for the request. A `mode` it does not
+know, a `site` that is not one origin, or a login that is empty, longer than 256 bytes or holds a control character:
+nothing is published. `envelope`: open and
 fill (§9.5–9.6), then `report`, retried with backoff for 60 s; a repeated `envelope` event repeats the report, never
 the fill. `cancel`: destroy the key. A key past its `not_after` is destroyed by a timer.
 
@@ -1208,10 +1431,13 @@ Calm polling (the hub allows a module's public sub-path 30 calls a minute per ad
    approval of a login.
 4. Parse the context (§7.2): `v` is 1; `req` is the request this key was made for; `rcv` is our id; `exp` is in the
    future; `target`'s prefix is a backend we run and the backend accepts its syntax. The target is taken **only** from
-   this signed context, never from an event or from vault's text.
+   this signed context, never from an event or from vault's text. `mode` (v1.4) is absent (a login) or `signup`;
+   any other is `envelope_invalid`/`context`. The mode, too, is taken only from here, and goes to the backend
+   (`FillRequest.Mode`).
 5. Take `site` from the envelope's `bound` text fields (C2 binds every text field) and `login`, `password` from its
    `values`; `origin.Parse(site)` → allowed origins. `login` may be absent (C2 leaves empty fields out of a bundle): a
-   password-only fill. `password` missing, a NUL byte, or an unparsable site → `envelope_invalid`.
+   password-only fill. `password` missing, a NUL byte, or an unparsable site → `envelope_invalid`. A sign-up's
+   envelope MUST carry both `login` (at most 256 bytes) and `password`, else `envelope_invalid`/`values`.
 6. Call the backend (§9.6) with a deadline of 45 s (vault waits 75 s for the report). Then wipe: overwrite the value
    buffers, drop the references.
 
@@ -1751,6 +1977,14 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `login_mismatch` | v1.4: the sign-up form's login field holds another login than the request's | no | the agent's, stays | the record is deleted |
 | `password_rules` | v1.4: the password does not fit a password field's `minlength`, `maxlength` or `pattern` (`min_length`, `max_length`, `pattern`); nothing was filled | no | the agent's, stays | the record is deleted |
 
+A sign-up's outcomes (v1.4) end the request as §7.4 says, which also decides its record: kept (`new` or `unclear`)
+or deleted. vault takes `signed_up`, `signup_unclear` and the three refusals for a sign-up only (a login that reports
+one fails `internal`, and a sign-up that reports a login's outcome fails `internal` with its record kept `unclear`);
+`timeout` and any failure after the envelope was taken keep the record `unclear` (vault's side errs towards keeping
+a password the site may hold). `receiver_outdated` is vault's own failure code for a receiver that published a
+sign-up's key without the mode (§7.4). There is no fallback for the sign-up outcomes: a vault that asks for a sign-up
+knows them.
+
 `vault` marks the record as used and known to the receiver only for `done` and `needs_code` (a password went out). A
 v1.1.0 `vaultd` reports a round that sent the login only as `done` with detail `login_only`; vault (v1.1.1) takes that
 as `login_sent` (its `tab` kept, the record not marked used or known, the `login_sent` sentences). A
@@ -1847,7 +2081,7 @@ id: vault
 name: Vault
 version: "0.1.0"
 http: {port: 8080, health: /healthz, mcp: /mcp, api: /api}
-tools: [vault_aliases (read), vault_login (write), vault_wait (read), vault_reveal (write)]
+tools: [vault_aliases (read), vault_login (write), vault_signup (write, v1.4), vault_wait (read), vault_reveal (write)]
 storage: {database: mongo}
 person_delete: true
 notify: [alert, confirm]
@@ -1857,12 +2091,14 @@ forms:
          current-password required; alias: text (optional: empty is the site's domain); hint: text}
   edit: {the same five fields, none required}
   pair: {code: text required scan=qr pins=receiver}
+exports: {login: {kind: password, forms: [add, edit], url: site, username: login, password: password}}   # v1.4
 limits: {memory: 256m, cpus: 0.5, pids: 128}
 ```
 
 The `ru` tab title and screen texts come with the translations (X1). Because of `forms`, `autocomplete` and
 `seal: device`, an older hub refuses the manifest (strict parse): the hub needs the stage-1 and stage-2 contract before
-this module is installed. Because of `scan` and `pins` (v1.1), it needs the hub with trust confirmations (H15).
+this module is installed. Because of `scan` and `pins` (v1.1), it needs the hub with trust confirmations (H15). Because
+of `exports` (v1.4), it needs the hub with mints and exports (H16, H17): an older hub refuses the manifest.
 
 `http.api` exists for the public sub-path only: every app-scoped request under `/api` (outside `/api/public/`) is
 verified and then answered `404`. No `setup`, no `secrets`, no `egress`.
@@ -1887,6 +2123,8 @@ What vault needs from C1/C2's general mechanisms. None of it is about passwords.
 | H12 | **Limits that fit.** Per person per module at least 20 confirms in 10 minutes; `expires_at` up to 5 minutes; a `code` of 4 digits; `context` up to 1 KiB; envelope (base64url) at most 6 KiB. | C2 |
 | H13 | **Document actions** (2) and **row actions that open forms**. | C1 |
 | H14 | **Autocomplete hints** `url`, `username`, `current-password`. | C1 |
+| H16 | **Mint** (v1.4): a confirmation that asks the phone to create a bundle of a module form (given values, values the phone generates under rules, bound texts) and to return it in the result, sealing the same values to a receiver; a decision that covers the returned bundle; delivered only to phones that can approve it, `no_devices` at once otherwise; a password field never among the given values. | family-hub v1.20 |
+| H17 | **Export** (v1.4): a tab action the app runs itself (`export`), a manifest mapping of a form's bundles to a password credential (`exports`), and the calls that list the module's items and hand their bundles to the app's session only. | family-hub v1.20 |
 | H15 | **Pairing v2** (v1.1): a confirmation that only asks the phone to pin a receiver's identity key (`trust`, no bundle), delivered only to phones that can approve it; a form text field the app can fill from a QR code (`scan: qr`) and whose value the app keeps to check the next trust confirmation against (`pins: receiver`). | S35 A |
 
 As delivered by C1/C2 (the contract wins over the table above where they differ):
@@ -1992,3 +2230,12 @@ LaunchAgent, pairing by QR and by code, and a first login with no extra question
     tripwire alert, and a login right after works. Whether the old and the new process of a swap ever poll at the
     same moment (they must not, §8.10): watch vault's log for a tripwire with `signal` 1 during a swap with a login
     in flight.
+16. Sign-ups (v1.4, §6.7, §7.4): one real sign-up on a site the owner wants an account on, through Paseo and (once
+    it ships its sign-up mode) through the browser module: the phone's sheet shows "Create a login on <host>?", the
+    login and the site to save and "Password: N characters, made on this iPhone"; one Face ID; the form is filled and
+    sent in the agent's own tab; `vault_wait` says `signed_up` and the screen shows the login with `new` and the
+    `Created` fact. A `receiver_outdated` with a `vaultd` before v1.4. An app before the mint (1.2.0): `no_device` and
+    the alert to update.
+17. Exports (v1.4, §5): one login and three logins moved to 1Password from the app (the login page's **Move to
+    1Password**, the screen's **Move to 1Password…** and its checklist), one Face ID each time; the web's action is
+    refused with its sentence.

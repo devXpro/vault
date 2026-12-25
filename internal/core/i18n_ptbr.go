@@ -144,4 +144,21 @@ var textsPTBR = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "Criar um login em %s?",
+	"badge.new":              "novo",
+	"badge.unconfirmed":      "não confirmado",
+	"fact.created":           "Criado",
+	"fact.created_value":     "%s via %s · %s",
+	"page.signup_unclear":    "O cofre não conseguiu saber se %s criou a conta: o formulário de cadastro continuava na página depois do envio. Entre para conferir; se a conta não existir, exclua este login.",
+	"status.signed_up":       "cadastrado",
+	"status.signup_unclear":  "cadastro não confirmado",
+	"status.no_signup_form":  "sem formulário de cadastro",
+	"status.login_mismatch":  "outro login no formulário",
+	"status.password_rules":  "senha fora das regras",
+	"act.export":             "Mover para o 1Password",
+	"act.export_all":         "Mover para o 1Password…",
+	"export.note":            "Do cofre do Family Hub",
+	"ref.export_app":         "Mover logins para o 1Password funciona no app Family Hub em um iPhone com iOS 26. Atualize o app lá.",
+	"alert.no_device_signup": "Nenhum iPhone seu pode criar logins. Atualize o app Family Hub e peça de novo.",
 }
