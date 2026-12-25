@@ -94,7 +94,8 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   its wrapped event methods and timers no longer refuse the fill (`page_builtins`); a login form with no control of its
   own is sent by the control its `form` attribute ties to it ("Log In" beside a forum's form), no longer by
   `requestSubmit()`, which sent it natively to an address that only leads home (`done` for a right and a wrong
-  password alike).
+  password alike); a sign-up's second step that says no sign-up but keeps its submit control disabled until a username
+  is given is `signup_unclear`, detail `next_step`, no longer `signed_up`.
 
 ## [1.3.1] - 2026-12-24
 

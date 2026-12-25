@@ -33,7 +33,9 @@
   //   nx   no password field is visible and a further sign-up step is: a visible, writable field the fill did not
   //        fill, a text-like one (no e-mail or search field) or a select, in a form (without one, a container) whose
   //        submit controls (without one, its controls) or heading read as a sign-up and none of whose controls reads
-  //        as a log-in (a username, a birth date: the site wants more before it makes the account);
+  //        as a log-in (a username, a birth date: the site wants more before it makes the account); or (EF4, bench
+  //        F21) such a text-like field left empty in a group whose every shown submit control is disabled until the
+  //        person completes it (a username and an age confirmation before "Get started", in words that say no sign-up);
   //   ac   the logged-in account page (v1.4, EF3): a password field is visible, every visible one is a field the fill
   //        did not fill in a password change form (its form, without one its container, shows two or more password
   //        fields, one of them current by its autocomplete or the words a person reads, or the group's heading or a
@@ -182,6 +184,7 @@
     return ['text', 'tel', 'number', 'date', ''].includes(t) && !tokens(f).includes('email') &&
       !reads(RX.mailField, own) && !reads(RX.searchField, own) && !f.closest('[role="search"]');
   };
+  const held = (b) => b.disabled || (b.getAttribute('aria-disabled') || '').toLowerCase() === 'true';
   const signupStep = (w, doc) => Array.from(doc.querySelectorAll('input, select')).some((f) => {
     if (!stepField(w, f)) return false;
     const scope = group(w, f);
@@ -191,7 +194,8 @@
     if (reads(RX.signupStop, heads)) return false;
     const subs = shownIn(w, scope, SUBMITS);
     return reads(RX.signup, heads) || (subs.length ? subs : ctls).some((b) => reads(RX.signup, ctlWords(b)) &&
-      !reads(RX.signupStop, ctlWords(b)));
+      !reads(RX.signupStop, ctlWords(b))) || (f.tagName === 'INPUT' && f.value === '' && subs.length > 0 &&
+      subs.every(held));
   });
   // ac: a password field p (not the fill's) in a password change form; a log-out control anywhere in a document.
   const readWords = (f) => {

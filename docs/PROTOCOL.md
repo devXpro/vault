@@ -1871,7 +1871,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    and name that do not read as a sign-up, a link or control of the group reads as a forgotten password, or its
    heading as a log-in), `nx` (no password field is visible and a further sign-up step is: a visible, writable,
    unmarked text-like field that is no e-mail or search field, or a select, in a form, else a container, whose submit
-   controls, else controls, or heading read as a sign-up, and none of whose controls reads as a log-in) and `ac`
+   controls, else controls, or heading read as a sign-up, and none of whose controls reads as a log-in; or, v1.4 EF4,
+   such a text-like field left empty in a group none of whose controls reads as a log-in and whose every shown submit
+   control is disabled, `disabled` or `aria-disabled="true"`, until the person completes it: a username and an age
+   confirmation before "Get started", in words that say no sign-up, the bench's F21) and `ac`
    (v1.4, EF3: the new account's page: a password field is visible, every visible one is unmarked and in a password
    change form, its form, else its container, showing two or more password fields, one of them current by its
    `autocomplete` or the words a person reads, or a heading or submit control reading as a password change; and a
@@ -2059,7 +2062,7 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    | `pw` and not `kept`, early (a new page asks for a password: the sign-up form again) | `signup_unclear`, `asked_again` (`captcha` with `cap`) |
    | `pw` | keep watching; at the end `signup_unclear`, `form_stays` (`captcha` with `cap`) |
    | `otp` | `signed_up`, `code` |
-   | `nx` (v1.4, EF2: the password went out on a step that is not the last; the site asks for a username, a birth date) | `signup_unclear`, `next_step` (`captcha` with `cap`) |
+   | `nx` (v1.4, EF2: the password went out on a step that is not the last; the site asks for a username, a birth date; EF4: also an empty field beside a submit control the page keeps disabled) | `signup_unclear`, `next_step` (`captcha` with `cap`) |
    | `cap` (v1.4: the form is gone and a challenge shows, "verifying your request") | keep watching (it may pass by itself); at the end `signup_unclear`, `captcha` |
    | nothing asked | `done`'s rule: early after `mv` or 10 equal readings, at the end with `rs` or `mv`: `signed_up`; else `signup_unclear`, `watch` |
 

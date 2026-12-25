@@ -298,7 +298,8 @@ carries), the timers and `toString` (the pristine frame parsed into place, the p
 login go through, no wrapper sees a value; with `insertAdjacentHTML` wrapped too, refused as before); a forum's
 full-page login whose "Log In" is a `type=button` tied to the form by its `form` attribute (clicked, the forum's own way
 in, no native submission; a wrong password keeps the form: rejected), with a control that `requestSubmit()` sends the
-form natively to an address that only leads home, not logged in. Pages like the deadline and cancel-mark ones were
+form natively to an address that only leads home, not logged in; and a second sign-up step that says no sign-up but
+keeps its submit control disabled until a username is given (`nx`). Pages like the deadline and cancel-mark ones were
 also run in Camoufox, outside the repo.
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release

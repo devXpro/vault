@@ -583,12 +583,19 @@ const pages = {
     <input name="email" type="email" placeholder="E-mail"><button type="submit">Sign up</button></form>`),
   // F11: a two-step sign-up (an SPA): the e-mail and the password, then (?done=1: instead a welcome page with a
   // profile form and a newsletter form) "Pick a username" and a birth date, with "Join" and a social button.
+  // EF4 F21: ?held=1 the second step says no sign-up: "What should we call you?", a username, an unticked age and terms
+  // box, and "Get started" disabled until both are given.
   '/su/steps': (u) => page(`<div id="app"><h2>Join Example</h2><form id="f"><input name="email" type="email"
     placeholder="Add your email"><input name="password" type="password" autocomplete="new-password"
     placeholder="Choose a password"><button type="submit">Continue with email</button></form></div><script>
     document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
       await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
-      document.getElementById('app').innerHTML = ${JSON.stringify(u.searchParams.has('done') ?
+      document.getElementById('app').innerHTML = ${JSON.stringify(u.searchParams.has('held') ?
+        '<h1>What should we call you?</h1><form class="form"><input id="usernameInput" type="text" ' +
+        'placeholder="Username"><p>You can change your username at any time.</p><div class="custom-control">' +
+        '<input id="privacyTOS" type="checkbox"><label for="privacyTOS">You confirm you are at least 18 and accept ' +
+        'our <a href="/terms" target="_blank">Terms of Use</a></label></div><button type="submit" disabled ' +
+        'class="sign-up">Get started</button></form>' : u.searchParams.has('done') ?
         '<h2>Welcome aboard</h2><form id="p"><input name="name" placeholder="Your name"><button type="submit">Save' +
         '</button></form><section><h3>Newsletter</h3><form id="n"><input name="nl" type="email" placeholder="E-mail">' +
         '<button type="submit">Sign up</button></form></section>' :
@@ -3386,8 +3393,8 @@ test('EF2 F10: a sign-up the site answers with its login page ("confirm your e-m
   }
 });
 
-test('EF2 F11: a sign-up whose password step is not the last (a username and a birth date follow) reads nx (signup_unclear/next_step); a welcome page with a profile and a newsletter form does not (signed_up)', async () => {
-  for (const [q, nx] of [['', true], ['?done=1', false]]) {
+test('EF2 F11: a sign-up whose password step is not the last (a username and a birth date follow) reads nx (signup_unclear/next_step); a welcome page with a profile and a newsletter form does not (signed_up); EF4 F21: a step that says no sign-up but holds the person back (an empty username, "Get started" disabled) reads nx too', async () => {
+  for (const [q, nx] of [['', true], ['?done=1', false], ['?held=1', true]]) {
     const own = await tab('/su/steps' + q);
     const mark = newMark();
     const before = got.site.length;

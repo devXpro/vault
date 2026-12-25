@@ -883,9 +883,12 @@ e-mail, then log in") or refused it ("that e-mail is registered, log in"), so it
 `login_page` (v1.4, EF2), never `signed_up`: `signed_up` replaces the unconfirmed records of the same site and login
 (PROTOCOL §7.4) and could drop the one password an earlier attempt got the site to take. Both records stay marked
 until a login with one of them reads `done`; the cost is a record that stays unconfirmed after a sign-up that worked. A
-step after the password step is told by its words (a sign-up heading or control beside a username or a select): a
-welcome page that reads as a sign-up and asks for a name reads `signup_unclear` (`next_step`, the record kept), one
-whose further step reads as nothing stays `signed_up`. The new account's page (v1.4, EF3: a password change form
+step after the password step is told by its words (a sign-up heading or control beside a username or a select), or
+(v1.4, EF4, the bench's F21) by an empty field beside submit controls the page keeps disabled until it is filled: a
+welcome page that reads as a sign-up and asks for a name reads `signup_unclear` (`next_step`, the record kept), and
+so does a page after a sign-up that worked that shows an empty text field beside a disabled submit control (a voucher
+box: the record stays unconfirmed until a login proves it); a further step that reads as nothing and lets the person
+go on stays `signed_up`. The new account's page (v1.4, EF3: a password change form
 beside a log-out control) reads `signed_up`, detail `account`: it is told by the page, not by the session behind it,
 so a site that answers a sign-up it refused with the account page of a session that was already logged in on that
 browser (another account) would read `signed_up` and replace the unconfirmed records of the same site and login; an
