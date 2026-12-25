@@ -5,7 +5,8 @@
 // with Popup; NoTextbox leaves the page's text boxes out of the snapshot), decrypts the uploaded drop file with
 // the key of the armed function as the page would, and records every call so that tests can check that
 // no value ever travels in a tool argument and that nothing but a list, a reload and the close of the agent's login
-// tab (the hand-over after a login) touches the agent's tab. It serves, as Paseo 0.22 does, the agent endpoint
+// tab (the hand-over after a login) touches the agent's tab. With Signup the agent's own tab is that page instead (a
+// sign-up fills there, PROTOCOL §9.6 "Sign-up mode"). It serves, as Paseo 0.22 does, the agent endpoint
 // /_internal/mcp/agents on an owner socket (Socket: mode 0600 in a 0700 directory of the user) and answers 401 to a
 // request that carries an Authorization header.
 package paseotest
@@ -139,6 +140,16 @@ type Fake struct {
 	// ArmOnlyWithoutRef makes arm.js answer "no_fields" for every text box ref and arm only when called without one
 	// (the snapshot's text box is a search box at the top, the login form is in a same-origin frame).
 	ArmOnlyWithoutRef bool
+	// Signup makes the agent's own tab a page (Forms, After, the probe's readings) that vaultd may snapshot, evaluate
+	// in and upload into: a sign-up fills there (PROTOCOL §9.6 "Sign-up mode"). The agent tab's URL in
+	// browser_list_tabs then follows the page (URLAfter, After.OtherOrigin).
+	Signup bool
+	// PrecheckAnswer is arm.js's answer to the pre-check (CFG.x); nil: {"a":"ok","d":"","r":Rules}.
+	PrecheckAnswer map[string]any
+	// Rules are the pre-check's default rules ({"min","max","pattern","rules"}); nil: none.
+	Rules map[string]any
+	// SignupArm is arm.js's answer in sign-up mode when it is not "armed_signup" (nothing is armed); nil: armed.
+	SignupArm map[string]any
 
 	agentGone bool // the agent's tab was closed
 	idx       int
@@ -427,6 +438,9 @@ func (f *Fake) pageURL(id string) string {
 	if f.sent > 0 && f.URLAfter != "" {
 		return f.URLAfter
 	}
+	if id == f.Browser {
+		return f.URL
+	}
 	return f.tabs[id]
 }
 
@@ -474,10 +488,11 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 			f.AgentCloses++
 			return map[string]any{"command": "close_tab", "browserId": id}, ""
 		}
-		f.AgentTouched = append(f.AgentTouched, name)
-		return nil, "browser_unsupported"
-	}
-	if _, ok := f.tabs[id]; !ok {
+		if !f.Signup || name != "browser_snapshot" && name != "browser_evaluate" && name != "browser_upload" {
+			f.AgentTouched = append(f.AgentTouched, name)
+			return nil, "browser_unsupported"
+		}
+	} else if _, ok := f.tabs[id]; !ok {
 		return nil, "browser_tab_not_found"
 	}
 	switch name {
@@ -527,7 +542,11 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 func (f *Fake) listTabs() []map[string]any {
 	var tabs []map[string]any
 	if !f.agentGone {
-		tabs = append(tabs, map[string]any{"browserId": f.Browser, "workspaceId": f.WorkspaceID, "url": f.URL,
+		u := f.URL
+		if f.Signup {
+			u = f.pageURL(f.Browser)
+		}
+		tabs = append(tabs, map[string]any{"browserId": f.Browser, "workspaceId": f.WorkspaceID, "url": u,
 			"title": "Log in"})
 	}
 	ids := make([]string, 0, len(f.tabs))
@@ -583,6 +602,9 @@ func (f *Fake) evaluate(fn, ref string) any {
 	case strings.HasPrefix(Purpose(fn), "vaultd's fill function"):
 		f.ArmCfgs = append(f.ArmCfgs, cfg)
 		f.ArmRefs = append(f.ArmRefs, ref)
+		if cfg["v"] == "signup" {
+			return f.armSignup(cfg)
+		}
 		if f.ArmAnswer != "" {
 			return f.ArmAnswer
 		}
@@ -619,6 +641,33 @@ func (f *Fake) evaluate(fn, ref string) any {
 	default:
 		return nil
 	}
+}
+
+// armSignup answers arm.js in sign-up mode: the pre-check (CFG.x) with PrecheckAnswer, else arms the page (the
+// default) or answers SignupArm.
+func (f *Fake) armSignup(cfg map[string]any) any {
+	if x, _ := cfg["x"].(bool); x {
+		if f.PrecheckAnswer != nil {
+			return f.PrecheckAnswer
+		}
+		r := f.Rules
+		if r == nil {
+			r = map[string]any{"min": 0, "max": 0, "pattern": "", "rules": ""}
+		}
+		return map[string]any{"a": "ok", "d": "", "r": r}
+	}
+	if f.SignupArm != nil {
+		return f.SignupArm
+	}
+	fm := f.form()
+	if fm == nil || !fm.Password {
+		return map[string]any{"a": "no_signup_form", "d": "no_password"}
+	}
+	f.armed = cfg
+	f.dropLabel, _ = cfg["l"].(string)
+	s, _ := cfg["s"].(string)
+	f.slots[s] = map[string]any{"s": "armed"}
+	return map[string]any{"a": "armed_signup", "d": ""}
 }
 
 // nextReading is the probe's next answer: the script's, else the page as Forms and After show it.

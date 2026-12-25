@@ -1234,6 +1234,7 @@ type FillRequest struct {
 	URL      string    // the record's login page (origin.LoginURL of the bound site), "" when it names none
 	Fields   Fields    // owned by the caller, wiped by the caller after Fill returns
 	Deadline time.Time // at most 45 s ahead (backend.MaxFill)
+	Mode     string    // v1.4: "" (a login) or "signup", from the envelope's context; anything else: envelope_invalid/mode
 }
 
 type FillResult struct {
@@ -1247,10 +1248,33 @@ type Backend interface {
 	ValidTarget(target string) bool // syntax only, no I/O
 	Fill(ctx context.Context, req FillRequest) FillResult
 }
+
+// v1.4: a backend that can look at a sign-up's tab before the phone is asked (the Paseo backend).
+type Prechecker interface {
+	Precheck(ctx context.Context, req PrecheckRequest) PrecheckResult // within backend.MaxPrecheck (5 s)
+}
+
+type PrecheckRequest struct {
+	Target  string
+	Origins []string // the request's site's origins
+	Login   string   // the login to register (vault's text, the assistant's own); "" skips the login check
+}
+
+type PrecheckResult struct {
+	Outcome Outcome // "" when the tab passed, else the refusal that ends the request
+	Detail  string
+	Rules   Rules // only when it passed
+}
+
+type Rules struct { // the password fields' constraints, for the generator; zero: none
+	MinLength, MaxLength   int
+	Pattern, PasswordRules string // page text: at most 256 bytes, no control characters, else ""
+}
 ```
 
 A backend MUST NOT log, store or return a value, and MUST fill only a document whose origin, and whose top-level
-page's origin, are in `Origins`, checked inside the page at the moment of filling.
+page's origin, are in `Origins`, checked inside the page at the moment of filling. A login (`Mode` `""`) MUST NOT fill
+a sign-up form and a sign-up MUST NOT fill a login form.
 
 #### The Paseo backend (Mac)
 
@@ -1573,6 +1597,108 @@ credential first, and it makes `vaultd` an owner caller either way (THREATS 4.19
 Same-origin login frames are filled since v1.1.6 (steps 2–4). Cross-origin login iframes stay out of reach (the page
 functions cannot read them): they end as `no_login_form` (stage 4's server browser covers them).
 
+#### Sign-up mode (v1.4)
+
+An envelope whose `context` carries `"mode":"signup"` (a `vault_signup` request) reaches the backend as `Mode`
+`"signup"`: the phone made the password, the receiver puts it into the **sign-up form of the agent's own tab** and
+sends that form. A login (`mode` absent) keeps every rule above, the refusal of sign-up forms included (step 4,
+`signup`), and passes no mode to the page functions; a sign-up never fills a login form. Any other `Mode` is
+`envelope_invalid`, detail `mode`, before any call.
+
+**The pre-check** (`Precheck`, an optional interface of the backend), before the receiver publishes the request's key,
+so that a tab that cannot take the sign-up costs no Face ID; at most 5 s (`MaxPrecheck`), with no value in existence:
+
+1. The owner socket's check, then step 1 (resolve): the tab is the agent's, in its workspace, on an allowed origin
+   (`wrong_site`/`tab_origin`, `target_gone`, `backend_unavailable`/`workspace`; Paseo's refusals `paseo_auth`).
+2. One `browser_evaluate` of `arm.js` without a `ref`, in check mode (constants `v: "signup"`, `x: true`, the origins,
+   a mark, the word lists, and, when the request names a login, `h` = `loginHash(login)` and `e` = whether it has an
+   `@`; never the login itself). It adds nothing to the page (its pristine frame is removed before it answers) and
+   runs the same checks as the fill below: the origins (`wrong_site`, detail `arm`), the builtins (`tampered` →
+   `backend_unavailable`/`page_builtins`), the sign-up rule (`no_signup_form` with its detail), the login field
+   (`login_mismatch`). Passing, it answers the rules of the password fields: the largest `minlength`, the smallest
+   `maxlength`, the first `pattern` and `passwordrules`. `vaultd` keeps lengths in 1–4096 (else 0) and texts of at most
+   256 bytes, valid UTF-8 without control characters (else `""`).
+
+`loginHash` is 32-bit FNV-1a over the UTF-16 code units of the login with surrounding whitespace (space, tab, LF, FF,
+CR, NBSP) cut and ASCII letters in lower case (`alice@example.com` and `  Alice@Example.COM` → 2493822278); a field
+"holds the login" in the pre-check when its value has the same hash, at the fill when it is the same text by the same
+folding. A false match of the hash (2⁻³²) only moves the refusal to the fill.
+
+**The fill**, within the same 45 s:
+
+1. Step 1 (resolve) as for a login. **No tab of `vaultd`'s, no login opener**: every later call works in the agent's
+   tab (the target's). The readiness wait of step 2 (the probe's `rs`, then 500 ms of quiet) runs there.
+2. **One round.** `arm.js` without a `ref` and with `v: "signup"` (no `x`) works on the first document that shows a
+   password field: the top one, else the first same-origin frame in tree order (depth ≤ 3). It checks the origins and
+   the builtins as in step 4 (and, in sign-up mode only, `RegExp` and `RegExp.prototype.exec` as value-path builtins:
+   the pattern check runs the password through them), then **the sign-up rule**:
+   - *Groups*: the shown password fields of one form, or, without a form, of one container (the nearest of the field's
+     5 ancestors holding a shown control that is not a field's adornment). Each group is judged; exactly one passing
+     group is the sign-up form; none: the first group's refusal; several: `many_forms`; no password field at all:
+     `no_password` (an e-mail-first step: the agent sends it itself and calls `vault_signup` on the password step).
+   - *Refused* (`no_signup_form` with the detail): 3 or more password fields (`many_passwords`); a `current-password`
+     field, by its autocomplete or its words (`currentPassword`: current, old, obecne, текущий…; `current_password`);
+     a password field that already holds a value (`password_filled`); change-password words on a heading or the
+     submit control (`changePassword`: change, reset, zmień, сменить… a password; `change_password`); a form whose
+     action leaves the allowed origins (`form_action`). The method is checked only when the browser sends (step 6's
+     window listener): a single-page app's form is GET by default and its script sends it.
+   - *Evidence* (else `no_signup_form`): two password fields (a new/repeat pair) pass; a group whose every submit
+     control (else every control) reads as a log-in (`triggerText`) and none as a sign-up is refused, `login_form`;
+     a submit control reading as a sign-up (`signup`: sign up, register, create account, zarejestruj, załóż konto,
+     зарегистрироваться, створити акаунт…) passes when no control of the group reads as a log-in; else a password
+     field marked `new-password`, a heading of the group (else the nearest one before it) reading as a sign-up, or
+     the top page's path and hash reading as one (`signupPath`: register, signup, rejestracja, account/create…) pass;
+     else `login_form` when a control reads as a log-in, `no_evidence` otherwise.
+   - The group's first password field must be writable (else `no_fields`). The answer is an object
+     `{"a":"armed_signup","d":""}`, or `{"a":<refusal>,"d":<detail>}` (`wrong_site`, `tampered`, `no_signup_form`).
+3. The hand-over of step 5, the drop file holding the login and the password. In the page (step 6), before any field
+   is filled: the sign-up rule runs again (the page may have changed); **the login field**, among the group's shown,
+   text-like fields that are no search, name, address or birthday field: one that already holds the login (left
+   alone); else `autocomplete=username`; else, for a login with an `@`, an e-mail field (`type=email`, autocomplete
+   `email`, `mailField` words), for one without, a field whose words read as a username (`userField`) that is no
+   e-mail field; else none (nothing to fill: the agent typed it). That field holding another value is
+   `login_mismatch`, nothing filled; **the password against every password field's `minlength`, `maxlength` and
+   `pattern`** (anchored and compiled with the `v` flag, else `u`, as browsers do; an invalid pattern is ignored), else
+   `password_rules` with detail `min_length`, `max_length` or `pattern`, nothing filled. Then the login (when its
+   field is empty) and the password into the new-password field and its repeat (a repeat the page enables only after
+   the first may take up to 1 s, else `not_accepted`/`field_disabled`), each by the paste imitation of step 6;
+   nothing else. The value check, the submit control and the send are step 6's, with one change for sign-ups: a
+   control whose label reads as a log-in or as `signupStop` (social and passkey sign-ups, back, cancel, show/hide,
+   forgotten passwords, newsletters) never counts, in a form's submit controls too, and sign-up words do not stop
+   one. A page error after the click records `submitted`, not `error`.
+4. **The slot** (step 7): `submitted` or no slot → the watch; `not_accepted`, `wrong_site`, `no_submit` (→
+   `no_signup_form`, detail `no_submit`, or `form_method` for a GET), `no_signup_form`, `login_mismatch`,
+   `password_rules`, `no_fields` (→ `no_signup_form`), `error` (→ `no_signup_form`/`page_error`, or
+   `backend_unavailable`/`page_builtins`) → their outcomes, nothing sent; a page that never read the drop file →
+   `timeout`/`drop_unread`; one that read it and never said what came of it within 5 s → `signup_unclear`/`page_result`.
+5. **The watch** of step 8, with this table (early: two equal readings with `rs`; at the end: the last reading):
+
+   | reading (in this order) | outcome |
+   |---|---|
+   | `!o` | `signed_up`, `left_origin` |
+   | `err` (a field the fill touched is marked invalid: "e-mail taken") | `signup_unclear`, `field_error` |
+   | `pw` and not `kept` (a new page asks for a password: the form again, or the site's login page) | `signup_unclear`, `asked_again` |
+   | `pw` and `kept` | keep watching; at the end `signup_unclear`, `form_stays` |
+   | `otp` | `signed_up`, `code` |
+   | nothing asked | `done`'s rule: early after `mv` or 10 equal readings, at the end with `rs` or `mv`: `signed_up`; else `signup_unclear`, `watch` |
+
+   No reading at all is `signup_unclear`, `watch`.
+6. **After every outcome**, once the drop file was uploaded or `arm.js` armed the tab: `clear.js` in the agent's tab
+   (once more when it fails). The tab stays the agent's and nothing is handed over (`Tab` is empty), except: when the
+   clear failed twice, or when its URL carries the password (step 9's check; the outcome becomes
+   `signup_unclear`/`form_method`), the agent's tab is closed.
+
+**Sent or not.** Once the drop file was uploaded, a sign-up ends `signed_up` or `signup_unclear` unless the page
+function or `vaultd` said the form stayed unsent (`not_accepted`, `password_rules`, `login_mismatch`,
+`no_signup_form`, `wrong_site`, `backend_unavailable`/`page_builtins`, `timeout`/`drop_unread`): a Paseo failure, a
+refusal or the deadline after that point is `signup_unclear` with its detail (`deadline` for the deadline), because
+the site may hold the password and vault must keep the record. `signed_up` and `signup_unclear` stand when the deadline
+passes after them.
+
+What changes against a login (THREATS 4.20): the fill no longer runs in a tab no agent script ever ran in, so an
+agent that planted a listener in its tab before the call can read the new password. The builtins check, the drop file,
+the immediate send and the clear stay.
+
 #### The browser-module backend (interface only)
 
 Target `browser:<session>/<tab>`. This package holds the interface and a stub that answers `backend_unavailable`
@@ -1606,7 +1732,12 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
 | `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: its agent endpoint turned off or moved), found no owner socket or one that failed its checks (`paseo_socket`, §9.6), could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved) | maybe | closed | `failed` |
-| `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values | no | closed | `failed` |
+| `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (an unknown `mode`: detail `mode`) | no | closed | `failed` |
+| `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
+| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error`, `asked_again`, `form_stays`, `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
+| `no_signup_form` | v1.4: no sign-up form the fill may take (`no_password`, `many_passwords`, `current_password`, `password_filled`, `change_password`, `form_action`, `login_form`, `no_evidence`, `many_forms`, `no_fields`, `no_submit`, `form_method`, `page_error`) | no | the agent's, stays | the record is deleted |
+| `login_mismatch` | v1.4: the sign-up form's login field holds another login than the request's | no | the agent's, stays | the record is deleted |
+| `password_rules` | v1.4: the password does not fit a password field's `minlength`, `maxlength` or `pattern` (`min_length`, `max_length`, `pattern`); nothing was filled | no | the agent's, stays | the record is deleted |
 
 `vault` marks the record as used and known to the receiver only for `done` and `needs_code` (a password went out). A
 v1.1.0 `vaultd` reports a round that sent the login only as `done` with detail `login_only`; vault (v1.1.1) takes that

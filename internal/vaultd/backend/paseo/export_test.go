@@ -15,3 +15,6 @@ var (
 	ErrSocketCheck = errSocketCheck
 	NodeTmpDir     = nodeTmpDir
 )
+
+// LoginHash is loginHash, the sign-up pre-check's hash of a login.
+var LoginHash = loginHash

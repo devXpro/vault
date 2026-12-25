@@ -1120,7 +1120,8 @@ func embeddedWords(t *testing.T) map[string]any {
 // The word lists are a JSON object of strings with every list the page functions read.
 func TestWordsFile(t *testing.T) {
 	w := embeddedWords(t)
-	for _, k := range []string{"_source", "triggerText", "triggerAttr", "stop", "loginField", "searchField"} {
+	for _, k := range []string{"_source", "triggerText", "triggerAttr", "stop", "loginField", "searchField",
+		"signup", "signupPath", "signupStop", "currentPassword", "changePassword", "mailField", "userField"} {
 		if v, ok := w[k].(string); !ok || v == "" {
 			t.Fatalf("js/words.json: %s missing or not a string", k)
 		}
