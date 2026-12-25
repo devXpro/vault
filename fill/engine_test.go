@@ -49,6 +49,10 @@ type fakeDriver struct {
 	uploadErr error
 	// precheck is arm.js's answer in check mode.
 	precheck map[string]any
+	// snapFails fails the first snapFails snapshots with snapErr (-1: every one).
+	snapFails int
+	snapErr   error
+	snaps     int
 }
 
 func newFake() *fakeDriver {
@@ -107,6 +111,9 @@ func (d *fakeDriver) Reload(_ context.Context, tab string) error {
 func (d *fakeDriver) Snapshot(_ context.Context, tab string) (Snapshot, error) {
 	if err := d.step("snapshot", tab, ""); err != nil {
 		return Snapshot{}, err
+	}
+	if d.snaps++; d.snapFails < 0 || d.snaps <= d.snapFails {
+		return Snapshot{}, d.snapErr
 	}
 	text := "- document:\n"
 	if d.cfg != nil && d.slot == "armed" {
@@ -306,6 +313,42 @@ func TestSignupOverDriver(t *testing.T) {
 		}
 	}
 	noValue(t, d)
+}
+
+// The wait for the login's tab takes a failed snapshot again within PageWait (the bench's F4: a browser that answers
+// before the new tab has a document); a tab that is gone or a refusal ends it at once; failures until PageWait passed
+// end it with the snapshot's failure.
+func TestWaitPageRetriesSnapshot(t *testing.T) {
+	d := newFake()
+	d.snapFails, d.snapErr = 3, &Error{Kind: KindFailed}
+	if res := fillWith(d, ModeLogin); res.Outcome != Done || d.snaps < 4 {
+		t.Fatalf("%+v after %d snapshots", res, d.snaps)
+	}
+	noValue(t, d)
+
+	for _, c := range []struct {
+		err    error
+		want   Outcome
+		detail string
+		snaps  int // the snapshots it took: exactly (> 0) or at least (< 0)
+	}{
+		{&Error{Kind: KindFailed}, BackendUnavailable, "snapshot", -3},
+		{&Error{Kind: KindUnavailable}, BackendUnavailable, "snapshot", -3},
+		{&Error{Kind: KindGone}, TargetGone, "snapshot", 1},
+		{&Error{Kind: KindRefused, Detail: "test_refused"}, BackendUnavailable, "test_refused", 1},
+	} {
+		d := newFake()
+		d.snapFails, d.snapErr = -1, c.err
+		start := time.Now()
+		res := fillWith(d, ModeLogin)
+		if res.Outcome != c.want || res.Detail != c.detail || res.Tab != "" || len(d.uploads) != 0 {
+			t.Fatalf("%v: %+v", c.err, res)
+		}
+		if c.snaps > 0 && d.snaps != c.snaps || c.snaps < 0 && (d.snaps < -c.snaps || time.Since(start) < 300*time.Millisecond) {
+			t.Fatalf("%v: %d snapshots in %v", c.err, d.snaps, time.Since(start))
+		}
+		noValue(t, d)
+	}
 }
 
 // A refusal before any value reached a page ends backend_unavailable with the refusal's detail, at any such step;

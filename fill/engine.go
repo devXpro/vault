@@ -385,14 +385,24 @@ func (j *job) open(ctx context.Context, pageURL string) (Result, bool) {
 // waitPage waits for the fill's tab on an allowed origin. It goes on at once when the snapshot shows a text box, else
 // once the page has been on an allowed origin for PageGrace, counted from the first of the consecutive snapshots on
 // one: a field with opacity 0 or a pop-up past the snapshot's cut never shows there, and ensureForm and arm.js decide
-// from the page itself. When PageWait passed it goes on if the page is on an allowed origin, else it is wrong_site.
+// from the page itself. When PageWait passed it goes on if the page is on an allowed origin, else it is wrong_site. A
+// snapshot that fails (a browser that answers while the new tab has no document yet, F4) is taken again within
+// PageWait, as one off the origins; a tab that is gone, a refusal, the deadline, or a failure when PageWait passed end
+// the wait with the snapshot's failure.
 func (j *job) waitPage(ctx context.Context) (Result, bool) {
 	until := time.Now().Add(j.t.PageWait)
 	var since time.Time // the first of the consecutive snapshots on an allowed origin; zero while off them
 	for {
 		s, err := j.snapshot(ctx)
 		if err != nil {
-			return fail(err, "snapshot"), false
+			if k := kindOf(err); k == KindGone || k == KindRefused || k == kindDeadline || time.Now().After(until) {
+				return fail(err, "snapshot"), false
+			}
+			since = time.Time{}
+			if !sleep(ctx, j.t.Step*2) {
+				return result(Timeout, "page_wait"), false
+			}
+			continue
 		}
 		now, on := time.Now(), origin.Allowed(s.URL, j.origins)
 		switch {
