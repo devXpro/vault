@@ -452,7 +452,8 @@ func TestWordsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range []string{"_source", "triggerText", "triggerAttr", "stop", "loginField", "searchField",
-		"signup", "signupPath", "signupStop", "currentPassword", "changePassword", "mailField", "userField"} {
+		"signup", "signupPath", "signupStop", "currentPassword", "changePassword", "mailField", "userField",
+		"forgotPassword"} {
 		if v, ok := w[k].(string); !ok || v == "" {
 			t.Fatalf("js/words.json: %s missing or not a string", k)
 		}
