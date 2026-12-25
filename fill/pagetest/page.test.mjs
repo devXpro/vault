@@ -184,8 +184,10 @@ const pages = {
     </script>`),
   // SR4 M1 fix 1: a formless login whose only button is a show-password toggle outside the field's wrapper; it flips
   // the field's type in a microtask, as a framework's state update does. Clicking it sends nothing.
-  '/eye': () => page(`<div id="app"><input name="u" autocomplete="username"><input name="p" type="password">
-    <span><button type="button" id="eye">Show</button></span></div><script>
+  // EF3: ?icon=1 an icon toggle (no label the word lists can read) instead of "Show".
+  '/eye': (u) => page(`<div id="app"><input name="u" autocomplete="username"><input name="p" type="password">
+    <span><button type="button" id="eye">${u.searchParams.has('icon') ? '<svg width="16" height="16"></svg>' :
+    'Show'}</button></span></div><script>
     document.getElementById('eye').addEventListener('click', () => queueMicrotask(() => {
       const p = document.querySelector('input[name=p]'); p.type = p.type === 'password' ? 'text' : 'password'; }));
     </script>`),
@@ -640,6 +642,25 @@ const pages = {
     'type="email"><button type="submit">Sign up</button></form>' : '<h2>Register</h2><form action="/submit" ' +
     'method="post"><input name="email" type="email" autocomplete="email"><p>A link to set a new password will be ' +
     'sent to your e-mail address.</p><button type="submit" name="register">Register</button></form>'}`),
+  // EF3 F16: a framework's login page: a form with neither method nor action (a GET to the page itself if the browser
+  // sent it), a show-password button beside the field's wrapper (not inside it), and a type=button "Log In" whose own
+  // click handler posts the fields with fetch and shows the next view. ?get=1: a real GET form instead ("Log In" a
+  // submit control, no handler). Every submission event is counted in sessionStorage "submits", a click on the
+  // toggle recorded as "eye".
+  '/login-next': (u) => page(`<form class="login-form"><div><label for="email">Email address</label><div>
+    <input id="email" name="email" type="text" required></div></div><div><div style="position:relative"><div>
+    <label for="password">Password</label><div><input id="password" name="password" type="password" required></div>
+    </div><button type="button" aria-label="show password" id="eye"><svg width="18" height="16"></svg></button></div>
+    </div><div><button type="${u.searchParams.has('get') ? 'submit' : 'button'}" id="go"><span>Log In</span></button>
+    </div></form><script>
+    window.addEventListener('submit', () => sessionStorage.setItem('submits',
+      String(Number(sessionStorage.getItem('submits') || 0) + 1)), true);
+    document.getElementById('eye').addEventListener('click', () => { const p = document.getElementById('password');
+      p.type = p.type === 'password' ? 'text' : 'password'; sessionStorage.setItem('eye', '1'); });
+    if (${!u.searchParams.has('get')}) document.getElementById('go').addEventListener('click', async () => {
+      const q = (id) => document.getElementById(id).value;
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams({ email: q('email'), password: q('password') }) });
+      document.body.innerHTML = '<p>Welcome back</p>'; });</script>`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -1577,16 +1598,20 @@ test('M1: a form whose only inner button is a toggle and whose submit sits outsi
   await own.close();
 });
 
-test('M1: a click that turns the password field into text (a visibility toggle): not_accepted/wrong_control, wiped', async () => {
-  const own = await tab('/eye');
-  const before = got.site.length;
-  const r = await vaultdFill(own);
-  assert.deepEqual(r.slot, { s: 'not_accepted', l: true, p: true, d: 'wrong_control' });
-  assert.equal(got.site.length, before, 'nothing reached the site');
-  assert.equal(await own.getAttribute('input[name=p]', 'type'), 'text', 'the test must click the toggle');
-  assert.deepEqual(await values(own), [], 'the fields were emptied');
-  assert.ok(!(await html(own)).includes(PASSWORD));
-  await own.close();
+test('M1: a click that turns the password field into text (a visibility toggle): not_accepted/wrong_control, wiped; a toggle labelled "Show" is never clicked (EF3: no_submit), nothing sent, wiped', async () => {
+  for (const [q, slot, type] of [['?icon=1', { s: 'not_accepted', l: true, p: true, d: 'wrong_control' }, 'text'],
+    ['', { s: 'no_submit', l: true, p: true, d: '' }, 'password']]) {
+    const own = await tab('/eye' + q);
+    const before = got.site.length;
+    const r = await vaultdFill(own);
+    assert.deepEqual(r.slot, slot, q);
+    assert.equal(got.site.length, before, `${q}: nothing reached the site`);
+    assert.equal(await own.getAttribute('input[name=p]', 'type'), type,
+      q ? 'the test must click the icon toggle' : 'the labelled toggle is never clicked');
+    assert.deepEqual(await values(own), [], `${q}: the fields were emptied`);
+    assert.ok(!(await html(own)).includes(PASSWORD), q);
+    await own.close();
+  }
 });
 
 test('M2: a numeric 8-digit login in a one-page form with a wrong password is never a code field', async () => {
@@ -3169,4 +3194,35 @@ test('EF2 F11 (a login\'s part): a login step the site answers with the same ste
   assert.equal(y.armed, 'armed');
   assert.deepEqual(await probeUntil(pl, m2, (z) => z.mv && z.rs), { ...NOTHING_ASKED, mv: true }, 'login_sent');
   await pl.close();
+});
+
+// EF3 (vault v1.4): the engine's fixes after the fill bench's site campaign (F14-F18), each on a page with the real
+// site's pattern (no site's code or name).
+
+test('EF3 F16: a framework login (no method or action, a show-password button beside the field\'s wrapper, a type=button "Log In" whose handler posts with fetch): "Log In" is clicked, never the toggle, no submission event, the site got both, the URL stays clean; a real GET form is still refused (form_method), nothing sent, no value in the URL', async () => {
+  const own = await tab('/login-next');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark, selector: 'input[name=email]' });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, 'before EF3: requestSubmit, a GET, form_method');
+  await own.waitForSelector('text=Welcome back');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, PASSWORD]);
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('submits')), null, 'no submission event');
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('eye')), null, 'the toggle was not clicked');
+  assert.equal(own.url(), `${SITE}/login-next`);
+  await own.close();
+
+  const get = await tab('/login-next?get=1');
+  const m2 = newMark();
+  const n = got.site.length;
+  const g = await vaultdRound(get, { mark: m2, selector: 'input[name=email]' });
+  assert.deepEqual(g.slot, { s: 'no_submit', l: true, p: true, d: 'form_method' });
+  assert.equal(await get.evaluate(() => sessionStorage.getItem('submits')), '1', 'the browser\'s submission, stopped');
+  assert.equal(got.site.length, n, 'nothing sent');
+  assert.equal(get.url(), `${SITE}/login-next?get=1`, 'no value in the URL');
+  assert.deepEqual(await values(get), [], 'the fields emptied');
+  await get.close();
 });

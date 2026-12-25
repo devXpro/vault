@@ -473,7 +473,9 @@
   //   4. no form: within the nearest 5 ancestors, the nearest shown submit control; else the nearest ancestor with
   //      exactly one shown button; adornments never count.
   // In 2 and 4's second search, a button whose own label (text, aria-label) reads as a stop word (sign up, passkey...)
-  // never counts. Sign-up mode (su, by default the round's mode; the login mode's sign-up check asks for it too): a
+  // never counts, nor one whose label (text, aria-label, title, value) reads as signupStop (show, hide, back, cancel...:
+  // a show-password button the page put beside its field's wrapper, EF3 F16, whose count made a form with a type=button
+  // "Log in" go out by requestSubmit, a GET the page never handles). Sign-up mode (su, by default the round's mode; the login mode's sign-up check asks for it too): a
   // control whose label (text, aria-label, title, value) reads as a log-in (triggerText) or as signupStop (social and
   // passkey sign-ups, back, cancel, show...) never counts, in 1 too; sign-up words do. And in the sign-up mode's round
   // (not the login mode's check), for a password field that says it is a new one (its id or name reads as a sign-up,
@@ -491,7 +493,8 @@
   const submitter = (f, fields, su = SIGNUP) => {
     const ok = (b) => !adornment(b, fields);
     const go = su ? (b) => ok(b) && !reads(RX.triggerText, ctlWords(b)) && !reads(RX.signupStop, ctlWords(b)) :
-      (b) => ok(b) && !reads(RX.stop, [words(b.textContent), words(b.getAttribute('aria-label'))]);
+      (b) => ok(b) && !reads(RX.stop, [words(b.textContent), words(b.getAttribute('aria-label'))]) &&
+        !reads(RX.signupStop, ctlWords(b));
     if (f.form) {
       const all = Array.from(f.form.querySelectorAll(SUBMITS));
       const subs = su ? all.filter(go) : all;
