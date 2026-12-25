@@ -8,9 +8,10 @@
   // It runs in the page's main world: a login in a tab vaultd opened itself (no agent script ever ran in it), a sign-up
   // in the agent's own tab (below; docs/THREATS.md 4.20). The builtins it
   // needs are taken here, before the values exist, judged by the toString of a fresh about:blank frame (the pristine
-  // realm). Those on the value path are refused when a script of the page replaced them with non-native code; the
-  // others are then taken from the pristine realm. A page script that ran first could still hide a replacement from
-  // that check (docs/THREATS.md 4.2).
+  // realm). One a script of the page replaced (with its own code, a Proxy, a bound function) is taken from the
+  // pristine realm instead, the value path's too (v1.4, EF1), so that the fill never calls page code with a value;
+  // without a pristine realm such a replacement refuses the fill. A page script that ran first could still fake the
+  // realm (docs/THREATS.md 4.2).
   // They are called through the Reflect.apply taken here, never through a method looked up later, so a replacement
   // made after this point (Function.prototype.call, TextDecoder.prototype.decode, the value setter) is never used.
   //
@@ -207,22 +208,22 @@
   // The pristine realm (docs/THREATS.md "Page builtins"): a hidden about:blank frame made here, in this task, so that
   // no page script runs between its creation and the reads below. Its Function.prototype.toString judges every builtin:
   // the page's own one may be a wrapper that prints other wrappers as native code (an error-monitoring SDK does).
-  // The frame counts only when it is a real, fresh child of win: the creating builtins of the page are native by its
-  // judge, it is win's indexed child (an index of a WindowProxy cannot be redefined by a script), its frameElement is
-  // the element made here, its document an empty about:blank, its realm not win's. Else (realm null) the check runs
-  // as before, judged by the page's toString. The frame carries the attribute <mark>-p; clear.js removes it.
+  // The frame counts only when it is a real, fresh child of win: the page's builtins that make it (createElement,
+  // appendChild, the contentWindow getter, and Reflect.apply and getOwnPropertyDescriptor, which every call and lookup
+  // here goes through) are native by its judge and print the same text as the frame's own (a Proxy or a bound function
+  // prints no name), it is win's indexed child (an index of a WindowProxy cannot be redefined by a script), its
+  // frameElement is the element made here, its document an empty about:blank, its realm not win's. Else (realm null)
+  // the check runs as before v1.1.8, judged by the page's toString. Only then is the frame marked, with its own
+  // setAttribute (the page's is no part of the realm and may be wrapped, EF1 F7): <mark>-p, which clear.js removes,
+  // aria-hidden and hidden.
   const PRISTINE = CFG.m + '-p';
   const realm = (() => {
     let frame = null;
     try {
       const make = win.Document.prototype.createElement;
       const add = win.Node.prototype.appendChild;
-      const mark = win.Element.prototype.setAttribute;
       const cw = (A(gopd, null, [win.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get;
       frame = A(make, doc, ['iframe']);
-      A(mark, frame, [PRISTINE, '']);
-      A(mark, frame, ['aria-hidden', 'true']);
-      A(mark, frame, ['hidden', '']);
       frame.style.cssText = 'display:none !important'; // CSSOM: a CSP without unsafe-inline blocks only the attribute
       A(add, doc.documentElement, [frame]);
       const iw = A(cw, frame, []);
@@ -237,8 +238,16 @@
       const fresh = child && iw !== win && iw.Function !== win.Function && iw.parent === win &&
         iw.frameElement === frame && iw.location.href === 'about:blank' && !!d.body && d.body.firstChild === null &&
         iw.frames.length === 0;
-      if (fresh && nativeBy(T, T) && nativeBy(T, A) && nativeBy(T, gopd) && nativeBy(T, make) && nativeBy(T, add) &&
-        nativeBy(T, mark) && nativeBy(T, cw)) return { iw, T, frame };
+      const twin = (f, g) => nativeBy(T, f) && A(T, f, []) === A(T, g, []);
+      if (fresh && nativeBy(T, T) && twin(A, iw.Reflect.apply) && twin(gopd, iw.Object.getOwnPropertyDescriptor) &&
+        twin(make, iw.Document.prototype.createElement) && twin(add, iw.Node.prototype.appendChild) &&
+        twin(cw, (A(gopd, null, [iw.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get)) {
+        const mark = iw.Element.prototype.setAttribute;
+        A(mark, frame, [PRISTINE, '']);
+        A(mark, frame, ['aria-hidden', 'true']);
+        A(mark, frame, ['hidden', '']);
+        return { iw, T, frame };
+      }
     } catch (e) { /* no pristine realm: the check below runs as before */ }
     try { if (frame) frame.remove(); } catch (e) { /* ignore */ }
     return null;
@@ -310,20 +319,42 @@
   });
   const B = take(win);
   const P = realm ? take(realm.iw) : null;
-  // The value path: builtins that receive the key, the drop file's bytes or text, a value, or that the awaits and the
-  // checks rest on (Button: an instanceof test, only the page's own constructor answers it). They are always the
-  // page's, and the fill is refused when one of them is not native. Every other one (listeners, timers, the events
-  // that carry no value, clicks, attributes, form getters, URL) that is not native, or whose text differs from its
-  // pristine counterpart's (a bound or another native function), is taken from the pristine realm instead.
-  const VALUE = { __proto__: null, apply: 1, gopd: 1, proto: 1, hasOwn: 1, importKey: 1, decrypt: 1, parse: 1,
-    TextDecoder: 1, decode: 1, atob: 1, charCodeAt: 1, Uint8Array: 1, InputEvent: 1, Promise: 1, then: 1, dispatch: 1,
-    setValue: 1, getValue: 1, Button: 1, RegExp: 1, exec: 1 };
+  // Which of them the fill calls (EF1 F1): the page's own when it is native and, with a pristine realm, prints the same
+  // text as its pristine counterpart; else the pristine realm's, called on the page's objects (a method, getter or
+  // setter of the browser checks its receiver's interface, not its realm), so that a page's wrapper, a Proxy or a bound
+  // function is never called, with a value or without. That holds for the value path too: the builtins that receive
+  // the key, the drop file's bytes or text, or a value (Reflect.apply and the descriptor and prototype lookups,
+  // crypto.subtle's importKey and decrypt, JSON.parse, TextDecoder and decode, atob, charCodeAt, Uint8Array, InputEvent,
+  // dispatchEvent, the value setter and getter, the paste's DataTransfer and setData, and in sign-up mode RegExp and
+  // exec). Only the page's own can serve for OWN: Promise and then (an await runs on the page's own promises, whatever
+  // is called) and HTMLButtonElement (an instanceof test answers only with the page's own constructor); Reflect.apply
+  // and getOwnPropertyDescriptor were checked with the realm. One of those that is not native refuses the fill
+  // (tampered), and so does any other one when there is no pristine realm (judged by the page's toString, as before
+  // v1.1.8). The optional ones (the paste's ClipboardEvent, DataTransfer and setData, getRandomValues) are taken from
+  // the realm the same way, and without one are checked where they are used (the paste event is left out, a fixed
+  // pause), never a refusal.
+  const OWN = { __proto__: null, apply: 1, gopd: 1, Promise: 1, then: 1, Button: 1 };
+  const OPTIONAL = { __proto__: null, ClipboardEvent: 1, DataTransfer: 1, setData: 1, getRandomValues: 1 };
   const same = (a, b) => {
     try { return A(fnText, a, []) === A(fnText, b, []); } catch (e) { return false; }
   };
   let pristineUsed = false;
+  let intact = native(fnText);
+  for (const k in B) {
+    if ((k === 'requestSubmit' || k === 'submitter') && !B[k]) continue; // older browsers: optional
+    if ((k === 'RegExp' || k === 'exec') && !SIGNUP) continue; // a login never runs a value through them
+    if (native(B[k]) && (!P || OWN[k] === 1 || same(B[k], P[k]))) continue;
+    if (P && OWN[k] !== 1 && native(P[k])) {
+      B[k] = P[k];
+      pristineUsed = true;
+      continue;
+    }
+    if (OPTIONAL[k] !== 1) intact = false;
+  }
   // An await reads the awaited promise's "constructor" (and, for a promise of another realm, calls its "then"): both
-  // must be the natives, as data properties, in the realm of this function and in the page's (a frame may differ).
+  // must be the natives, as data properties, in the realm of this function and in the page's (a frame may differ), and
+  // in the pristine realm's while it serves (its crypto.subtle answers with promises of its receiver's realm, the
+  // page's; this does not rest on that). The awaited promises' prototype is read with the lookup chosen above.
   const dataIs = (o, name, v) => {
     const d = A(gopd, null, [o, name]);
     return !!d && d.get === undefined && d.set === undefined && d.value === v;
@@ -332,23 +363,11 @@
   const codeCtor = desc(IP, 'constructor').value;
   const codeThen = desc(IP, 'then').value;
   const promisesIntact = () => dataIs(B.Promise.prototype, 'constructor', B.Promise) &&
-    dataIs(B.Promise.prototype, 'then', B.then) && dataIs(IP, 'constructor', codeCtor) && dataIs(IP, 'then', codeThen);
-  let intact = native(fnText) && native(codeCtor) && native(codeThen) && !!codeCtor && codeCtor.prototype === IP &&
+    dataIs(B.Promise.prototype, 'then', B.then) && dataIs(IP, 'constructor', codeCtor) && dataIs(IP, 'then', codeThen) &&
+    (!pristineUsed || dataIs(P.Promise.prototype, 'constructor', P.Promise) &&
+      dataIs(P.Promise.prototype, 'then', P.then));
+  intact = intact && native(codeCtor) && native(codeThen) && !!codeCtor && codeCtor.prototype === IP &&
     promisesIntact();
-  for (const k in B) {
-    if ((k === 'requestSubmit' || k === 'submitter') && !B[k]) continue; // older browsers: optional
-    // Optional/guarded at use: a missing or non-native one is not "tampered" (the paste event is skipped, or a fixed
-    // pause is used), so a value never flows through a replacement of them.
-    if (k === 'ClipboardEvent' || k === 'DataTransfer' || k === 'setData' || k === 'getRandomValues') continue;
-    if ((k === 'RegExp' || k === 'exec') && !SIGNUP) continue; // a login never runs a value through them
-    if (native(B[k]) && (!P || VALUE[k] === 1 || same(B[k], P[k]))) continue;
-    if (P && VALUE[k] !== 1 && native(P[k])) {
-      B[k] = P[k];
-      pristineUsed = true;
-      continue;
-    }
-    intact = false;
-  }
   // URL and its origin getter go together: an object of one realm, the getter of the same.
   if (P && (B.URL === P.URL) !== (B.urlOrigin === P.urlOrigin)) {
     B.URL = P.URL;
