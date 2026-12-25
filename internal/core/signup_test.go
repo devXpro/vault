@@ -45,7 +45,7 @@ func signupIn(tgt string) SignupIn {
 
 // keyed asks for a sign-up and has the receiver publish its key with rules after its pre-check; it returns the request
 // and the mint confirmation.
-func (e *env) keyed(r *receiver, in SignupIn, rules *wire.Rules) (string, contract.OutboxItem) {
+func (e *env) keyed(r *receiver, in SignupIn) (string, contract.OutboxItem) {
 	e.t.Helper()
 	id, _ := e.signup(e.alice, in)
 	ev := r.poll()
@@ -58,18 +58,17 @@ func (e *env) keyed(r *receiver, in SignupIn, rules *wire.Rules) (string, contra
 	if kn == nil {
 		e.t.Fatalf("no key_needed for the sign-up: %+v", ev)
 	}
-	if err := r.publishSignup(id, kn.NotAfter, wire.ModeSignup, rules); err != nil {
+	if err := r.publishSignup(id, kn.NotAfter, wire.ModeSignup, nil); err != nil {
 		e.t.Fatalf("key: %v", err)
 	}
 	return id, e.item(confirmID(id))
 }
 
-// approved runs a sign-up up to the phone's approval and returns the request, the record id and the password the
-// phone made.
-func (e *env) approved(r *receiver, in SignupIn) (string, string, string) {
+// approved runs a sign-up up to the phone's approval and returns the request and the record id.
+func (e *env) approved(r *receiver, in SignupIn) (string, string) {
 	e.t.Helper()
-	id, item := e.keyed(r, in, nil)
-	res, made := e.phone.mint(item, e.clock.now())
+	id, item := e.keyed(r, in)
+	res, _ := e.phone.mint(item, e.clock.now())
 	if err := e.svc.Result(e.ctx, e.alice, res); err != nil {
 		e.t.Fatal(err)
 	}
@@ -77,7 +76,7 @@ func (e *env) approved(r *receiver, in SignupIn) (string, string, string) {
 	if req.State != stApproved || req.Record == "" {
 		e.t.Fatalf("after the approval: %s, record %q", req.State, req.Record)
 	}
-	return id, req.Record, made["password"]
+	return id, req.Record
 }
 
 // filling hands the envelope of an approved sign-up to the receiver.
@@ -235,7 +234,7 @@ func TestSignupChecks(t *testing.T) {
 		{SignupIn{Site: signupSite, Receiver: "mac", Target: target}, "login"},
 		{SignupIn{Site: signupSite, Login: strings.Repeat("a", 257), Receiver: "mac", Target: target}, "login"},
 		{SignupIn{Site: signupSite, Login: "a\nb", Receiver: "mac", Target: target}, "login"},
-		{SignupIn{Site: signupSite, Login: "a‮b", Receiver: "mac", Target: target}, "login"},
+		{SignupIn{Site: signupSite, Login: "a\u202eb", Receiver: "mac", Target: target}, "login"},
 		{SignupIn{Site: signupSite, Login: "   ", Receiver: "mac", Target: target}, "login"},
 		{SignupIn{Site: signupSite, Login: "a", Receiver: "Mac", Target: target}, "receiver"},
 		{SignupIn{Site: signupSite, Login: "a", Receiver: "mac", Target: "nope"}, "target"},
@@ -332,7 +331,7 @@ func TestSignupChecks(t *testing.T) {
 		t.Fatalf("the budget: %v", err)
 	}
 	// 499 records and one open sign-up are 500: a new sign-up is refused, with a count and nothing else.
-	if err := e2.svc.update(e2.ctx, b.Acc, b.Sub, func(st *State, now time.Time) error {
+	if err := e2.svc.update(e2.ctx, b.Acc, b.Sub, func(st *State, _ time.Time) error {
 		st.Confirms = nil
 		for i := range maxRecords - 1 {
 			st.Records = append(st.Records, Record{ID: newID("rec_"), Alias: fmt.Sprintf("r%03d", i),
@@ -470,7 +469,7 @@ func TestSignupTimeouts(t *testing.T) {
 	}
 	r.poll()
 	e.clock.add(time.Second)
-	id, _ = e.keyed(r, signupIn(target), nil)
+	id, _ = e.keyed(r, signupIn(target))
 	e.clock.add(confirmLife + confirmSlack)
 	if got := e.state(a).request(id).State; got != statusExpired {
 		t.Fatalf("confirming: %s", got)
@@ -526,7 +525,7 @@ func TestSignupRecordTable(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e, r := signupEnv(t)
 			a := e.alice
-			id, recID, _ := e.approved(r, signupIn(target))
+			id, recID := e.approved(r, signupIn(target))
 			c.end(e, r, id)
 			st := e.state(a)
 			req := st.request(id)
@@ -562,7 +561,7 @@ func TestSignupRecordTable(t *testing.T) {
 	// The person deleted the login while the receiver fills: the request ends as reported, nothing comes back.
 	e, r := signupEnv(t)
 	a := e.alice
-	id, recID, _ := e.approved(r, signupIn(target))
+	id, recID := e.approved(r, signupIn(target))
 	e.filling(r, id)
 	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secLogins, Row: recID,
 		Action: actDelete}); err != nil {
@@ -578,7 +577,7 @@ func TestSignupRecordTable(t *testing.T) {
 	// Deleted before the receiver took the envelope: the request ends and its key goes, so nothing is filled with a
 	// password nobody keeps.
 	e.clock.add(time.Second)
-	id, recID, _ = e.approved(r, signupIn(target))
+	id, recID = e.approved(r, signupIn(target))
 	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secLogins, Row: recID,
 		Action: actDelete}); err != nil {
 		t.Fatal(err)
@@ -605,19 +604,19 @@ func (e *env) revokeMac(r *receiver) {
 func TestSignupReplace(t *testing.T) {
 	e, r := signupEnv(t)
 	a := e.alice
-	id1, rec1, _ := e.approved(r, signupIn(target))
+	id1, rec1 := e.approved(r, signupIn(target))
 	e.filling(r, id1)
 	r.report(id1, wire.OutcomeSignupUnclear)
 	// Another login of the same site, unconfirmed too.
 	other := signupIn(target)
 	other.Login = "bella@example.com"
 	e.clock.add(time.Second)
-	idB, recB, _ := e.approved(r, other)
+	idB, recB := e.approved(r, other)
 	e.filling(r, idB)
 	r.report(idB, wire.OutcomeSignupUnclear)
 
 	e.clock.add(time.Second)
-	id2, rec2, _ := e.approved(r, signupIn(target))
+	id2, rec2 := e.approved(r, signupIn(target))
 	if st := e.state(a); st.record(rec2).Alias != "example.com-3" || st.record(rec1) == nil {
 		t.Fatalf("the second attempt: %+v; the first must stay until the site takes one", st.record(rec2))
 	}
@@ -628,7 +627,7 @@ func TestSignupReplace(t *testing.T) {
 	}
 
 	e.clock.add(time.Second)
-	id3, rec3, _ := e.approved(r, signupIn(target))
+	id3, rec3 := e.approved(r, signupIn(target))
 	e.filling(r, id3)
 	r.report(id3, wire.OutcomeSignedUp)
 	st := e.state(a)
@@ -646,13 +645,13 @@ func TestSignupAlias(t *testing.T) {
 	e, r := signupEnv(t)
 	a := e.alice
 	e.addRecord(a, "https://example.com", "example.com", "u", "p")
-	_, item := e.keyed(r, signupIn(target), nil)
+	_, item := e.keyed(r, signupIn(target))
 	if got := item.Mint.Bound["alias"]; got != "example.com-2" {
 		t.Fatalf("alias %s", got)
 	}
 	// A second open sign-up of the site gets the next one.
 	in := signupIn(target2)
-	_, item2 := e.keyed(r, in, nil)
+	_, item2 := e.keyed(r, in)
 	if got := item2.Mint.Bound["alias"]; got != "example.com-3" {
 		t.Fatalf("alias %s", got)
 	}
@@ -700,7 +699,7 @@ func TestSignupSwapGap(t *testing.T) {
 	if e.state(a).needsName(&old) {
 		t.Fatal("a single login needs a name")
 	}
-	_, recID, _ := e.approved(r, signupIn(target))
+	_, recID := e.approved(r, signupIn(target))
 	st := e.state(a)
 	if !st.needsName(st.record(old.ID)) || st.needsName(st.record(recID)) || st.record(recID).Alias != "example.com-2" {
 		t.Fatalf("swap gap: old %v, new %v %q", st.needsName(st.record(old.ID)), st.needsName(st.record(recID)),
@@ -719,7 +718,7 @@ func TestSignupResults(t *testing.T) {
 		{"denied", func(e *env, it contract.OutboxItem) contract.NotifyResult {
 			return e.phone.decideMint(it, contract.ResultDenied, "", "", "", e.clock.now())
 		}, statusDenied, ""},
-		{"expired", func(e *env, it contract.OutboxItem) contract.NotifyResult {
+		{"expired", func(_ *env, it contract.OutboxItem) contract.NotifyResult {
 			return contract.NotifyResult{ID: it.ID, State: contract.ResultExpired}
 		}, statusExpired, ""},
 		{"rules", func(e *env, it contract.OutboxItem) contract.NotifyResult {
@@ -728,10 +727,10 @@ func TestSignupResults(t *testing.T) {
 		{"receiver_key", func(e *env, it contract.OutboxItem) contract.NotifyResult {
 			return e.phone.decideMint(it, contract.ResultFailed, contract.ReasonReceiverKey, "", "", e.clock.now())
 		}, statusFailed, contract.ReasonReceiverKey},
-		{"no devices", func(e *env, it contract.OutboxItem) contract.NotifyResult {
+		{"no devices", func(_ *env, it contract.OutboxItem) contract.NotifyResult {
 			return contract.NotifyResult{ID: it.ID, State: contract.ResultNoDevices, Reason: contract.ReasonNoKeys}
 		}, statusNoDevice, ""},
-		{"refused", func(e *env, it contract.OutboxItem) contract.NotifyResult {
+		{"refused", func(_ *env, it contract.OutboxItem) contract.NotifyResult {
 			return contract.NotifyResult{ID: it.ID, State: contract.ResultRefused, Reason: contract.RefusedRateLimited}
 		}, statusFailed, failConfirmLimit},
 		{"a v1 signature", func(e *env, it contract.OutboxItem) contract.NotifyResult {
@@ -749,7 +748,7 @@ func TestSignupResults(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e, r := signupEnv(t)
 			a := e.alice
-			id, item := e.keyed(r, signupIn(target), nil)
+			id, item := e.keyed(r, signupIn(target))
 			if err := e.svc.Result(e.ctx, a, c.res(e, item)); err != nil {
 				t.Fatal(err)
 			}
@@ -808,9 +807,9 @@ func TestGenRule(t *testing.T) {
 		{basic, &wire.Rules{MinLength: 65}, contract.GenerateRule{}, false},
 		{basic, &wire.Rules{MinLength: 64}, rule(b, 64, 0, 0, ""), true},
 		{basic, &wire.Rules{MinLength: 20, MaxLength: 16}, contract.GenerateRule{}, false},
-		{basic, &wire.Rules{PasswordRules: "minlength: 10; maxlength: 30;"}, rule(b, 10, 30, 0, ""), true},
-		{basic, &wire.Rules{MaxLength: 20, PasswordRules: "maxlength: 30"}, rule(b, 0, 20, 0, ""), true},
-		{basic, &wire.Rules{MinLength: 12, PasswordRules: "minlength: 8"}, rule(b, 12, 0, 0, ""), true},
+		{basic, &wire.Rules{PasswordRules: "minlength: 10; maxlength: 30;"}, rule(b, 10, 30, 0, ""), true}, //nolint:gosec // G101: a form's passwordrules, no credential
+		{basic, &wire.Rules{MaxLength: 20, PasswordRules: "maxlength: 30"}, rule(b, 0, 20, 0, ""), true},   //nolint:gosec // G101: a form's passwordrules, no credential
+		{basic, &wire.Rules{MinLength: 12, PasswordRules: "minlength: 8"}, rule(b, 12, 0, 0, ""), true},    //nolint:gosec // G101: a form's passwordrules, no credential
 		{basic, &wire.Rules{PasswordRules: "maxlength: 6"}, contract.GenerateRule{}, false},
 		// Classes: letters and digits only allow no dash.
 		{basic, &wire.Rules{PasswordRules: "required: lower; required: upper; required: digit;"}, rule(n, 0, 0, 0, ""), true},
@@ -835,11 +834,11 @@ func TestGenRule(t *testing.T) {
 		{basic, &wire.Rules{PasswordRules: "max-consecutive: 0"}, rule(b, 0, 0, 1, ""), true},
 		// An attribute with a part that does not parse is ignored as a whole; unknown properties are ignored.
 		{basic, &wire.Rules{PasswordRules: "minlength 10; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "required: emoji; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "minlength: ten; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},
+		{basic, &wire.Rules{PasswordRules: "required: emoji; maxlength: 6"}, rule(b, 0, 0, 0, ""), true}, //nolint:gosec // G101: a form's passwordrules, no credential
+		{basic, &wire.Rules{PasswordRules: "minlength: ten; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},  //nolint:gosec // G101: a form's passwordrules, no credential
 		{basic, &wire.Rules{PasswordRules: "required: [abc; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},
 		{basic, &wire.Rules{PasswordRules: "required: lower,; maxlength: 6"}, rule(b, 0, 0, 0, ""), true},
-		{basic, &wire.Rules{PasswordRules: "foo: bar; MaxLength: 30"}, rule(b, 0, 30, 0, ""), true},
+		{basic, &wire.Rules{PasswordRules: "foo: bar; MaxLength: 30"}, rule(b, 0, 30, 0, ""), true}, //nolint:gosec // G101: a form's passwordrules, no credential
 		// The pattern goes to the phone as it is when it is printable ASCII.
 		{basic, &wire.Rules{Pattern: "[A-Za-z0-9-]{8,}"}, rule(b, 0, 0, 0, "[A-Za-z0-9-]{8,}"), true},
 		{basic, &wire.Rules{Pattern: "[ą-ż]+"}, contract.GenerateRule{}, false},
@@ -871,10 +870,10 @@ func TestSignupScreen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the manifest: %v", err)
 	}
-	id1, rec1, _ := e.approved(r, signupIn(target))
+	id1, rec1 := e.approved(r, signupIn(target))
 	other := signupIn(target2)
 	other.Login = "bella@example.com"
-	id2, rec2, _ := e.approved(r, other)
+	id2, rec2 := e.approved(r, other)
 	e.filling(r, id1)
 	e.filling(r, id2)
 	r.report(id1, wire.OutcomeSignedUp)

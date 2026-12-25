@@ -789,7 +789,11 @@ var precheckOutcomes = []backend.Outcome{backend.WrongSite, backend.TargetGone, 
 func (d *Daemon) runPrecheck(ctx context.Context, ev wire.Event) (backend.Outcome, string, wire.Rules) {
 	prefix := backend.Prefix(ev.Target)
 	if prefix == wire.BackendPaseo {
-		if _, ok := d.targetLabel(ev.Target); !ok {
+		d.mu.Lock()
+		bt, ok := d.bound[ev.Target]
+		ok = ok && !d.now().After(bt.until)
+		d.mu.Unlock()
+		if !ok {
 			// Not a target the agent made with vault_target in the last 30 minutes (SR2 L6).
 			return backend.TargetGone, "unbound", wire.Rules{}
 		}

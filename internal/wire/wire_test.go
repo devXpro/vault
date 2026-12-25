@@ -72,7 +72,7 @@ func TestJSONShapes(t *testing.T) {
 			Mode: wire.ModeSignup, Site: "https://example.com", Login: "alice@example.com"},
 			`{"type":"key_needed","req":"lr_x","round":2,"not_after":9,"target":"paseo:a/b","mode":"signup","site":"https://example.com","login":"alice@example.com"}`},
 		{wire.Key{Common: wire.Common{Rcv: "r", Cap: "c", TS: 1, N: "n"}, Req: "lr_x", Round: 2, Kid: "k", Pub: "p",
-			NotAfter: 9, Sig: "s", Mode: wire.ModeSignup, Rules: &wire.Rules{MinLength: 8, MaxLength: 32,
+			NotAfter: 9, Sig: "s", Mode: wire.ModeSignup, Rules: &wire.Rules{MinLength: 8, MaxLength: 32, //nolint:gosec // G101: a form's passwordrules, no credential
 				Pattern: "[A-Za-z0-9]+", PasswordRules: "minlength: 8; required: digit;"}},
 			`{"rcv":"r","cap":"c","ts":1,"n":"n","req":"lr_x","round":2,"kid":"k","pub":"p","not_after":9,"sig":"s","mode":"signup","rules":{"min_length":8,"max_length":32,"pattern":"[A-Za-z0-9]+","password_rules":"minlength: 8; required: digit;"}}`},
 		{wire.Key{Common: wire.Common{Rcv: "r", Cap: "c", TS: 1, N: "n"}, Req: "lr_x", Round: 2, Kid: "k", Pub: "p",

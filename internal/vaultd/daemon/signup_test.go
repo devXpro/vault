@@ -217,14 +217,14 @@ func TestSignupEventRefusals(t *testing.T) {
 
 // The rules go out within the key op's limits; a pre-check that does not answer ends at its deadline.
 func TestSignupRulesAndDeadline(t *testing.T) {
-	b := &checkBackend{result: backend.PrecheckResult{Rules: backend.Rules{MinLength: -3, MaxLength: 100000,
+	b := &checkBackend{result: backend.PrecheckResult{Rules: backend.Rules{MinLength: -3, MaxLength: 100000, //nolint:gosec // G101: a form's passwordrules, no credential
 		Pattern: string([]byte{0xff}), PasswordRules: "minlength: 9"}}}
 	e := newEnv(t, store.NewMemory(""), b)
 	r := e.pair(t)
 	e.start(t)
 	e.v.Push(r.ID, signupEvent("lr_LLLLLLLLLLLLLLLLLLLLLA", target))
 	if k := key(t, e.v); k.Rules == nil ||
-		*k.Rules != (wire.Rules{MinLength: 0, MaxLength: wire.MaxRuleLength, PasswordRules: "minlength: 9"}) {
+		*k.Rules != (wire.Rules{MinLength: 0, MaxLength: wire.MaxRuleLength, PasswordRules: "minlength: 9"}) { //nolint:gosec // G101: a form's passwordrules, no credential
 		t.Fatalf("rules %+v", k.Rules)
 	}
 	if testing.Short() {
