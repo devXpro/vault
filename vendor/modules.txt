@@ -1,4 +1,4 @@
-# github.com/devXpro/family-hub v1.19.1-0.20261225054059-2963ce8b0c70
+# github.com/devXpro/family-hub v1.20.0
 ## explicit; go 1.26.0
 github.com/devXpro/family-hub/pkg/conformance
 github.com/devXpro/family-hub/pkg/contract
