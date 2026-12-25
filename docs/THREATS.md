@@ -645,13 +645,54 @@ it once and never approves a re-pair.
   browser worker that fills holds no module key and no volume. Between logins nothing on the volume opens a login: no
   value, no envelope, no short-lived key, and the bundles stay sealed to the phone (§3).
 - **Where it fills.** These checks are the browser module's own (vault cannot see them), at the level of `vaultd`'s:
-  the fill goes only into the person's running session that the target names, on the tab `browser_login` bound, and
-  only while that tab's top-level page is on one of the login's origins. That exact top-level origin is checked again
-  before every input the fill writes; the form's `action`, or the submit button's `formaction`, must stay on that
-  origin, and the form must send by POST; a registration or password-change form is never filled; the session is the
-  fill's alone while it runs (no other call acts in it); and a navigation during the fill aborts it. What the checks
-  leave: a misled assistant can still choose which page of the right origin gets filled, because the person approves
-  the site on the phone, not the page.
+  - **The session.** The fill goes only into the person's running session that the target names.
+  - **The tab.** It goes into the tab `browser_login` bound, which is named by the tab's id, stable for the tab's
+    life. The fill goes ahead only while that tab is the active one and its top-level page is on one of the login's
+    origins. A target is bound for 30 minutes, and is dropped when the browser stops.
+  - **The session is the fill's alone.** From that check to the end of the fill, no assistant tool and no input of
+    the person reaches the page, and no fill runs while a hand-off is open. The worker's page events of the fill are
+    not used, because a URL may hold a value until the values go to the worker's guards.
+  - **The mode.** It comes only from the phone-signed context, and must agree with the phone's own mint mark
+    (`confirm.Envelope.Mint`). The envelope must name the mode and the target of the key the receiver published for
+    it. So a sign-up's key exists only after its pre-check of that tab passed, and a login's key never opens an
+    envelope marked sign-up.
+  - **The engine.** The fill itself is vault's engine (`fill`), as in `vaultd`. A login fills in a tab of the
+    engine's own, next to the bound one, and that tab is handed over after a login that went on, or one a challenge
+    stopped (`captcha`). The tab is left the active one, for the person to solve the challenge through
+    `browser_handoff`. The module's report carries no tab: the tab stays in the person's own session.
+  - **Checks in the page, at the moment of filling.** The document's origin and its top-level page's origin must be
+    the login's. The form's `action` (or the submit button's `formaction`) must stay on that origin, and the form must
+    send by POST. A login never fills a sign-up or password-change form; a sign-up fills only a sign-up form. A page
+    that sends the password in a URL gets its tab closed.
+  - **A navigation aborts the fill by construction.** The values exist only in the armed document, which decrypts
+    them from the upload. A new document has neither the listener nor the key.
+- What the checks leave:
+  - A misled assistant can still choose which page of the right origin gets filled: the person approves the site on
+    the phone, not the page.
+  - For a sign-up, a listener the assistant planted in its own tab before the fill can catch the new password (4.20).
+- **The page's main world.** As in Paseo (4.2), the engine's page functions run in the page's own world (Camoufox's
+  `main_world_eval`). Before v1.3 the module filled from Camoufox's isolated world: the page's scripts could neither
+  see nor hook the filler's code. The engine's own checks take that place:
+  - the values cross only as AES-GCM ciphertext through a file input, with their one-time key only in the page
+    function's text;
+  - the builtins on the value path are judged against a pristine realm before use; a replaced one ends the fill
+    `backend_unavailable`/`page_builtins`;
+  - the form is sent at once, and every filled field and every password field is emptied after.
+
+  The snapshot's ref table stays in the isolated world, out of the page's reach (in Paseo it is a property of the
+  page's window). Residual: a page that hooks its own document's events sees a value as it is pasted (4.2's model; for
+  sign-ups in the agent's own tab, 4.20). For a login, the engine's own tab has run no script of the assistant.
+- **After the fill.** The worker masks the values in every answer and event it sends, for the rest of the browser's
+  life (a sign-up's login, the assistant's own input, is not masked). It also keeps any field that holds the password
+  a password field.
+- **No submitted value is kept.** The browser saves no password (and offers none), keeps no form history of text
+  fields, and has no address or card autofill and no form data in the session store. The profile the worker hands
+  back holds only cookies, the sites' storage and permissions, never logins, form history, history or caches. A test
+  fills and sends a login and finds neither value anywhere in the profile.
+- **A small residual.** Once the worker masks a password (an earlier fill of it in the same browser), the tab list
+  the engine reads masks it too. A later fill of the same password, on a page whose script sends it in a URL, is then
+  not caught by the engine's URL check: the tab is handed over (`done`) instead of being closed with
+  `no_login_form/form_method`. The URL stays masked in everything the module returns.
 - **No re-pair door.** A sealed receiver gets no re-pair ticket and vault refuses its `repair` (PROTOCOL §8.7,
   §8.10): nobody can put a re-pair confirmation on the person's phone in its name, and no denial or expiry of one
   revokes it (what a memory-mode ticket allows, 4.6). A lost volume or KEK leaves the person unpaired: they connect it
