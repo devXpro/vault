@@ -648,6 +648,19 @@ const pages = {
     <input name="displayname" placeholder="Full name"><input name="email" type="email" placeholder="E-mail">
     <input name="password" type="password" placeholder="Password"><input name="passwordconfirm" type="password"
     placeholder="Retype password"><button type="submit">Create account</button></form>`),
+  // EF3 F15: a sign-up whose own submit handler, as a server-driven view does, first patches the form back to the
+  // markup the page rendered (every attribute it did not render dropped, the values kept), then, after a
+  // proof-of-work stand-in of 3 s, sends it natively; the server answers a code step (see the server).
+  '/su/pending': () => page(`<h1>Register</h1><form id="f" action="/su/pending/done" method="post">
+    <input name="name" placeholder="Full name"><input name="email" type="email" placeholder="E-mail">
+    <input name="password" type="password" autocomplete="new-password"><button type="submit">Create my account</button>
+    </form><script>
+    const f = document.getElementById('f');
+    const rendered = new Map(Array.from(f.elements).map((e) => [e, e.getAttributeNames()]));
+    f.addEventListener('submit', (e) => { e.preventDefault();
+      rendered.forEach((names, el) => el.getAttributeNames().forEach((n) => {
+        if (!names.includes(n)) el.removeAttribute(n); }));
+      setTimeout(() => f.submit(), 3000); });</script>`),
   // EF3 F16: a framework's login page: a form with neither method nor action (a GET to the page itself if the browser
   // sent it), a show-password button beside the field's wrapper (not inside it), and a type=button "Log In" whose own
   // click handler posts the fields with fetch and shows the next view. ?get=1: a real GET form instead ("Log In" a
@@ -1087,6 +1100,14 @@ const site = http.createServer(async (req, res) => {
       type="password" autocomplete="off" required><label for="np">Choose password</label><input id="np" name="password"
       type="password" autocomplete="off"><label for="rp">Re-type password</label><input id="rp" name="passwordconfirm"
       type="password" autocomplete="off"><button type="submit">Save changes</button></form>`));
+    return;
+  }
+  // EF3 F15: the code step after the sign-up.
+  if (u.pathname === '/su/pending/done' && req.method === 'POST') {
+    got.site.push(await body(req));
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page('<h1>Check your email</h1><form action="/su/activate" method="post"><input name="code" ' +
+      'autocomplete="one-time-code" inputmode="numeric" maxlength="4"><button type="submit">Activate account</button></form>'));
     return;
   }
   if (u.pathname === '/check-email') {
@@ -3280,6 +3301,23 @@ test('EF3 F14: a sign-up the site answers with the new account\'s page (a passwo
     assert.equal((await probe(own, mark)).ac, undefined, `${q}: a login's probe (no word lists) reads no ac`);
     await own.close();
   }
+});
+
+test('EF3 F15: a sign-up whose page patches the form back to its own markup (the fill\'s marks dropped) and sends it natively 3 s later: while it waits the same document shows the password field, neither kept nor moved (the watch decides nothing there, never asked_again), then the code step (signed_up/code)', async () => {
+  const own = await tab('/su/pending');
+  await own.fill('input[name=name]', 'Bella Example');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await signupRound(own, { mark });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  assert.deepEqual(await probeSignup(own, mark), { ...SU3, pw: true }, 'the waiting document: pw, not kept, not moved');
+  assert.equal(got.site.length, before, 'nothing sent yet');
+  const pr = await probeSignupUntil(own, mark, (x) => x.otp && x.rs, 8000);
+  assert.deepEqual(pr, { ...SU3, otp: true, mv: true });
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('name'), f.get('email'), f.get('password')], ['Bella Example', LOGIN, NEW_PW]);
+  await own.close();
 });
 
 test('EF3 F16: a framework login (no method or action, a show-password button beside the field\'s wrapper, a type=button "Log In" whose handler posts with fetch): "Log In" is clicked, never the toggle, no submission event, the site got both, the URL stays clean; a real GET form is still refused (form_method), nothing sent, no value in the URL', async () => {

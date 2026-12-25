@@ -165,6 +165,12 @@ func TestSignupWatch(t *testing.T) {
 			backend.SignedUp, "account"},
 		{"the account page behind a challenge", []paseotest.Reading{r("pw", "mv", "ac", "cap")}, paseotest.After{},
 			backend.SignupUnclear, "captcha"},
+		// EF3 (F15): the same document still shows the form, its marks dropped by a re-render, while a navigation is
+		// pending: no decision until the next page (a code step) or the end of the watch.
+		{"the form re-rendered, then the code step", append(times(6, r("pw")), r("otp", "mv")), paseotest.After{},
+			backend.SignedUp, "code"},
+		{"the form re-rendered, and it stays", []paseotest.Reading{r("pw")}, paseotest.After{}, backend.SignupUnclear,
+			"form_stays"},
 		// EF3 (F17): a field of the agent's part marked invalid beside the form is field_error, beside a challenge too.
 		{"a field of the agent's marked invalid", []paseotest.Reading{r("pw", "kept", "fe")}, paseotest.After{},
 			backend.SignupUnclear, "field_error"},

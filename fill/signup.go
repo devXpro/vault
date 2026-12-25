@@ -190,11 +190,12 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 // decideSignup maps a reading after a sign-up's round to its end (as decide does for a password round); ok false:
 // keep watching. The password fields gone (another origin, a code step, nothing asked) is signed_up, and so is the new
 // account's page (EF3: a password change form beside a log-out control, detail account); a field the fill touched
-// marked invalid, a password field still shown, only the site's login form asking for one (EF2: its login
-// page, detail login_page), a further sign-up step (EF2: detail next_step), a challenge (v1.4: the site wants a person
-// before it takes the sign-up; detail captcha), or a page that never settled is signup_unclear. It never ends a
-// sign-up with a login's outcome. A field of the agent's part marked invalid beside a password field is
-// field_error, beside a challenge too (EF3).
+// marked invalid, a password field still shown, only the site's login form asking for one (EF2: its login page,
+// detail login_page), a further sign-up step (EF2: detail next_step), a challenge (v1.4: the site wants a person
+// before it takes the sign-up; detail captcha), or a page that never settled is signup_unclear. While the same
+// document still shows a password field, only a field the fill touched marked invalid, the site's login form or the
+// account page decide early (EF3); a field of the agent's part marked invalid beside a password field is field_error
+// once the page moved or at the end, beside a challenge too. It never ends a sign-up with a login's outcome.
 func decideSignup(r reading, same int, early bool) (Result, bool) {
 	// unclear is signup_unclear with detail d, or captcha when a challenge shows.
 	unclear := func(d string) (Result, bool) {
@@ -218,6 +219,12 @@ func decideSignup(r reading, same int, early bool) (Result, bool) {
 		// signed_up, which would replace the unconfirmed records of the same site and login (one of them may hold the
 		// password the site took).
 		return unclear("login_page")
+	case r.Pw && early && !r.Mv:
+		// EF3 (the bench's F15): the same document still shows a password field, the fill's or a re-rendered copy whose
+		// mark the page dropped: the site may be at work, or a navigation is pending (a browser that evaluates in the
+		// waiting document, Camoufox, reads the old page until the next one commits). Only a new page or the end of the
+		// watch decides.
+		return Result{}, false
 	case r.Pw && r.Fe:
 		// EF3 (the bench's F17): a field the fill did not fill (the agent's part) is marked invalid beside the form
 		// ("username is not available"): the site refused a field, also beside a challenge.

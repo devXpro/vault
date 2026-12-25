@@ -532,6 +532,9 @@ func TestSignupWatchOutcomes(t *testing.T) {
 					t.Fatalf("%+v: detail %q", r, res.Detail)
 				case r.Cap && res.Outcome == SignedUp && r.O && !r.Otp:
 					t.Fatalf("%+v: signed_up beside a challenge", r)
+				case other && early && !r.Mv:
+					// F15: never decided on the same document while it shows a password field.
+					t.Fatalf("%+v (same %d): decided early on the same document: %+v", r, same, res)
 				case other && r.Fe && res.Detail != "field_error":
 					// F17: a field of the agent's part marked invalid beside the form wins over a challenge.
 					t.Fatalf("%+v (early %v): %+v, want field_error", r, early, res)
