@@ -220,7 +220,7 @@ owner socket as Paseo 0.22 does, and `TestNoAuthorizationHeader`, `TestRefusedAt
 403, a 404 and a 429 too), `TestOwnerSocketChecks` (no socket, open modes, links, a file), `TestOwnerSocketOfAnotherUser`, `TestDialChecksTheSocket`, `TestPaseoRestartBetweenFills` and `TestOwnerSocketPath`
 (Paseo's path rule) pin the transport, and the daemon's `TestPaseoAuth` the `paseo_auth` and `paseo_unavailable` last
 errors). No Go
-test calls the real Paseo daemon or opens a browser. `make pagetest` (`internal/vaultd/backend/paseo/pagetest`) runs the
+test calls the real Paseo daemon or opens a browser. `make pagetest` (`fill/pagetest`) runs the
 real `open.js`, `arm.js`, `probe.js`, `clear.js` and `read.js` in a headless Chromium of its own (a temporary profile, two local
 origins, fake credentials): the SR2 C1 attacks (a popup watching `window.opener`, a form moved to another origin, a
 GET form, replaced builtins) and H1 (an SPA that hides its form, a code step in the same document with hidden copies),
@@ -244,6 +244,11 @@ backstops, the pre-check (its two calls, the login's hash instead of the login, 
 password only, a formless React-style form, a frame, a login form beside a sign-up form, password changes, `maxlength`,
 `minlength` and `pattern`, an error after sending, a login form in sign-up mode and a sign-up form in login mode, value
 hooks), plus a control test that shows the residual of THREATS 4.20.
+The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
+(only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
+after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot
+parser, the word lists and the login hash's vectors; the Paseo backend's tests above run the engine over the Paseo
+driver.
 `calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's
 `Retry-After` holds the calls (before the fix the same login got four 429s while vault repeated the envelope), and
 three logins one right after the other with the default limits (each within 3 s of the approval, each key within

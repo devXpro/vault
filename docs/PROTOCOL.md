@@ -56,6 +56,9 @@ vault/
 ├── cmd/
 │   ├── vault/main.go                 # the hub module (the only binary in the Docker image)
 │   └── vaultd/main.go                # the receiver daemon: run | pair | status | unpair | forget | version
+├── fill/                             # public: the fill engine of both receivers behind a 7-operation Driver, and
+│                                     #   its page functions js/*.js (embedded); pagetest/ runs them in a headless
+│                                     #   Chromium (make pagetest)
 ├── internal/
 │   ├── wire/                         # shared: receiver API types, request signing, ids (§8)
 │   ├── origin/                       # shared: site text → origins, default alias, matching, page origin (§4.4)
@@ -76,8 +79,8 @@ vault/
 │       ├── vaulttest/                # a fake vault for vaultd's tests
 │       └── backend/
 │           ├── backend.go            # the Backend interface
-│           ├── paseo/                # the Paseo tab backend + the page functions js/*.js (embedded);
-│           │                         #   pagetest/ runs them in a headless Chromium (make pagetest)
+│           ├── paseo/                # the Paseo tab backend: the fill engine over a driver of Paseo's agent MCP
+│           │                         #   endpoint (paseotest/: a fake of that endpoint)
 │           └── browsermodule/        # stage 4: interface stub only
 ├── deploy/launchd/vaultd.plist       # LaunchAgent template (optional since v1.1: the plugin runs vaultd as its child)
 ├── paseo-plugin/                     # TypeScript (§10): builds vaultd from this checkout, runs it, pairs it
@@ -1287,6 +1290,15 @@ fill, which no window of the agent's pages holds a reference to. After a login t
 `login_sent`) that tab is handed to the agent and the agent's login tab is closed, because a site that keeps its
 session in one tab (a bank) loses it when the login happens in one tab and another is then reloaded.
 
+**The engine and its driver (v1.4).** The steps below, the page functions and the outcomes are the fill engine's, the
+public package `fill`, which a browser module runs as well over a browser of its own. The engine works through a
+`fill.Driver` of seven operations (list the caller's tabs, open a tab, close a tab, evaluate a function in a tab with
+an optional element ref, reload, snapshot, upload bytes into a file input by ref); its package documentation has the
+contract (what the engine guarantees, what every driver must). The Paseo backend is the engine over a driver of
+Paseo's `browser_*` tools; the owner socket, `callerAgentId`, the workspace checks and the drop file are that
+driver's, and its upload writes the engine's ciphertext into the drop file, deleted when the engine says the page has
+read it (`fill.Releaser`).
+
 **Authentication (v1.2.1).** Up to Paseo 0.20.3 any local process could call `/mcp/agents` with `?callerAgentId=`
 alone and act as that agent; Paseo 0.21 took an owner caller there by the daemon's local credential (v1.1.2 to
 v1.2.0 sent it). Paseo 0.22 moved the endpoint to `/_internal/mcp/agents` (the old path answers `404`) and fails closed:
@@ -1332,7 +1344,7 @@ password went out.
 Target: `paseo:<agentId>/<browserId>` (`^paseo:([A-Za-z0-9._:-]{1,96})/([A-Za-z0-9._:-]{1,96})$`). Before the backend
 runs, `vaultd` checks that the agent made this target with the plugin's `vault_target` in the last 30 minutes (control
 op `target`, §9.2); otherwise `target_gone`, detail `unbound` (SR2 L6). The page code is five small functions embedded
-from `internal/vaultd/backend/paseo/js/` (`open`, `arm`, `read`, `probe`, `clear`) and the shared word lists
+from `fill/js/` (`open`, `arm`, `read`, `probe`, `clear`) and the shared word lists
 `words.json` (v1.1.4): one JSON object whose values but `_source` are regex sources the page compiles with the flags
 `iu` (`triggerText`, `triggerAttr`, `stop`, `loginField`, `searchField`; the English and other western patterns adapted
 from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes them unchanged as `w` in the constants of
