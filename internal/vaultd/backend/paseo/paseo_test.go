@@ -470,6 +470,8 @@ func r(marks ...string) paseotest.Reading {
 			rd.Li = true
 		case "nx":
 			rd.Nx = true
+		case "ac":
+			rd.Ac = true
 		}
 	}
 	return rd

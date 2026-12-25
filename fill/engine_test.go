@@ -496,7 +496,7 @@ func TestWordsFile(t *testing.T) {
 	}
 	for _, k := range []string{"_source", "triggerText", "triggerAttr", "stop", "loginField", "searchField",
 		"signup", "signupPath", "signupStop", "currentPassword", "changePassword", "mailField", "userField",
-		"forgotPassword"} {
+		"forgotPassword", "logout"} {
 		if v, ok := w[k].(string); !ok || v == "" {
 			t.Fatalf("js/words.json: %s missing or not a string", k)
 		}
@@ -511,17 +511,17 @@ func TestWordsFile(t *testing.T) {
 // A sign-up's watch never ends with a login's outcome, whatever the probe reads (EF2, the bench's F11): every
 // reading, early or at the end, is signed_up, signup_unclear or "keep watching" (early only).
 func TestSignupWatchOutcomes(t *testing.T) {
-	const flags = 12
+	const flags = 13
 	for bits := range 1 << flags {
 		b := func(i int) bool { return bits&(1<<i) != 0 }
 		r := reading{O: b(0), Pw: b(1), Otp: b(2), Lg: b(3), Err: b(4), Kept: b(5), Rs: b(6), Mv: b(7), Cap: b(8),
-			Li: b(9), Nx: b(10), Fe: b(11)}
+			Li: b(9), Nx: b(10), Fe: b(11), Ac: b(12)}
 		for _, same := range []int{1, 2, sameDocDone} {
 			for _, early := range []bool{true, false} {
 				res, ok := decideSignup(r, same, early)
 				// EF3: what decides a reading of a password field on the site's origin that is neither a field of the
-				// fill's marked invalid nor the site's login form.
-				other := r.O && r.Pw && !r.Err && !r.Li
+				// fill's marked invalid, nor the site's login form, nor the account page.
+				other := r.O && r.Pw && !r.Err && !r.Li && (!r.Ac || r.Cap)
 				switch {
 				case !ok && early:
 				case !ok:
@@ -535,6 +535,9 @@ func TestSignupWatchOutcomes(t *testing.T) {
 				case other && r.Fe && res.Detail != "field_error":
 					// F17: a field of the agent's part marked invalid beside the form wins over a challenge.
 					t.Fatalf("%+v (early %v): %+v, want field_error", r, early, res)
+				case r.O && r.Pw && r.Ac && !r.Cap && !r.Err && res != result(SignedUp, "account"):
+					// F14: the account page with a password change form is signed_up.
+					t.Fatalf("%+v: %+v, want signed_up/account", r, res)
 				}
 			}
 		}

@@ -159,6 +159,12 @@ func TestSignupWatch(t *testing.T) {
 			backend.SignedUp, "code"},
 		{"loading, then a further step", append(times(3, r()), r("nx")), paseotest.After{}, backend.SignupUnclear,
 			"next_step"},
+		// EF3 (the bench's F14): the new account's page (a password change form beside a log-out control) is signed_up;
+		// behind a challenge it is not.
+		{"the account page with a password change form", []paseotest.Reading{r("pw", "mv", "ac")}, paseotest.After{},
+			backend.SignedUp, "account"},
+		{"the account page behind a challenge", []paseotest.Reading{r("pw", "mv", "ac", "cap")}, paseotest.After{},
+			backend.SignupUnclear, "captcha"},
 		// EF3 (F17): a field of the agent's part marked invalid beside the form is field_error, beside a challenge too.
 		{"a field of the agent's marked invalid", []paseotest.Reading{r("pw", "kept", "fe")}, paseotest.After{},
 			backend.SignupUnclear, "field_error"},

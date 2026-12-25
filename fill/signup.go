@@ -188,8 +188,9 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 }
 
 // decideSignup maps a reading after a sign-up's round to its end (as decide does for a password round); ok false:
-// keep watching. The password fields gone (another origin, a code step, nothing asked) is signed_up; a field the fill
-// touched marked invalid, a password field still shown, only the site's login form asking for one (EF2: its login
+// keep watching. The password fields gone (another origin, a code step, nothing asked) is signed_up, and so is the new
+// account's page (EF3: a password change form beside a log-out control, detail account); a field the fill touched
+// marked invalid, a password field still shown, only the site's login form asking for one (EF2: its login
 // page, detail login_page), a further sign-up step (EF2: detail next_step), a challenge (v1.4: the site wants a person
 // before it takes the sign-up; detail captcha), or a page that never settled is signup_unclear. It never ends a
 // sign-up with a login's outcome. A field of the agent's part marked invalid beside a password field is
@@ -207,6 +208,10 @@ func decideSignup(r reading, same int, early bool) (Result, bool) {
 		return result(SignedUp, "left_origin"), true
 	case r.Err:
 		return result(SignupUnclear, "field_error"), true
+	case r.Pw && r.Ac && !r.Cap:
+		// EF3 (the bench's F14): the site answered with the new account's page, logged in: its password fields are a
+		// password change form (a current password beside a new pair), not the sign-up form again.
+		return result(SignedUp, "account"), true
 	case r.Pw && r.Li:
 		// The site's login form asks for the password, not the sign-up form the fill sent: "confirm your e-mail, then
 		// log in" after a sign-up it took, or "that e-mail is registered, log in" after one it refused. Never

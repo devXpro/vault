@@ -24,7 +24,7 @@
   //        holds the provider's token is solved, and so is a frame whose widget (the nearest of its 4 ancestors that
   //        holds a response field) holds a solved one. Page structure only: frame addresses, aria-busy, the providers'
   //        response fields and whether they are empty (never their value).
-  // With the word lists (CFG.w, js/words.json: a sign-up's watch, v1.4 EF2), two more:
+  // With the word lists (CFG.w, js/words.json: a sign-up's watch, v1.4 EF2), three more:
   //   li   every visible password field is one the fill did not fill, in a login form: alone in its form (without
   //        one, its container) and not "new-password", and the group's submit controls all read as a log-in, or, none
   //        of them reading as a sign-up, the field is "current-password" (its id or name not reading as a sign-up), a
@@ -33,7 +33,13 @@
   //   nx   no password field is visible and a further sign-up step is: a visible, writable field the fill did not
   //        fill, a text-like one (no e-mail or search field) or a select, in a form (without one, a container) whose
   //        submit controls (without one, its controls) or heading read as a sign-up and none of whose controls reads
-  //        as a log-in (a username, a birth date: the site wants more before it makes the account).
+  //        as a log-in (a username, a birth date: the site wants more before it makes the account);
+  //   ac   the logged-in account page (v1.4, EF3): a password field is visible, every visible one is a field the fill
+  //        did not fill in a password change form (its form, without one its container, shows two or more password
+  //        fields, one of them current by its autocomplete or the words a person reads, or the group's heading or a
+  //        submit control reads as a password change), and a log-out control (a link or a control whose label, or a
+  //        link whose path, reads as a log-out; shown or in a closed menu) is in the page (a site that answers a
+  //        sign-up with the new account's page: "your account was created", a profile and a change-password form).
   const CFG = __VAULTD_CFG__;
   const out = { o: false, pw: false, otp: false, lg: false, err: false, kept: false, rs: false, mv: false, cap: false,
     fe: false };
@@ -41,6 +47,7 @@
   if (W) {
     out.li = false;
     out.nx = false;
+    out.ac = false;
   }
   try { out.o = CFG.o.includes(window.location.origin); } catch (e) { out.o = false; }
   try { out.rs = window.document.readyState === 'complete'; } catch (e) { out.rs = false; }
@@ -112,10 +119,11 @@
     return Array.from(doc.querySelectorAll('[aria-busy="true"]')).some((b) => visible(w, b) &&
       (frames.some((f) => b.contains(f)) || fields.some((f) => b.contains(f))));
   };
-  // The word lists (li, nx), compiled with flags "iu" and compared as words, as arm.js does; a missing list never
+  // The word lists (li, nx, ac), compiled with flags "iu" and compared as words, as arm.js does; a missing list never
   // matches.
   const RX = {};
-  ['triggerText', 'signup', 'signupStop', 'forgotPassword', 'searchField', 'mailField'].forEach((k) => {
+  ['triggerText', 'signup', 'signupStop', 'forgotPassword', 'searchField', 'mailField', 'currentPassword',
+    'changePassword', 'logout'].forEach((k) => {
     RX[k] = new RegExp(W && typeof W[k] === 'string' ? W[k] : '(?!)', 'iu');
   });
   const words = (s) => String(s || '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').toLowerCase()
@@ -185,11 +193,34 @@
     return reads(RX.signup, heads) || (subs.length ? subs : ctls).some((b) => reads(RX.signup, ctlWords(b)) &&
       !reads(RX.signupStop, ctlWords(b)));
   });
+  // ac: a password field p (not the fill's) in a password change form; a log-out control anywhere in a document.
+  const readWords = (f) => {
+    const o = [words(f.getAttribute('placeholder')), words(f.getAttribute('aria-label'))];
+    Array.from(f.labels || []).forEach((l) => o.push(words(l.textContent)));
+    return o;
+  };
+  const changeForm = (w, doc, p) => {
+    const scope = group(w, p);
+    const pws = shownIn(w, scope, 'input[type="password"]');
+    if (pws.length < 2) return false;
+    if (pws.some((f) => tokens(f).includes('current-password') || reads(RX.currentPassword, readWords(f)))) return true;
+    return reads(RX.changePassword, headings(w, doc, scope)) ||
+      shownIn(w, scope, SUBMITS).some((b) => reads(RX.changePassword, ctlWords(b)));
+  };
+  const logoutIn = (doc) => Array.from(doc.querySelectorAll('a, [role="menuitem"], ' + CTLS)).some((b) => {
+    if (reads(RX.logout, ctlWords(b))) return true;
+    if (b.tagName !== 'A' || !b.getAttribute('href')) return false;
+    try { return reads(RX.logout, [words(new URL(b.getAttribute('href'), doc.baseURI).pathname)]); } catch (e) {
+      return false;
+    }
+  });
   // A field marked invalid (err, fe): aria-invalid="true", or Bootstrap's class "is-invalid" (EF3).
   const invalid = (f) => (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true' ||
     f.classList.contains('is-invalid');
-  let passwords = 0; // visible password fields (li)
+  let passwords = 0; // visible password fields (li, ac)
   let logins = 0; // of them, those not the fill's in a login form
+  let changes = 0; // of them, those not the fill's in a password change form
+  let logout = false; // a log-out control in a document (ac)
   const scan = (w, depth) => {
     let doc;
     try { doc = w.document; } catch (e) { return; }
@@ -236,9 +267,12 @@
     if (W) {
       inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password').forEach((p) => {
         passwords++;
-        if (!(CFG.m && p.hasAttribute(CFG.m)) && loginForm(w, doc, p)) logins++;
+        if (CFG.m && p.hasAttribute(CFG.m)) return;
+        if (loginForm(w, doc, p)) logins++;
+        if (changeForm(w, doc, p)) changes++;
       });
       if (!out.pw && !out.nx && signupStep(w, doc)) out.nx = true;
+      if (!logout && logoutIn(doc)) logout = true;
     }
     if (depth < 3) {
       for (let i = 0; i < w.frames.length; i++) scan(w.frames[i], depth + 1);
@@ -248,6 +282,7 @@
   if (W) {
     out.li = passwords > 0 && logins === passwords;
     out.nx = out.nx && !out.pw;
+    out.ac = passwords > 0 && changes === passwords && logout;
   }
   return out;
 }

@@ -642,6 +642,12 @@ const pages = {
     'type="email"><button type="submit">Sign up</button></form>' : '<h2>Register</h2><form action="/submit" ' +
     'method="post"><input name="email" type="email" autocomplete="email"><p>A link to set a new password will be ' +
     'sent to your e-mail address.</p><button type="submit" name="register">Register</button></form>'}`),
+  // EF3 F14: a sign-up that posts to /su/acct/created (with the page's query), which answers the new account's page
+  // (see the server).
+  '/su/acct': (u) => page(`<h1>Create account</h1><form action="/su/acct/created${u.search}" method="post">
+    <input name="displayname" placeholder="Full name"><input name="email" type="email" placeholder="E-mail">
+    <input name="password" type="password" placeholder="Password"><input name="passwordconfirm" type="password"
+    placeholder="Retype password"><button type="submit">Create account</button></form>`),
   // EF3 F16: a framework's login page: a form with neither method nor action (a GET to the page itself if the browser
   // sent it), a show-password button beside the field's wrapper (not inside it), and a type=button "Log In" whose own
   // click handler posts the fields with fetch and shows the next view. ?get=1: a real GET form instead ("Log In" a
@@ -1055,6 +1061,32 @@ const site = http.createServer(async (req, res) => {
       aria-invalid="true" aria-errormessage="uerr"><span id="uerr">Couldn't find that username.</span>
       <label><input name="remember" type="checkbox" checked> Keep me logged in</label><button type="submit">Next</button>
       </form>`));
+    return;
+  }
+  // EF3 F14: the new account's page after a sign-up: a log-out link and the new name in the header, "your account was
+  // created", a profile form and a password change form (a current password, a new one and its repeat, autocomplete
+  // off) with "Save changes". ?menu=1: the log-out control is an icon link in a closed menu, known by its path only;
+  // ?nologout=1: no log-out control; ?again=1: the sign-up form again with an error instead.
+  if (u.pathname === '/su/acct/created' && req.method === 'POST') {
+    got.site.push(await body(req));
+    const q = u.searchParams;
+    const nav = q.has('nologout') ? '<nav><a href="/">Bella Example</a></nav>' : q.has('menu') ?
+      '<nav><button type="button" aria-expanded="false">Bella Example</button><ul style="display:none"><li>' +
+      '<a href="/accounts/logout/"><svg width="16" height="16"></svg></a></li></ul></nav>' :
+      '<nav><a href="/">Bella Example</a> <a href="/logout">Log out</a></nav>';
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(q.has('again') ? `<h1>Create account</h1><p role="alert">That e-mail is taken.</p>
+      <form action="/su/acct/created" method="post"><input name="displayname" placeholder="Full name">
+      <input name="email" type="email" placeholder="E-mail"><input name="password" type="password" placeholder="Password">
+      <input name="passwordconfirm" type="password" placeholder="Retype password"><button type="submit">Create account
+      </button></form>` : `<header>${nav}</header><h1>My account</h1><p>Your account was created. We sent you an
+      e-mail: confirm your address.</p><h2>Personal details</h2><form action="/su/acct/save" method="post">
+      <label for="n">Full name</label><input id="n" name="displayname" required><label for="un">Username</label>
+      <input id="un" name="username" disabled placeholder="Confirm your e-mail first"><p>To edit any details on this
+      page, confirm your current password.</p><label for="op">Current password</label><input id="op" name="oldpassword"
+      type="password" autocomplete="off" required><label for="np">Choose password</label><input id="np" name="password"
+      type="password" autocomplete="off"><label for="rp">Re-type password</label><input id="rp" name="passwordconfirm"
+      type="password" autocomplete="off"><button type="submit">Save changes</button></form>`));
     return;
   }
   if (u.pathname === '/check-email') {
@@ -2509,7 +2541,7 @@ test('v1.4: loginHash is the same in this test, in arm.js (by its answers) and i
 test('v1.4: the sign-up word lists compile with flags iu and cover the labels they must', () => {
   const rx = {};
   for (const k of ['signup', 'signupPath', 'signupStop', 'currentPassword', 'changePassword', 'mailField', 'userField',
-    'forgotPassword']) {
+    'forgotPassword', 'logout']) {
     rx[k] = new RegExp(WORDS[k], 'iu');
   }
   const yes = (k, list) => list.forEach((s) => assert.ok(rx[k].test(s), `${k} should match "${s}"`));
@@ -2547,6 +2579,12 @@ test('v1.4: the sign-up word lists compile with flags iu and cover the labels th
     'olvidaste tu contraseña']);
   no('forgotPassword', ['sign in', 'log in', 'create account', 'password', 'remember me', 'continue', 'dalej',
     'zaloguj się', 'recovery codes', 'forge']);
+  // EF3: what tells a log-out control (the probe's ac; a link's path reads as its words too).
+  yes('logout', ['log out', 'logout', 'sign out', 'log off', 'wyloguj się', 'wyloguj', 'выйти', 'выход', 'вийти',
+    'вихід', 'abmelden', 'ausloggen', 'se déconnecter', 'déconnexion', 'cerrar sesión', 'logga ut', 'uitloggen',
+    'accounts logout']);
+  no('logout', ['log in', 'login', 'sign in', 'sign up', 'catalog out of stock', 'my account', 'zaloguj się', 'войти',
+    'вход', 'checkout', 'logo']);
 });
 
 test('v1.4: a one-page sign-up: the pre-check reads the rules and leaves nothing; the fill puts the login and the password in both fields and sends', async () => {
@@ -3132,7 +3170,7 @@ async function probeSignupUntil(p, mark, ok, ms = 5000) {
 }
 
 test('EF2 F10: a sign-up the site answers with its login page ("confirm your e-mail first") reads li (signup_unclear/login_page, never signed_up); the sign-up form again, or beside a login form, does not (asked_again)', async () => {
-  const SU = { ...NOTHING_ASKED, li: false, nx: false };
+  const SU = { ...NOTHING_ASKED, li: false, nx: false, ac: false };
   for (const [q, li] of [['', true], ['?again=1', false], ['?both=1', false]]) {
     const own = await tab('/su/verify' + q);
     await own.fill('input[name=username]', 'bella');
@@ -3158,7 +3196,7 @@ test('EF2 F11: a sign-up whose password step is not the last (a username and a b
     const r = await signupRound(own, { mark });
     assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
     const pr = await probeSignupUntil(own, mark, (x) => !x.kept);
-    assert.deepEqual(pr, { ...NOTHING_ASKED, li: false, nx }, q);
+    assert.deepEqual(pr, { ...NOTHING_ASKED, li: false, nx, ac: false }, q);
     assert.equal(got.site.length, before + 1, q);
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
     await own.close();
@@ -3224,7 +3262,25 @@ test('EF2 F11 (a login\'s part): a login step the site answers with the same ste
 
 // EF3 (vault v1.4): the engine's fixes after the fill bench's site campaign (F14-F18), each on a page with the real
 // site's pattern (no site's code or name).
-const SU3 = { ...NOTHING_ASKED, li: false, nx: false };
+const SU3 = { ...NOTHING_ASKED, li: false, nx: false, ac: false };
+
+test('EF3 F14: a sign-up the site answers with the new account\'s page (a password change form, a log-out link, shown or in a closed menu by its path) reads ac (signed_up/account, never asked_again); without a log-out control, or the sign-up form again, it does not', async () => {
+  for (const [q, ac] of [['', true], ['?menu=1', true], ['?nologout=1', false], ['?again=1', false]]) {
+    const own = await tab('/su/acct' + q);
+    await own.fill('input[name=displayname]', 'Bella Example');
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.ok(['submitted', 'none'].includes(r.slot.s), `${q}: ${JSON.stringify(r.slot)}`);
+    await own.waitForURL('**/su/acct/created**');
+    const pr = await probeSignupUntil(own, mark, (x) => x.rs && x.pw);
+    assert.deepEqual(pr, { ...SU3, pw: true, mv: true, ac }, q);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    assert.equal((await probe(own, mark)).ac, undefined, `${q}: a login's probe (no word lists) reads no ac`);
+    await own.close();
+  }
+});
 
 test('EF3 F16: a framework login (no method or action, a show-password button beside the field\'s wrapper, a type=button "Log In" whose handler posts with fetch): "Log In" is clicked, never the toggle, no submission event, the site got both, the URL stays clean; a real GET form is still refused (form_method), nothing sent, no value in the URL', async () => {
   const own = await tab('/login-next');

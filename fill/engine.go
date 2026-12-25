@@ -738,12 +738,14 @@ type reading struct {
 	// the site wants a person before it goes on (v1.4).
 	Cap bool
 	// Fe: a visible text-like field the fill did not fill is marked invalid (after a login step: the step again on a
-	// new page, its login field marked, v1.4 EF2).
+	// new page, its login field marked, v1.4 EF2; after a sign-up: a field the agent filled that the site refused, EF3).
 	Fe bool
-	// Li and Nx are read in a sign-up's watch only (the probe gets the word lists there, v1.4 EF2). Li: every visible
-	// password field is the site's own login form, none the fill filled (its login page after the sign-up). Nx: no
-	// password field is visible and a further sign-up step asks for more (a username, a birth date).
-	Li, Nx bool
+	// Li, Nx and Ac are read in a sign-up's watch only (the probe gets the word lists there, v1.4 EF2). Li: every
+	// visible password field is the site's own login form, none the fill filled (its login page after the sign-up). Nx:
+	// no password field is visible and a further sign-up step asks for more (a username, a birth date). Ac (EF3): the
+	// new account's page: every visible password field is in a password change form, none the fill filled, beside a
+	// log-out control.
+	Li, Nx, Ac bool
 }
 
 // page is what of a reading the watch compares: everything but the readiness.
@@ -756,7 +758,7 @@ func (r reading) page() reading {
 func (j *job) probe(ctx context.Context) (reading, bool) {
 	cfg := map[string]any{"o": j.origins, "m": j.mark}
 	if j.signup {
-		cfg["w"] = words // li and nx
+		cfg["w"] = words // li, nx and ac
 	}
 	raw, err := j.eval(ctx, probeJS, cfg, "")
 	if err != nil {
@@ -775,13 +777,14 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Fe   bool  `json:"fe"`
 		Li   bool  `json:"li"`
 		Nx   bool  `json:"nx"`
+		Ac   bool  `json:"ac"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
 		return reading{}, false
 	}
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
-		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx}, true
+		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
