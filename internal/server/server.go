@@ -183,7 +183,8 @@ func (s *server) tabAction(w http.ResponseWriter, r *http.Request) {
 // tabExport answers an export action of the iPhone app: the list of the logins, or their bundles (PROTOCOL §5).
 func (s *server) tabExport(w http.ResponseWriter, r *http.Request) {
 	var req contract.TabExportRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHubBody)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHubBody)).Decode(&req); err != nil ||
+		!contract.ValidTabExportRequest(req) {
 		writeJSON(w, http.StatusBadRequest, hubError{Error: "invalid", Message: "The request is not an export."})
 		return
 	}

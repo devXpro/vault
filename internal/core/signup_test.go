@@ -958,6 +958,9 @@ func TestSignupScreen(t *testing.T) {
 		if err := contract.CheckTabPageForms(p, man.Forms); err != nil {
 			t.Fatal(err)
 		}
+		if err := contract.CheckTabPageExports(p, man.Exports); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -987,15 +990,21 @@ func TestExport(t *testing.T) {
 
 	res, err := e.svc.TabExport(e.ctx, a, doc)
 	list, ok := res.(contract.TabExportList)
-	if err != nil || !ok || len(list.Items) != 2 || list.Items[0] != (contract.TabExportListItem{ID: shop.ID,
+	if err != nil || !ok || len(list.Items) != 2 || list.Items[0] != (contract.TabExportEntry{ID: shop.ID,
 		Title: "shop", Subtitle: "www.shop.example.com"}) || list.Items[1].ID != mail.ID {
 		t.Fatalf("list %+v %v", res, err)
+	}
+	if _, err := contract.ParseTabExportList(mustBytes(list)); err != nil {
+		t.Fatalf("the list breaks the contract: %v", err)
 	}
 	doc.IDs = []string{mail.ID, "rec_unknown", shop.ID}
 	res, err = e.svc.TabExport(WithLanguage(e.ctx, "pl"), a, doc)
 	bundles, ok := res.(contract.TabExportBundles)
 	if err != nil || !ok || len(bundles.Items) != 2 {
 		t.Fatalf("bundles %+v %v", res, err)
+	}
+	if _, err := contract.ParseTabExportBundles(mustBytes(bundles)); err != nil {
+		t.Fatalf("the bundles break the contract: %v", err)
 	}
 	for _, it := range bundles.Items {
 		rec := st.record(it.ID)

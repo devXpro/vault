@@ -9,9 +9,6 @@ import (
 	"github.com/devXpro/vault/internal/origin"
 )
 
-// maxExportList is the most logins the list of an export names (contract.TabExportList).
-const maxExportList = 500
-
 // TabExport answers the hub's call for an export action (POST /hub/v1/tab/export, PROTOCOL §5): the list of the
 // person's logins to tick, or, with ids, their bundles. Only the person's iPhone opens a bundle, after Face ID; the
 // hub hands them to the app's session only. The action must be on the screen for the person now: the document's
@@ -33,12 +30,12 @@ func (s *Service) TabExport(ctx context.Context, c Caller, req contract.TabExpor
 		return nil, localize(refGone, lang)
 	}
 	if len(req.IDs) == 0 {
-		list := contract.TabExportList{Items: []contract.TabExportListItem{}}
+		list := contract.TabExportList{Items: []contract.TabExportEntry{}}
 		for _, rec := range st.recordsByUse() {
-			if only != "" && rec.ID != only || len(list.Items) == maxExportList {
+			if only != "" && rec.ID != only || len(list.Items) == contract.TabMaxExportItems {
 				continue
 			}
-			list.Items = append(list.Items, contract.TabExportListItem{ID: rec.ID, Title: rec.Alias,
+			list.Items = append(list.Items, contract.TabExportEntry{ID: rec.ID, Title: rec.Alias,
 				Subtitle: cut(origin.Host(rec.Origins[0]), contract.TabMaxSubtitle)})
 		}
 		return list, nil
