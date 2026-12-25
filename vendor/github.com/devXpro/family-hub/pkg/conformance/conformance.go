@@ -146,6 +146,9 @@ func Run(ctx context.Context, cfg Config) Report {
 	if cfg.Manifest.Requests {
 		r.requests(ctx)
 	}
+	if cfg.Manifest.Usage {
+		r.usage(ctx)
+	}
 	if cfg.Manifest.Tab != nil {
 		r.tab(ctx)
 		if len(cfg.Manifest.Forms) > 0 {
@@ -273,8 +276,9 @@ func (r *runner) claims(method, target string, body []byte, scope string) contra
 		IssuedAt: now, ExpiresAt: now + contract.IdentityTTLSeconds, ID: rand.Text(),
 		Method: method, Target: target, BodyHash: contract.BodyHash(body), App: app,
 	}
-	if scope == contract.ScopeOutbox || scope == contract.ScopeRequests {
-		// An outbox call, or one of the request channel, is about the module as a whole: its identity names nobody.
+	if scope == contract.ScopeOutbox || scope == contract.ScopeRequests || scope == contract.ScopeUsage {
+		// An outbox call, one of the request channel or the usage report is about the module as a whole: its identity
+		// names nobody.
 		c.Subject, c.Account, c.Name, c.Role = "", "", "", ""
 	}
 	return c

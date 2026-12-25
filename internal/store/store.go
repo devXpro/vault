@@ -75,6 +75,15 @@ type Store interface {
 	DropPairings(ctx context.Context, now int64) error
 	// Ping reports whether the store answers.
 	Ping(ctx context.Context) error
+	// Usage is the bytes the store keeps for each account and those it keeps for no one (the hub's GET /hub/v1/usage).
+	Usage(ctx context.Context) (Usage, error)
+}
+
+// Usage is the size of the stored documents (as BSON): per account, and Shared for those of no account (the pending
+// pairings not bound yet, and any collection the module does not know). Sizes only, never content.
+type Usage struct {
+	Accounts map[string]int64
+	Shared   int64
 }
 
 // Pairing is a pending pairing (PROTOCOL §8.3): a receiver that called pair_start, kept under its pairing code until a

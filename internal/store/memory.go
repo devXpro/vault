@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // Memory is a Store in memory, for tests and local runs.
@@ -236,3 +239,39 @@ func (m *Memory) DropPairings(_ context.Context, now int64) error {
 
 // Ping implements Store.
 func (m *Memory) Ping(context.Context) error { return nil }
+
+// Usage implements Store: each record's size as the Mongo store keeps it (BSON), by its account.
+func (m *Memory) Usage(context.Context) (Usage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u := Usage{Accounts: map[string]int64{}}
+	add := func(acc string, v any) error {
+		b, err := bson.Marshal(v)
+		if err != nil {
+			return fmt.Errorf("store: usage: %w", err)
+		}
+		if acc == "" {
+			u.Shared += int64(len(b))
+		} else {
+			u.Accounts[acc] += int64(len(b))
+		}
+		return nil
+	}
+	for acc, k := range m.keys {
+		if err := add(acc, mkey{ID: acc, Wrapped: k}); err != nil {
+			return Usage{}, err
+		}
+	}
+	for _, d := range m.docs {
+		if err := add(d.Acc, mdoc{ID: key(d.Acc, d.Person), Acc: d.Acc, Person: d.Person, Ver: d.Ver,
+			State: d.State, Receivers: nonNil(d.Receivers), Due: d.Due, OutIDs: nonNil(d.OutIDs)}); err != nil {
+			return Usage{}, err
+		}
+	}
+	for _, p := range m.pairings {
+		if err := add(p.Acc, mpairing(p)); err != nil {
+			return Usage{}, err
+		}
+	}
+	return u, nil
+}

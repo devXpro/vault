@@ -202,6 +202,69 @@ func Run(t *testing.T, s store.Store) {
 		}
 	})
 
+	t.Run("usage", func(t *testing.T) {
+		usage := func() store.Usage {
+			t.Helper()
+			u, err := s.Usage(ctx)
+			if err != nil {
+				t.Fatalf("Usage: %v", err)
+			}
+			return u
+		}
+		before := usage()
+		if _, ok := before.Accounts["acc_u"]; ok {
+			t.Fatal("an account with nothing stored has usage")
+		}
+		if _, err := s.Put(ctx, store.Doc{Acc: "acc_u", Person: "per_u", State: make([]byte, 1000)}); err != nil {
+			t.Fatal(err)
+		}
+		doc := usage()
+		if got := doc.Accounts["acc_u"]; got <= 1000 || got > 1200 {
+			t.Fatalf("a document of a 1000-byte state counts %d bytes", got)
+		}
+		if doc.Shared != before.Shared {
+			t.Fatalf("the shared bytes moved with an account's document: %d -> %d", before.Shared, doc.Shared)
+		}
+		for acc, n := range before.Accounts {
+			if doc.Accounts[acc] != n {
+				t.Fatalf("another account's usage moved: %s %d -> %d", acc, n, doc.Accounts[acc])
+			}
+		}
+		if _, err := s.AddKey(ctx, "acc_u", make([]byte, 60)); err != nil {
+			t.Fatal(err)
+		}
+		keyed := usage()
+		if d := keyed.Accounts["acc_u"] - doc.Accounts["acc_u"]; d <= 60 || d > 120 {
+			t.Fatalf("the account's key added %d bytes", d)
+		}
+		// An unbound pending pairing belongs to no account yet; once bound it is the account's.
+		if _, err := s.PutPairing(ctx, store.Pairing{Code: "UUUUVVVVWWWWXXXX", Sealed: make([]byte, 500), Expires: 1e12}); err != nil {
+			t.Fatal(err)
+		}
+		pending := usage()
+		if d := pending.Shared - keyed.Shared; d <= 500 || d > 600 {
+			t.Fatalf("an unbound pairing added %d shared bytes", d)
+		}
+		if pending.Accounts["acc_u"] != keyed.Accounts["acc_u"] {
+			t.Fatal("an unbound pairing counted for an account")
+		}
+		if _, err := s.PutPairing(ctx, store.Pairing{Code: "UUUUVVVVWWWWXXXX", Ver: 1, Sealed: make([]byte, 500),
+			Expires: 1e12, Acc: "acc_u", Person: "per_u", Rcv: "rcv_u"}); err != nil {
+			t.Fatal(err)
+		}
+		bound := usage()
+		if bound.Shared != keyed.Shared || bound.Accounts["acc_u"]-keyed.Accounts["acc_u"] <= 500 {
+			t.Fatalf("a bound pairing: shared %d (was %d), account %d (was %d)", bound.Shared, keyed.Shared,
+				bound.Accounts["acc_u"], keyed.Accounts["acc_u"])
+		}
+		if err := s.DeleteAccount(ctx, "acc_u"); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := usage().Accounts["acc_u"]; ok {
+			t.Fatal("a deleted account still has usage")
+		}
+	})
+
 	t.Run("delete", func(t *testing.T) {
 		if err := s.DeletePerson(ctx, "acc_q", "per_b"); err != nil {
 			t.Fatal(err)
