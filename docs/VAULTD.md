@@ -140,7 +140,9 @@ no round follows a password round. After a password round `done` comes early onl
 the same page asking for nothing; at the end of a watch that never saw the page settle or move it is `timeout`/`watch`.
 The outcomes it can end with: `done` (only when a password went out), `needs_code`, `login_sent` (the login went
 out and the site asks for nothing more: an e-mail link, an app), `rejected`, `login_rejected`, `not_accepted` (the form
-did not take the values; nothing sent), and the failures of §9.7. After `done`, `needs_code` and `login_sent` the agent
+did not take the values; nothing sent), `captcha` (v1.4: a login step or a password step went out and the site shows a
+challenge that waits for a person, never `done`), and the failures of §9.7. After `done`, `needs_code`, `login_sent`
+and `captcha` the agent
 gets `vaultd`'s tab, unless its URL carries the password (then the tab is closed and the outcome is
 `no_login_form`/`form_method`) or cannot be read (closed, the outcome stands). The page functions strip every `data-*`
 attribute of the fields they fill when they empty them, so a page's own scripts that read their `data-*` (a mask helper,
@@ -212,7 +214,8 @@ with the hub's signed public header in a thin shim) and a simulated phone: pairi
 and a clone (skipped until the module serves pairing v2). Everything else runs against fakes: `internal/vaultd/vaulttest`
 (vault's receiver API with pairing v2, `pair_start` and `pair_wait`; it plays the person who enters the code and the
 phone that approves or denies, repeats envelopes until their report as vault does, can rate-limit like the hub, and
-with `V110` refuses the v1.1.1 outcomes as a v1.1.0 module does, for the report fallback; and it seals envelopes as the
+with `V110` refuses the v1.1.1 outcomes as a v1.1.0 module does, and with `V13` `captcha` as a v1.3 module does, for
+the report fallback; and it seals envelopes as the
 phone does with `confirm.SealEnvelope`) and `internal/vaultd/backend/paseo/paseotest` (Paseo's agent MCP endpoint and
 a simulated login page that decrypts the drop file as the page function does, with the agent's tab and the tab
 `vaultd` opens; the probe's readings can be scripted as a sequence before round 1 and after each round, which
@@ -255,7 +258,13 @@ hooks in a sign-up (the pristine builtins serve, the hooks see nothing, the site
 and the challenges `probe.js` reads (`cap`: a checkbox frame, a widget in a closed shadow root, "verifying your
 request", never an invisible badge, a hidden pop-up or a token field), with a sign-up answered by a challenge
 interstitial, one answered by its form again behind a checkbox, and an e-mail step answered by itself behind a
-challenge. The challenges' frames are answered by the test's own route, never the network.
+challenge. The challenges' frames are answered by the test's own route, never the network. `EF1b` adds a password
+step answered by a "verify you are human" page (`cap` with nothing asked: `captcha`, never `done`) and a zone.js-style
+page (the global `Promise` replaced, the native `then` patched, timers and listener methods wrapped, made up after
+zone.js's documented behaviour, no third-party code) where a login, a sign-up and a login in a frame go through and
+no wrapper of the page ever sees a value, the plain text or the drop file's key, and a `Proxy` as the intrinsic
+`Promise`'s `constructor` (at the arm, in the pre-check, or set by an agent after the arm) is refused; `internal/interop`
+runs a `captcha` report end to end (the tab handed to the assistant).
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
 after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot

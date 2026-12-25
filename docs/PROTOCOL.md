@@ -573,8 +573,8 @@ held at once, a fifth gets `rate_limited` (L4).
 {"request_id": "lr_x9…", "status": "done", "alias": "bank.example", "tab": "bid_42", "message": "Logged in, in …"}
 ```
 
-`alias` only with `done` (the record is known to the receiver from then on); for a sign-up, §6.7. `tab` only with `done`, `needs_code` or
-`login_sent`, when the receiver's report carried one (§9.7, D4): the receiver's own tab, where the site's session now continues,
+`alias` only with `done` (the record is known to the receiver from then on); for a sign-up, §6.7. `tab` only with `done`, `needs_code`,
+`login_sent` or `captcha`, when the receiver's report carried one (§9.7, D4): the receiver's own tab, where the site's session now continues,
 which it handed to the agent. `message` = the text content:
 
 | `status` | Text |
@@ -586,6 +586,7 @@ which it handed to the agent. `message` = the text content:
 | `rejected` | `The password was sent, but the site still asks for it. Nothing more was tried, so retries cannot lock the account. Tell the owner.` |
 | `login_rejected` | `The login was sent, but the site did not go on to the password step. The password was not sent. Nothing more was tried. Tell the owner.` |
 | `not_accepted` | `The site's form did not take the login, so nothing was sent. Nothing more was tried. Tell the owner.` |
+| `captcha` | v1.4: a step went out and the site shows a challenge that waits for a person (§9.7). With `tab`: `The site shows a 'verify you are human' check and waits for a person, in your tab <tab> (your login tab was closed). Nothing more was tried. Ask the owner to solve the check in that tab. Do not log in again. Log out of the site when you are done.` Without (the receiver could not hand the page over safely): `The site showed a 'verify you are human' check that waits for a person, but the receiver could not hand you that page safely and closed it. Nothing more was tried. Ask the owner to open the site in your tab and finish the login there. Do not log in again. Log out of the site when you are done.` Without, on a `browser:` target: `The site shows a 'verify you are human' check and waits for a person. Nothing more was tried. The page stays open in the owner's browser session: call browser_handoff so the owner solves it there. Do not log in again. Log out of the site when you are done.` |
 | `denied` | `The owner declined. Do not ask again unless the owner tells you to.` |
 | `expired` | `Nobody approved in time. Ask the owner whether to try again.` |
 | `wrong_site` | `The tab was not on the login's website, so nothing was filled. Open the site's login page in that tab and try again.` |
@@ -713,7 +714,7 @@ browser variant where one is given:
 created ──▶ probing ──(a key arrives: discard it)──┬── direct (exactly one record matches) ─▶ keying
                                                     └── pick (none or several) ──▶ picking ──(person taps Use)──▶ keying
 keying ──(key arrives)──▶ confirming ──(approved)──▶ approved ──(vaultd takes the envelope)──▶ filling
-filling ──(report)──▶ done | needs_code | login_sent | rejected | login_rejected | not_accepted | wrong_site | no_login_form | target_gone | failed
+filling ──(report)──▶ done | needs_code | login_sent | rejected | login_rejected | not_accepted | captcha | wrong_site | no_login_form | target_gone | failed
 any open state ──▶ denied | expired | receiver_offline | no_device | failed
 ```
 
@@ -969,7 +970,7 @@ minute while idle (one held poll every ~25 s) and 2–3 more per login.
 | `pair_wait` | `pub`, `wait` (0–25 s), `ts`, `n`, `inst`? — signed by the key in `pub` | `{"status":"waiting"}` / `{"status":"confirming","name"}` / `{"status":"paired","name","rcv","cap","fingerprint","hub","device","ticket"?}` (`ticket` in memory mode only) / `{"status":"denied"}` / `{"status":"expired"}` / `403 denied` |
 | `poll` | `wait` (0–25 s) | `{"events":[…]}` |
 | `key` | `req`, `round`, `kid` (= `confirm.KID(pub)`), `pub` (short-lived key, X9.63), `not_after`, `sig` (identity signature over the key statement), `label`? (the receiver's name for the target, §8.6), `mode`? and `rules`? (a sign-up's, v1.4, §8.6) | `{}` |
-| `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done`, `needs_code` or `login_sent`, `wire.TabSyntax`); a sign-up may report in `keying` (§8.6) | `{}` |
+| `report` | `req`, `outcome`, `detail`?, `tab`? (§9.7; `tab` only after `done`, `needs_code`, `login_sent` or `captcha`, `wire.TabSyntax`); a sign-up may report in `keying` (§8.6) | `{}` |
 | `repair` | `old` (the previous receiver id), `ticket`, `name`, `pub` (the new identity key), `wait` (0–25), `ts`, `n` — signed by the new key | `{"status":"pending"}` / `{"status":"approved","rcv","cap","ticket","fingerprint","device"}` / `403 denied` |
 | `unpair` | — | `{}` (the receiver is revoked) |
 
@@ -1491,7 +1492,7 @@ type FillRequest struct {
 type FillResult struct {
 	Outcome Outcome
 	Detail  string // a short code for logs and the report, never a value, a URL or page text
-	Tab     string // done, needs_code and login_sent only: the backend's own tab the session continues in, "" when none
+	Tab     string // done, needs_code, login_sent and captcha only: the backend's own tab the session continues in, "" when none
 }
 
 type Backend interface {
@@ -1535,8 +1536,9 @@ proven in the spike: a hidden file
 input, a `0600` file, `browser_upload`, a page script that fills and sends. No value ever travels in a tool argument;
 the page gets them from the file. **It never fills in the agent's own tab** (SR2 C1): it opens a tab of its own for the
 fill, which no window of the agent's pages holds a reference to. After a login that went on (`done`, `needs_code`,
-`login_sent`) that tab is handed to the agent and the agent's login tab is closed, because a site that keeps its
-session in one tab (a bank) loses it when the login happens in one tab and another is then reloaded.
+`login_sent`) or waits for a person (`captcha`, v1.4) that tab is handed to the agent and the agent's login tab is
+closed, because a site that keeps its session in one tab (a bank) loses it when the login happens in one tab and
+another is then reloaded, and a challenge can only be solved where it shows.
 
 **The engine and its driver (v1.4).** The steps below, the page functions and the outcomes are the fill engine's, the
 public package `fill`, which a browser module runs as well over a browser of its own. The engine works through a
@@ -1696,10 +1698,22 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    value setter and getter, `DataTransfer` and `setData`; and in sign-up mode `RegExp` and `exec`), which was refused
    until then (`URL` with its `origin` getter as a pair; a pristine `setTimeout` runs on the frame's window). It
    refuses with `tampered` (`backend_unavailable`, detail `page_builtins`) when one of them is not native and no
-   pristine realm can stand in: without a trusted pristine realm, any one (as before v1.1.8); with one, the page's
-   `Promise` and `then` (and its promises' `constructor` and `then` as native data properties: the awaits run on them)
-   and `HTMLButtonElement` (an `instanceof` test). The optional ones (`ClipboardEvent`, `DataTransfer`, `setData`,
+   pristine realm can stand in: without a trusted pristine realm, any one (as before v1.1.8); with one,
+   `HTMLButtonElement` (an `instanceof` test). The optional ones (`ClipboardEvent`, `DataTransfer`, `setData`,
    `getRandomValues`) never refuse: without a pristine one the paste event is left out, a fixed pause used.
+   **The awaits (v1.4, EF1b).** The page's global `Promise` and its promises' `then` are not taken and never used
+   (until EF1b they had to be native: a zone.js page, which every Angular app is, replaces the one and patches the
+   other, and was refused whole). An `await` of a promise of the function's own realm whose prototype's `constructor`
+   is that realm's intrinsic `Promise` never looks up `then`, so the fill's pauses are promises of the intrinsic
+   `Promise` (on the timer chosen above: zone.js's wrapped `setTimeout` is replaced by the pristine one, its wrapped
+   listeners likewise), the key and the plain text come from the function realm's `crypto.subtle` (also when the
+   form is in a frame), and right before each of the two is awaited the page function checks the promise in hand:
+   no own `constructor` or `then`, and of the function's realm with the intrinsic still its prototype's
+   `constructor` as a data property, or of another realm with that realm's native `constructor` and `then` as data
+   properties; else the slot says `error`, detail `page_builtins`, before the key or the plain text passed an
+   `await`. It refuses `tampered` when the intrinsic's prototype's `constructor`, read at the arm, is not native, not
+   a data property, not owning that prototype or (with a pristine realm) printing another text than the pristine
+   `Promise` (a `Proxy`, a bound function), and, without a pristine realm, when that prototype's `then` is not native.
    When nothing was taken from it, the frame is removed at once; else it stays until `clear.js` removes it. Then it adds an off-screen file input (a 2 px box, opacity 1: elements with opacity 0 or no box get
    no ref in Paseo's snapshots) with that label, as the first child of the body (v1.1.5: Paseo's snapshot is cut after
    about 1500 nodes, so an input appended at the end of a long page would get no ref), always the TOP document's body
@@ -1831,23 +1845,25 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    | password | `err` | `rejected`, `password_error` |
    | password | `pw` and not `kept` (a new page asks again) | `rejected`, `asked_again` |
    | password | `pw` or `lg`, and `kept` (a filled field is still shown: the site may be at work) | keep watching |
-   | password | nothing asked (not `pw`, `lg`, `otp`, `err`) and `mv` | `done` |
+   | password | nothing asked (not `pw`, `lg`, `otp`, `err`) and `cap` (v1.4, EF1b: a challenge, "verify you are human"; it may pass by itself) | keep watching |
+   | password | nothing asked and `mv` | `done` |
    | password | nothing asked, not `mv` (the same document: an SPA may unmount its form while it signs in and show it again with an error) | `done` only after 10 equal readings (5 s) |
 
    Otherwise it decides **at the end** by the last reading, settled or not: no reading at all → `timeout`, detail
    `watch`; after a login-only round `!o` → `wrong_site`/`next_step_origin`, `pw` → round 2, `otp` → `needs_code`,
    `err` → `login_rejected`/`login_error`, `cap` (v1.4: a challenge, often the login step again on a new page whose
-   field `vaultd` never marked; it may pass by itself, so it never decides early) → `login_rejected`/`captcha`, `lg`
-   (the login field stayed) → `login_rejected`/`login_stays`, else (the
+   field `vaultd` never marked; it may pass by itself, so it never decides early) → `captcha`/`login_step` (EF1b;
+   `login_rejected`/`captcha` before), `lg` (the login field stayed) → `login_rejected`/`login_stays`, else (the
    login field is gone and nothing is asked: an e-mail link, a confirmation in an app) → `login_sent`; after a password
    round `!o` → `done`/`left_origin`, `otp` → `needs_code`, `err` → `rejected`/`password_error`, `pw` or `lg` →
-   `rejected`, else (nothing asked) `done` when the last reading has `rs` or `mv`, and otherwise `timeout`, detail
-   `watch` (the page never settled and never moved: the watch could not tell, and the tab is closed); a password round
-   does not read `cap`. **`done` only
-   when a password went out**; a login-only round never ends `done`. At most two rounds, one attempt, no retries: no
-   round ever follows a password round, and a third step ends `no_login_form`, detail `rounds`. The whole fill has 45 s (`MaxFill`):
-   when the deadline passes, `done`, `needs_code` and `login_sent` stand and every other outcome becomes `timeout`,
-   detail `deadline`.
+   `rejected` (a challenge beside a password field that is still asked does not change it: a widget that passes by
+   itself stays on a form that refused the password), else (nothing asked) `cap` → `captcha`/`password_step` (v1.4,
+   EF1b: the site waits for a person; never `done`), `done` when the last reading has `rs` or `mv`, and otherwise
+   `timeout`, detail `watch` (the page never settled and never moved: the watch could not tell, and the tab is
+   closed). **`done` only when a password went out**; a login-only round never ends `done`. At most two rounds, one
+   attempt, no retries: no round ever follows a password round, and a third step ends `no_login_form`, detail
+   `rounds`. The whole fill has 45 s (`MaxFill`): when the deadline passes, `done`, `needs_code`, `login_sent` and
+   `captcha` stand and every other outcome becomes `timeout`, detail `deadline`.
 9. **After every outcome** (SR2 H1), once a value may have reached the page: `clear.js` empties, in `vaultd`'s tab and
    its same-origin frames, every field carrying the fill's mark (copies made with `cloneNode` carry it too), every
    `input[type=password]` (hidden and disabled ones included) and every hidden input whose name, id or autocomplete says
@@ -1860,7 +1876,8 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
      `no_login_form`, detail `form_method` (the page sent the values by GET with its own script). A URL it cannot read
      (the call failed, the tab is not listed): nothing is handed over, as when `clear.js` could not run, and the
      outcome stands. Nothing of the URL or the values is logged;
-   - after `done`, `needs_code` or `login_sent` (the hand-over, D4): `vaultd`'s tab stays open, emptied, and
+   - after `done`, `needs_code`, `login_sent` or `captcha` (the hand-over, D4; after `captcha` so that a person can
+     solve the challenge where it shows): `vaultd`'s tab stays open, emptied, and
      `browser_close_tab` closes **the agent's login tab** (as the agent; the tab the target names). The result carries
      `Tab` = `vaultd`'s tab's `browserId` and the report's `tab` is that id, so the agent continues in it
      (`browser_list_tabs` shows it). The tab shares the profile's cookies and the page the login ended on, so the
@@ -2007,12 +2024,12 @@ checks the origins there and never puts password fields' values in snapshots.
 `report` carries `outcome` and an optional `detail` code (`^[a-z_]{1,32}$`): never a value, URL, page text or
 origin.
 
-`report` may also carry `tab` (D4, v1.1; `login_sent` v1.1.1): after `done`, `needs_code` or `login_sent`, the receiver's own tab where the site's session
+`report` may also carry `tab` (D4, v1.1; `login_sent` v1.1.1; `captcha` v1.4): after `done`, `needs_code`, `login_sent` or `captcha`, the receiver's own tab where the site's session
 now continues, which it handed to the agent (it closed the agent's login tab); for the Paseo backend, that tab's
 browserId. Syntax `^[A-Za-z0-9._:-]{1,96}$` (`wire.TabSyntax`); an opaque id, never a URL. A `tab` that does not match
 is an `invalid` report (the request stays open until a valid one or its deadline). vault keeps a valid `tab` of a `done`,
-`needs_code` or `login_sent` report on the request and `vault_wait` answers it as `"tab"` with the sentences of §6.3;
-with any other outcome (`not_accepted` and `login_rejected` included: nothing is handed over) the field is ignored. A receiver that sends none (a v1.0 `vaultd`; a receiver that fills in the tab the target names, as the browser module does, §8.10) gets the sentences without a tab; on a `browser:` target `needs_code` and `login_sent` say that the page stays open in the person's browser session (§6.3).
+`needs_code`, `login_sent` or `captcha` report on the request and `vault_wait` answers it as `"tab"` with the sentences of §6.3;
+with any other outcome (`not_accepted` and `login_rejected` included: nothing is handed over) the field is ignored. A receiver that sends none (a v1.0 `vaultd`; a receiver that fills in the tab the target names, as the browser module does, §8.10) gets the sentences without a tab; on a `browser:` target `needs_code`, `login_sent` and `captcha` say that the page stays open in the person's browser session (§6.3).
 
 | `outcome` | Meaning | Password sent? | `vaultd`'s tab | vault status |
 |---|---|---|---|---|
@@ -2020,7 +2037,8 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `needs_code` | sent; the site asks for a one-time code (after a password, or after a login-only step); the report carries `tab` like `done` | maybe | handed over | `needs_code` |
 | `login_sent` | a login-only step was sent and the site moved on without asking for a password or a code (an e-mail link, an app confirmation); the report carries `tab` like `done` (v1.1.1) | no | handed over | `login_sent` |
 | `rejected` | the password was sent and the site still asks for it, or marked it invalid (every filled field is emptied after every outcome, §9.6 step 9); detail `password_error` (an error mark), `asked_again` (a new page asks again), or none (still asked at the end of the watch) | yes | closed | `rejected` |
-| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1), or a challenge shows (`captcha`, v1.4: a person must solve it; never `login_sent`) | no | closed | `login_rejected` |
+| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1) | no | closed | `login_rejected` |
+| `captcha` | v1.4 (EF1b): a login step (detail `login_step`) or a password step (`password_step`) was sent and the site shows a challenge ("verify you are human": §9.6 step 8's `cap`) with nothing else asked: it waits for a person. Never `done`, `login_sent` or `login_rejected`; the report carries `tab` like `done` | no (`login_step`), yes (`password_step`) | handed over | `captcha` (the record is neither marked used nor changed) |
 | `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), the submit control stayed disabled (`button_disabled`), the click hit a show-password toggle (`wrong_control`), or the browser found the form invalid (`form_invalid`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
 | `no_login_form` | no usable fields (`no_fields`; `no_textbox`, no text box in Paseo's snapshot, is sent only by a `vaultd` before v1.1.5), or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed); the login opener (§9.6 step 2, v1.1.4) found no login control (`no_trigger`), several (`many_triggers`), or clicked one and no login field showed within 6 s (`trigger_no_form`) | no, or by the page's own GET | closed | `no_login_form` |
@@ -2045,12 +2063,15 @@ failure after the envelope was taken (no report in time, a revocation while fill
 sign-up's key without the mode (§7.4). There is no fallback for the sign-up outcomes: a vault that asks for a sign-up
 knows them.
 
-`vault` marks the record as used and known to the receiver only for `done` and `needs_code` (a password went out). A
+`vault` marks the record as used and known to the receiver only for `done` and `needs_code` (a password went out),
+and only `done` makes a sign-up's record a login like any other (§7.4); `captcha` changes nothing of the record, as
+nothing shows that the site took the password. A
 v1.1.0 `vaultd` reports a round that sent the login only as `done` with detail `login_only`; vault (v1.1.1) takes that
 as `login_sent` (its `tab` kept, the record not marked used or known, the `login_sent` sentences). A
 v1.1.0 `vault` answers `invalid` to the three v1.1.1 outcomes; `vaultd` then sends the report once more with the nearest
 v1.1.0 outcome (`not_accepted`, `login_rejected` → `rejected`; `login_sent` → `needs_code`, its `tab` kept) and the
-original outcome as `detail`.
+original outcome as `detail`. A `vault` before v1.4 answers `invalid` to `captcha`; `vaultd` sends it once more as
+`login_sent` (its `tab` kept: the tab was handed over, and `login_sent` changes no record) with `detail` `captcha`.
 
 ### 9.8 Logs
 
@@ -2061,11 +2082,12 @@ the pending identity key, which memory mode can only show there). Never: values,
 keys, envelope bytes, file contents, page URLs or origins, the function text of a fill, the owner socket's path.
 DEBUG adds step names and timings, under the same rule (the Paseo backend's `paseo fill ended` line). vault logs the same way (request ids, receiver ids, outcome codes; no aliases or sites at INFO).
 
-**The report fallback** (vaultd v1.1.1 with a vault from before it): when vault answers `invalid` to a report whose
-outcome is `not_accepted`, `login_rejected` or `login_sent`, `vaultd` sends it once more at once with the nearest
-outcome that vault knows (`not_accepted`, `login_rejected` → `rejected`; `login_sent` → `needs_code`, its `tab` kept)
-and `detail` = the real outcome, and logs it at INFO (the request id, the real outcome, the one sent). Its status
-(`recent[].outcome`) keeps the real outcome.
+**The report fallback** (vaultd v1.1.1 with a vault from before it; v1.4 with a vault from before v1.4): when vault
+answers `invalid` to a report whose outcome is `not_accepted`, `login_rejected`, `login_sent` or `captcha`, `vaultd`
+sends it once more at once with the nearest outcome that vault knows (`not_accepted`, `login_rejected` → `rejected`;
+`login_sent` → `needs_code`, its `tab` kept; `captcha` → `login_sent`, its `tab` kept) and `detail` = the real
+outcome, and logs it at INFO (the request id, the real outcome, the one sent). Its status (`recent[].outcome`) keeps
+the real outcome.
 
 ## 10. Paseo plugin
 

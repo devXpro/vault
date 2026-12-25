@@ -45,9 +45,22 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   without the page's `setAttribute` (a script-address rewriter refused whole shops); a `new-password` field is a
   current-password one only by its label, never its id or name; a login form whose `new-password` sits beside a
   log-in heading or a forgotten-password link is filled as a login; a challenge after a send (a captcha's frame or
-  widget, a "verifying your request" interstitial) makes a sign-up `signup_unclear` and a login step
-  `login_rejected`, detail `captcha`, never `signed_up` or `login_sent`; the login's page wait takes a failed snapshot
-  again within its 10 s.
+  widget, a "verifying your request" interstitial) makes a sign-up `signup_unclear`, detail `captcha`, never
+  `signed_up`; the login's page wait takes a failed snapshot again within its 10 s.
+- **A login that meets a challenge** (EF1b): when the site answers a login step or a password step with a "verify you
+  are human" check and asks for nothing else, the login ends with the new status `captcha` (receiver outcome
+  `captcha`, detail `login_step` or `password_step`), never `done` (which marked the login used and confirmed a
+  sign-up's unconfirmed record), `login_sent` or `login_rejected`. `vaultd` hands its tab over as after `login_sent`,
+  so that the owner can solve the check there; `vault_wait` says that a person must solve it, that nothing more was
+  tried and not to log in again (with the browser module: `browser_handoff`); the login is not marked used and a
+  sign-up's record stays unconfirmed; the activity shows it as needing attention, in 14 languages. A `vault` before
+  this version refuses the outcome, and `vaultd` sends it again as `login_sent` (its tab kept, detail `captcha`).
+- **Angular (zone.js) pages are filled** (EF1b): the page function no longer needs the page's global `Promise` and its
+  promises' `then` to be native (zone.js replaces the one and patches the other, so every Angular site was refused
+  `page_builtins`). Its awaits run on its own realm's intrinsic promises, which never look `then` up: the pauses are
+  made with the intrinsic `Promise`, the key and the plain text come from that realm's `crypto.subtle` (also for a
+  form in a frame), and each of those promises is checked right before its `await`; a `Proxy` put in place of the
+  intrinsic's `constructor` is still refused (THREATS 4.2, "The awaits").
 
 ## [1.3.1] - 2026-12-24
 

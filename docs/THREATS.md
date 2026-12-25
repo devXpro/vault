@@ -25,7 +25,7 @@ without the person's approval**; it cannot protect the one login the person appr
 as the person. Approve logins for agents with a shell only for tasks you started yourself.
 
 Even for an agent with browser tools only, goal 1 has one limit since v1.1 (SR3 M1, 4.2): after `done`,
-`needs_code` or `login_sent` the agent continues in the tab that held the values. Its fields are emptied, but a site
+`needs_code`, `login_sent` or `captcha` (v1.4) the agent continues in the tab that held the values. Its fields are emptied, but a site
 that keeps the password in page memory (a single-page app's store or form model) still has it there, and the agent
 can read that memory with `browser_evaluate`. For such sites goal 1 holds until the login is handed over, not after.
 
@@ -94,7 +94,8 @@ read files in its workspace.
 
 - **The fill never happens in the agent's tab.** `vaultd` opens a tab of its own for each fill (`browser_new_tab` as
   the agent, at the record's login page when the record names one, else the agent tab's page), fills and watches
-  there and empties what it filled. After `done`, `needs_code` or `login_sent` it hands that tab to the agent and
+  there and empties what it filled. After `done`, `needs_code`, `login_sent` or `captcha` (v1.4: a challenge that
+  waits for a person, solved where it shows) it hands that tab to the agent and
   closes the agent's login tab, so that a site that keeps its session in one tab (a bank) is not reloaded away from
   it; after every other outcome it closes its own tab and leaves the agent's (§9.6). A tab created by automation has no `opener`, and no window of the agent's pages
   holds a reference to it, so a script the agent planted earlier (a listener, a wrapped value setter, a popup watching
@@ -112,8 +113,8 @@ read files in its workspace.
 - **Page builtins.** The page function takes the builtins it uses when it is armed, before any value exists in the
   page: `crypto.subtle`, `JSON.parse`, `TextDecoder` and `TextDecoder.prototype.decode`, `atob`,
   `String.prototype.charCodeAt` and `Uint8Array` (base64 decoding), the value getter and setter, `dispatchEvent`, the
-  event constructors and the event getters it reads, `click`, `focus`, `blur`, `setTimeout`, `Promise` and its `then`,
-  the attribute methods, the form getters, `URL` and its `origin` getter, `checkValidity`, `requestSubmit`,
+  event constructors and the event getters it reads, `click`, `focus`, `blur`, `setTimeout`, the attribute methods,
+  the form getters, `URL` and its `origin` getter, `checkValidity`, `requestSubmit`,
   `Reflect.apply`, `Object.getOwnPropertyDescriptor`, and `DataTransfer` with its `setData` (the paste's clipboard
   data: a value goes in there). It calls them only through the
   `Reflect.apply` it took, so a replacement made **after** the arm (`Function.prototype.call`, a prototype's method or
@@ -145,19 +146,40 @@ read files in its workspace.
   cookie banner is accepted made every fill on that site impossible (the bench's F1), while a `Proxy` around a
   value-path builtin passed as native and was called with the value. The refusal stays where no pristine builtin can
   stand in: without a trusted pristine realm (a replaced value-path builtin refuses, judged by the page's `toString`
-  as before v1.1.8), and for `Promise` with `then` and `constructor` as native data properties of the page's
-  promises (an `await` runs on the page's own promises and reads them: a getter there would see the decrypted text;
-  the check runs again right before the key and the plain text pass through an `await`, and the slot then says
-  `error`, detail `page_builtins`) and `HTMLButtonElement` (an `instanceof` test). The optional ones (`DataTransfer`,
+  as before v1.1.8), and for `HTMLButtonElement` (an `instanceof` test). The optional ones (`DataTransfer`,
   `setData`, `ClipboardEvent`, `getRandomValues`) never refuse: without a realm to take them from, a replaced one is
-  left out (no paste event, a fixed pause). **Why bypassing is as safe as refusing.** Neither hands the hook a value;
+  left out (no paste event, a fixed pause). **The awaits (v1.4, EF1b).** The key and the decrypted bytes each pass an
+  `await`, and the fill's pauses are awaited too. Until EF1b the page's `Promise` and its promises' `then` had to be
+  native, which refused every zone.js page (every Angular app: zone.js replaces the global `Promise` with its own,
+  patches the native `then` and wraps the timers and listeners). What that guarded: a page that replaced `Promise` or
+  `then` to catch a value as it flows through the engine's own code. On the paths the fill now takes that cannot
+  happen: an `await` of a promise of the page function's own realm whose prototype's `constructor` is that realm's
+  intrinsic `Promise` reads that one data property and goes on inside the engine (ECMAScript's PromiseResolve, then
+  PerformPromiseThen): it never looks up `then` and never calls the global `Promise`, whatever they are. So the fill
+  makes its pauses with the intrinsic `Promise` (taken at the arm as the intrinsic prototype's `constructor`: native,
+  owning that prototype and printing the pristine `Promise`'s text, so that a `Proxy` or a bound function there is
+  refused `tampered`), runs their timers and its listeners through the builtins chosen above (zone.js's wrappers are
+  replaced by the pristine realm's), takes the key and the plain text from the page function's own realm's
+  `crypto.subtle` (its promises are that realm's, also when the form is in a frame), and right before each of those
+  two `await`s checks the promise in hand, in the same task: no own `constructor` or `then`, and either of the
+  function's realm with the intrinsic still its prototype's `constructor` as a data property, or of another realm (a
+  page that swapped the `crypto` object, a browser that makes the promise elsewhere) with that realm's native
+  `constructor` and `then` as data properties, which the `await` then calls; else the slot says `error`, detail
+  `page_builtins`, and neither value has passed an `await`. The page's `Promise`, its `then` and its timers are on no
+  path that carries a value or the key (`pagetest`: a zone-style page, the global `Promise` replaced, the native
+  `then` patched, `setTimeout` and the listener methods wrapped, a `toString` that prints them native; a login, a
+  sign-up and a login in a frame go through and no wrapper ever sees a value, the plain text or the key; a `Proxy` as
+  the intrinsic's `constructor`, at the arm or set by an agent after it, is refused). Without a trusted pristine
+  realm the intrinsic prototype's `then` must be native too, judged by the page's `toString` as before v1.1.8.
+  **Why bypassing is as safe as refusing.** Neither hands the hook a value;
   what a page can read anyway is the same in both: the paste the fill imitates carries the value in its events
   (`paste`, `beforeinput`, `input`) and the field holds it until it is emptied, so a listener or a poll sees it on any
   page, hook or not (in `vaultd`'s tab that is the site's own code, which receives the password anyway; in the agent's
   tab, 4.20's residual). What the refusal added was a tripwire: a page that hooked a builtin **and** listened was
   refused whole; now its hook is bypassed and its listener hears the paste, as on a page that only listens. **What it
-  does not see.** An `await` of the key or of the decrypted bytes looks up `then` on their prototypes (a promise
-  resolves a thenable), so a getter on `Object.prototype.then`, set before the arm or by an agent in `vaultd`'s tab
+  does not see.** The promises of the key and of the decrypted bytes are resolved with them, and resolving a promise
+  with an object looks up `then` on that object's prototypes (a promise resolves a thenable; the promise's own `then`
+  is another matter, above), so a getter on `Object.prototype.then`, set before the arm or by an agent in `vaultd`'s tab
   between the arm and the decryption, is handed the key object (which decrypts the drop file a `change` listener can
   read) and the decrypted bytes: the values a moment before they reach the fields, and in the rounds the page
   function refuses after the decryption (a page that turned into a sign-up form, `login_mismatch`, `password_rules`)
@@ -200,7 +222,7 @@ read files in its workspace.
   value while the site answers. **The strip holds at the hand-over, not after:** a framework that re-renders later (a
   `disabled={submitting}` that flips when the request completes) can write the value back into the field and its
   `value` attribute from page memory (below). Then it closes the tab, except
-  after `done`, `needs_code` and `login_sent`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
+  after `done`, `needs_code`, `login_sent` and `captcha`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
   page that held the values** (SR3 M1), its JavaScript realm and its history included:
   - **Page memory.** A single-page app may keep the values in memory (a store, a closure, a form model, a component's
     state) where no field-clearing reaches, and an agent misled into one `browser_evaluate` that walks it gets them.
@@ -790,8 +812,10 @@ tab (4.19) can arrange it. What still holds:
   through (`crypto.subtle`, `JSON.parse`, `TextDecoder`, the value setter and getter, `dispatchEvent`…, and in sign-up
   mode `RegExp` and `RegExp.prototype.exec`, which the pattern check runs the value through), judged by a fresh
   `about:blank` realm's `toString`, is never called: since v1.4 (EF1) the pristine realm's builtin serves in its
-  place; without a trusted pristine realm, and for the page's own `Promise` (the awaits), it is refused
-  (`backend_unavailable`, `page_builtins`), at the arm and again before the values pass an `await`. The pre-check runs
+  place; without a trusted pristine realm it is refused (`backend_unavailable`, `page_builtins`), and the awaits run
+  on the page function's own realm's intrinsic promises, never on the page's `Promise` or its `then` (v1.4, EF1b: a
+  zone.js page is filled; the intrinsic is checked at the arm and each awaited promise right before its `await`,
+  4.2 "The awaits"). The pre-check runs
   the same check before the phone rings. As in 4.2 it is a speed bump against a page that knows this code, not a
   barrier; it says nothing about listeners, which are not builtins, and since v1.4 it no longer refuses a page that
   hooked a builtin and also listens (4.2: the hook is bypassed, the listener hears the paste as on any page).
