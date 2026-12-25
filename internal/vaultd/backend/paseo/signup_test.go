@@ -126,6 +126,19 @@ func TestSignupWatch(t *testing.T) {
 		{"the fake's page: the filled password still shown", nil, paseotest.After{Password: true}, backend.SignupUnclear,
 			"form_stays"},
 		{"the fake's page: a code", nil, paseotest.After{OTP: true}, backend.SignedUp, "code"},
+		// v1.4 (the bench's F2, F3): a challenge is never signed_up.
+		{"verifying, never done", []paseotest.Reading{r("cap", "mv")}, paseotest.After{}, backend.SignupUnclear,
+			"captcha"},
+		{"verifying in the same document", []paseotest.Reading{r("cap")}, paseotest.After{}, backend.SignupUnclear,
+			"captcha"},
+		{"verifying, then a code", append(times(4, r("cap")), r("otp")), paseotest.After{}, backend.SignedUp, "code"},
+		{"verifying, then the form gone", append(times(4, r("cap")), r("mv")), paseotest.After{}, backend.SignedUp, ""},
+		{"a new page asks again behind a challenge", []paseotest.Reading{r("pw", "mv", "cap")}, paseotest.After{},
+			backend.SignupUnclear, "captcha"},
+		{"the form stays, a challenge pops up", []paseotest.Reading{r("pw", "kept"), r("pw", "kept", "cap")},
+			paseotest.After{}, backend.SignupUnclear, "captcha"},
+		{"a field marked invalid beside a challenge", []paseotest.Reading{r("pw", "kept", "err", "cap")},
+			paseotest.After{}, backend.SignupUnclear, "field_error"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

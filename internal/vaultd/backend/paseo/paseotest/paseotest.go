@@ -45,6 +45,7 @@ type After struct {
 // Reading is one answer of the probe function (probe.js), or a probe call that fails.
 type Reading struct {
 	O, Pw, Otp, Lg, Err, Kept, Rs, Mv bool
+	Cap                               bool // a challenge shows (v1.4)
 	Fail                              bool // the call answers a Paseo error: no reading
 }
 
@@ -523,7 +524,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 				return nil, "browser_timeout"
 			}
 			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
-				"rs": r.Rs, "mv": r.Mv}
+				"rs": r.Rs, "mv": r.Mv, "cap": r.Cap}
 		default:
 			ref, _ := args["ref"].(string)
 			res = f.evaluate(fn, ref)

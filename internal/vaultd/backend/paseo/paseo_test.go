@@ -462,6 +462,8 @@ func r(marks ...string) paseotest.Reading {
 			rd.Rs = false
 		case "mv":
 			rd.Mv = true
+		case "cap":
+			rd.Cap = true
 		}
 	}
 	return rd
@@ -515,6 +517,16 @@ func TestWatch(t *testing.T) {
 			backend.NeedsCode, "", 3, 1, true},
 		{"login step leaves the origin", loginStep, [][]paseotest.Reading{{r("away")}},
 			backend.WrongSite, "next_step_origin", 2, 1, false},
+		// v1.4 (the bench's F6): the login step again on a new page, behind a challenge: never login_sent; the watch
+		// waits to its end (a challenge may pass by itself) unless a password step or a code comes.
+		{"login step behind a challenge", loginStep, [][]paseotest.Reading{{r("cap", "mv")}},
+			backend.LoginRejected, "captcha", -10, 1, false},
+		{"login step, the field stays, a challenge", loginStep, [][]paseotest.Reading{{r("lg", "kept", "cap")}},
+			backend.LoginRejected, "captcha", -10, 1, false},
+		{"login step, a challenge, then the password step", twoSteps,
+			[][]paseotest.Reading{append(times(4, r("cap")), r("pw")), nil}, backend.Done, "", 2, 2, true},
+		{"login step, a challenge, then a code", loginStep, [][]paseotest.Reading{append(times(4, r("cap")), r("otp"))},
+			backend.NeedsCode, "", 6, 1, true},
 		// Readings of a page still loading never decide early; the last one decides at the end: round 2.
 		{"login step, still loading at the end", twoSteps, [][]paseotest.Reading{{r("pw", "loading")}, nil},
 			backend.Done, "", 2, 2, true},

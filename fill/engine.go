@@ -722,6 +722,9 @@ type reading struct {
 	Kept bool // a marked input is still in a document, visible or not
 	Rs   bool // the top document's readyState is complete
 	Mv   bool // the top page moved since the submission: a new document, or another location (an SPA route)
+	// Cap: a challenge shows (a captcha's frame or widget, or a busy region holding one: "verifying your request"):
+	// the site wants a person before it goes on (v1.4).
+	Cap bool
 }
 
 // page is what of a reading the watch compares: everything but the readiness.
@@ -745,13 +748,14 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Kept bool  `json:"kept"`
 		Rs   *bool `json:"rs"`
 		Mv   bool  `json:"mv"`
+		Cap  bool  `json:"cap"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
 		return reading{}, false
 	}
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
-		Mv: p.Mv}, true
+		Mv: p.Mv, Cap: p.Cap}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
@@ -825,6 +829,10 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 			return result(LoginRejected, "login_error"), false, true
 		case early:
 			return Result{}, false, false
+		case r.Cap:
+			// No password step and a challenge shows (often the login step again, on a new page whose field the fill
+			// never marked): the site did not take the step yet; a person must solve it (v1.4, never login_sent).
+			return result(LoginRejected, "captcha"), false, true
 		case r.Lg:
 			return result(LoginRejected, "login_stays"), false, true
 		default:

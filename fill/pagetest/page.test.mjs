@@ -501,6 +501,34 @@ const pages = {
     <input name="p" type="password" autocomplete="new-password">${u.searchParams.has('f') ?
     '<a href="/remind">Forgot password?</a>' : ''}<button type="submit">${esc(u.searchParams.get('b') || 'Continue')}
     </button></form>`),
+  // F2, F3, F6: what a site shows when it wants a person first (probe.js's cap). The providers' frames are served by
+  // the test's own route, never the network. ?k= picks the shape:
+  //   checkbox  a challenge frame with a checkbox and its hidden response field (a reCAPTCHA-like widget);
+  //   shadow    a widget whose frame sits in a closed shadow root, beside a hidden response field;
+  //   busy      "Verifying your request": a busy region holding a widget that shows nothing (a managed challenge);
+  //   hcaptcha, arkose, turnstile  a visible frame of that provider;
+  //   badge     an invisible challenge's badge (fixed in a corner): no challenge;
+  //   popup     a challenge's pop-up frame, hidden off the page until it is needed: no challenge;
+  //   token     a hidden token field in a form (an invisible challenge): no challenge.
+  '/cap': (u) => page(`<form action="/submit" method="post"><input name="email" type="email">
+    <input name="password" type="password">${CHALLENGE[u.searchParams.get('k')] || ''}<button type="submit">Send</button>
+    </form><script>${CLOSED_WIDGETS}</script>`),
+  // F3: a sign-up (an SPA) that, once sent, shows "Verifying your request" (a busy region with a managed challenge)
+  // instead of the form.
+  '/cap/verify-signup': () => page(`<div id="app"><h1>Create your account</h1><form id="f"><input name="email"
+    type="email" autocomplete="email"><input name="password" type="password" autocomplete="new-password">
+    <button type="submit">Continue</button></form></div><script>
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
+      document.getElementById('app').innerHTML = '<h1>Verifying your request</h1><p>Please wait.</p>' +
+        ${JSON.stringify(CHALLENGE.busy)}; });${CLOSED_WIDGETS}</script>`),
+  // F2: a sign-up whose server answers a new page: "Validation required", the form again and a checkbox challenge.
+  '/cap/validate-signup': () => page(`<h1>Create account</h1><form action="/cap/validation" method="post">
+    <input name="acct" autocomplete="username"><input name="pw" type="password" autocomplete="new-password">
+    <button type="submit">Create account</button></form>`),
+  // F6: an identifier-first login whose server answers the e-mail step with the e-mail form again and a challenge
+  // widget in a closed shadow root (a "Verify you are human" checkbox), never a password step.
+  '/cap/identifier': () => page(IDENTIFIER('')),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -526,6 +554,36 @@ const SETTER_TRACKER = (proxy) => `(() => {
     'function (v) { keep(v); setTimeout(() => d.set.call(this, v), 0); }'};
   Object.defineProperty(HTMLInputElement.prototype, 'value', { configurable: true, enumerable: true, get: d.get, set });
 })();`;
+const RECAPTCHA = 'https://www.google.com/recaptcha/api2';
+const CHALLENGE = {
+  checkbox: `<div style="width:304px;height:78px"><div><iframe title="challenge" width="304" height="78"
+    style="border:0" src="${RECAPTCHA}/anchor?k=test&size=normal"></iframe></div>
+    <textarea name="g-recaptcha-response" style="display:none"></textarea></div>`,
+  shadow: '<div class="captcha-box"><div class="widget" data-closed-frame="https://challenges.cloudflare.com/x"></div>' +
+    '<input type="hidden" name="captcha"></div>',
+  busy: '<div aria-busy="true" style="position:absolute"><div style="max-height:0;overflow:hidden"><div>' +
+    '<div class="widget" data-closed-frame="https://challenges.cloudflare.com/x"></div>' +
+    '<input type="hidden" name="cf-turnstile-response"></div></div></div><span aria-busy="true">Loading</span>',
+  hcaptcha: '<iframe title="challenge" width="303" height="78" src="https://newassets.hcaptcha.com/c/x"></iframe>',
+  arkose: '<iframe title="challenge" width="400" height="300" src="https://client-api.arkoselabs.com/v2/x"></iframe>',
+  turnstile: '<iframe title="challenge" width="300" height="65" src="https://challenges.cloudflare.com/x"></iframe>',
+  badge: `<div class="grecaptcha-badge" style="position:fixed;right:14px;bottom:14px;width:256px;height:60px">
+    <div><iframe title="challenge" width="256" height="60" src="${RECAPTCHA}/anchor?k=test&size=invisible"></iframe></div>
+    <textarea name="g-recaptcha-response" style="display:none"></textarea></div>`,
+  popup: `<div style="visibility:hidden;position:absolute;top:-10000px"><iframe title="challenge" width="400"
+    height="580" src="${RECAPTCHA}/bframe?k=test"></iframe></div>`,
+  token: '<input type="hidden" name="g-recaptcha-response">',
+};
+// F6's identifier step, with a challenge or without (a hidden password field, as such pages carry).
+const IDENTIFIER = (challenge) => `<h1>Welcome</h1><form action="/cap/identifier" method="post"><input name="username"
+  type="email" autocomplete="username"><input name="password" type="password" hidden>${challenge}
+  <button type="submit">Continue</button></form><script>${CLOSED_WIDGETS}</script>`;
+// Draws each .widget's frame in a closed shadow root (no selector reaches it), 300 by 65 as a challenge checkbox.
+const CLOSED_WIDGETS = `const drawWidgets = () => document.querySelectorAll('.widget[data-closed-frame]').forEach((w) => {
+  const root = w.attachShadow({ mode: 'closed' });
+  const f = document.createElement('iframe'); f.src = w.dataset.closedFrame; f.width = '300'; f.height = '65';
+  f.style.border = '0'; root.appendChild(f); w.removeAttribute('data-closed-frame'); });
+drawWidgets(); new MutationObserver(drawWidgets).observe(document.documentElement, { childList: true, subtree: true });`;
 
 // v1.1.4 pages: a pop-up login site's header search form, filler text, and a watcher that records every event on the search box
 // and every click on the page in sessionStorage (it survives the login form's navigation), with the search box's value
@@ -708,6 +766,20 @@ const site = http.createServer(async (req, res) => {
     res.end(page('<p>Welcome</p>'));
     return;
   }
+  // EF1: F2's server answers a sign-up with the form again and a challenge; F6's the e-mail step likewise.
+  if (u.pathname === '/cap/validation' && req.method === 'POST') {
+    got.site.push(await body(req));
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(`<p>Validation required.</p><form action="/cap/validation" method="post"><input name="acct">
+      <input name="pw" type="password">${CHALLENGE.checkbox}<button type="submit">Create account</button></form>`));
+    return;
+  }
+  if (u.pathname === '/cap/identifier' && req.method === 'POST') {
+    got.site.push(await body(req));
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(IDENTIFIER(CHALLENGE.shadow)));
+    return;
+  }
   if (u.pathname === '/check-email') {
     got.site.push(await body(req));
     res.setHeader('Content-Type', 'text/html');
@@ -750,6 +822,9 @@ before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vaultd-pagetest-'));
   browser = await chromium.launch({ headless: true });
   ctx = await browser.newContext(); // one profile: every tab shares cookies and storage, as in Paseo
+  // EF1: the challenge providers' frames of the captcha pages are answered here; no test reaches the network.
+  await ctx.route(/^https:\/\/(?:www\.google\.com\/recaptcha\/|challenges\.cloudflare\.com\/|[a-z0-9-]+\.hcaptcha\.com\/|[a-z0-9-]+\.arkoselabs\.com\/)/,
+    (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><p>A challenge</p>' }));
   bfBrowser = await chromium.launch({ headless: true, channel: 'chromium',
     ignoreDefaultArgs: ['--disable-back-forward-cache'] });
   bfCtx = await bfBrowser.newContext();
@@ -961,7 +1036,8 @@ test('H1: an SPA that hides its form keeps nothing after the clear', async () =>
   await own.goto(`${SITE}/spa`);
   const r = await vaultdFill(own);
   assert.equal(r.slot.s, 'submitted');
-  assert.deepEqual(r.probe, { o: true, pw: false, otp: false, lg: false, err: false, kept: true, rs: true, mv: false },
+  assert.deepEqual(r.probe, { o: true, pw: false, otp: false, lg: false, err: false, kept: true, rs: true, mv: false,
+    cap: false },
     'vaultd reports done (after a longer watch: the filled form is hidden, not gone)');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   assert.ok(r.cleared >= 2);
@@ -1033,7 +1109,8 @@ const tab = async (where) => {
   return p;
 };
 const form = (o) => new URLSearchParams(o).toString();
-const NOTHING_ASKED = { o: true, pw: false, otp: false, lg: false, err: false, kept: false, rs: true, mv: false };
+const NOTHING_ASKED = { o: true, pw: false, otp: false, lg: false, err: false, kept: false, rs: true, mv: false,
+  cap: false };
 
 test('control: the old fill (native setter, input, change, requestSubmit) leaves the bank-like login empty', async () => {
   const own = await tab('/bank');
@@ -2550,4 +2627,51 @@ test('EF1 (SR-A L6 risk): a login form with "new-password" and a neutral button 
     assert.equal(await own.locator('input[type=file]').count(), 0, `${q}: no drop input`);
     await own.close();
   }
+});
+
+test('EF1 F2/F3/F6: the probe reads a challenge (cap) from the page\'s structure: a provider\'s visible frame, a widget around a response field, a busy region holding one; never an invisible badge, a hidden pop-up or a token field', async () => {
+  for (const [k, cap] of [['checkbox', true], ['shadow', true], ['busy', true], ['hcaptcha', true], ['arkose', true],
+    ['turnstile', true], ['badge', false], ['popup', false], ['token', false], ['', false]]) {
+    const own = await tab('/cap?k=' + k);
+    await own.waitForLoadState('load');
+    assert.equal((await probe(own, newMark())).cap, cap, k);
+    await own.close();
+  }
+});
+
+test('EF1 F3: a sign-up answered with "Verifying your request": the form gone, a busy region with a challenge (cap: never signed_up)', async () => {
+  const own = await tab('/cap/verify-signup');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await signupRound(own, { mark });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  const pr = await probeUntil(own, mark, (x) => x.cap && x.rs);
+  assert.deepEqual(pr, { ...NOTHING_ASKED, cap: true }, 'without cap the watch reads signed_up');
+  assert.equal(got.site.length, before + 1);
+  await own.close();
+});
+
+test('EF1 F2: a sign-up answered with a new page asking again behind a challenge (cap with pw: signup_unclear/captcha)', async () => {
+  const own = await tab('/cap/validate-signup');
+  const mark = newMark();
+  const r = await signupRound(own, { mark });
+  assert.ok(['submitted', 'none'].includes(r.slot.s), JSON.stringify(r.slot));
+  const pr = await probeUntil(own, mark, (x) => x.cap && x.rs);
+  assert.deepEqual(pr, { ...NOTHING_ASKED, pw: true, mv: true, cap: true });
+  assert.ok(sent(got.site.at(-1)), 'the site got the form');
+  await own.close();
+});
+
+test('EF1 F6: an e-mail step answered with the same step behind a challenge (cap: login_rejected/captcha, never login_sent)', async () => {
+  const own = await tab('/cap/identifier');
+  const mark = newMark();
+  const before = got.site.length;
+  const x = await vaultdRound(own, { mark, selector: 'input[name=username]' });
+  assert.equal(x.armed, 'armed', 'a login-only round (the hidden password field is no password step)');
+  assert.equal(x.dropHadPassword, false);
+  const pr = await probeUntil(own, mark, (y) => y.cap && y.rs);
+  assert.deepEqual(pr, { ...NOTHING_ASKED, mv: true, cap: true }, 'without cap the watch reads login_sent');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(!got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'only the login went out');
+  await own.close();
 });
