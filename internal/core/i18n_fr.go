@@ -144,4 +144,21 @@ var textsFR = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "Créer un identifiant sur %s ?",
+	"badge.new":              "nouveau",
+	"badge.unconfirmed":      "non confirmé",
+	"fact.created":           "Créé",
+	"fact.created_value":     "%s via %s · %s",
+	"page.signup_unclear":    "Le coffre n’a pas pu savoir si %s a créé le compte : le formulaire d’inscription était encore sur la page après l’envoi. Connectez-vous pour vérifier ; si le compte n’existe pas, supprimez cet identifiant.",
+	"status.signed_up":       "inscrit",
+	"status.signup_unclear":  "inscription non confirmée",
+	"status.no_signup_form":  "pas de formulaire d’inscription",
+	"status.login_mismatch":  "autre identifiant dans le formulaire",
+	"status.password_rules":  "mot de passe hors des règles",
+	"act.export":             "Déplacer vers 1Password",
+	"act.export_all":         "Déplacer vers 1Password…",
+	"export.note":            "Depuis le coffre Family Hub",
+	"ref.export_app":         "Le déplacement des identifiants vers 1Password se fait dans l’app Family Hub sur un iPhone sous iOS 26. Mettez l’app à jour sur cet iPhone.",
+	"alert.no_device_signup": "Aucun de vos iPhone ne peut créer d’identifiants. Mettez à jour l’app Family Hub, puis redemandez.",
 }

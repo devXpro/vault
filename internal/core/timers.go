@@ -30,6 +30,10 @@ const (
 	confirmWindow  = limitWindow + time.Minute // the window of the confirmation budget (takeConfirm)
 )
 
+// signupKeyTimeout is how long a sign-up waits in keying for the receiver's key or its pre-check's report: the
+// pre-check reads the agent's tab first (PROTOCOL §7.4).
+const signupKeyTimeout = 20 * time.Second
+
 // expire applies every timeout due at now (PROTOCOL §7.1) and drops what is kept no longer. It changes st only.
 func (s *Service) expire(st *State, now time.Time) {
 	t := now.Unix()

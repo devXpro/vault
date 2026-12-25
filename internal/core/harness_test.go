@@ -430,3 +430,98 @@ func refusalCode(err error) string {
 	}
 	return ""
 }
+
+// mint does what the phone does after Face ID for a mint confirmation (family-hub §1.4): it makes every generate
+// value, seals the new bundle to itself with the given values and the bound texts, seals the same values to the
+// receiver's key and signs the v2 decision over both. It returns the result and the generated values.
+func (p *phone) mint(item contract.OutboxItem, now time.Time) (contract.NotifyResult, map[string]string) {
+	p.t.Helper()
+	if err := confirm.CheckItem(item); err != nil {
+		p.t.Fatalf("the item breaks the contract: %v", err)
+	}
+	m := item.Mint
+	values := map[string]string{}
+	for k, v := range m.Values {
+		values[k] = v
+	}
+	made := map[string]string{}
+	for k, rule := range m.Generate {
+		v, err := confirm.Generate(rand.Reader, rule, nil)
+		if err != nil {
+			p.t.Fatalf("generate %s: %v", k, err)
+		}
+		values[k], made[k] = v, v
+	}
+	bundle, err := confirm.SealBundle(p.bkey, p.agree.PublicKey().Bytes(), confirm.Bundle{V: 1, Values: values,
+		Bound: m.Bound}, hub, wire.Module, item.Account, item.Person, m.Form)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	env := ""
+	if m.Receiver != nil {
+		_, key, err := confirm.CheckReceiverKey(hub, wire.Module, *m.Receiver, now)
+		if err != nil {
+			p.t.Fatalf("the receiver key does not check: %v", err)
+		}
+		req := confirm.RequestHash(hub, wire.Module, item)
+		if env, err = confirm.SealEnvelope(p.sign, key, confirm.Envelope{V: 1, Confirm: item.ID,
+			Request: confirm.Encode(req), Context: m.Context, Values: values, Bound: m.Bound,
+			ApprovedAt: now.UnixMilli()}, hub, wire.Module, m.Receiver.ID); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	return p.decideMint(item, contract.ResultApproved, "", env, bundle, now), made
+}
+
+// decideMint signs a v2 decision of a mint confirmation (a denial and a failure carry neither envelope nor bundle).
+func (p *phone) decideMint(item contract.OutboxItem, state, reason, env, bundle string, now time.Time) contract.NotifyResult {
+	pub := confirm.PublicKey(p.sign)
+	req := confirm.RequestHash(hub, wire.Module, item)
+	d := confirm.Decision{Request: req, Decision: state, Reason: reason, DeviceKey: confirm.KID(pub),
+		DecidedAt: now.UnixMilli(), Envelope: env, Mint: true, Bundle: bundle}
+	sig, err := confirm.Sign(p.sign, d.Statement())
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return contract.NotifyResult{ID: item.ID, State: state, Reason: reason, Device: "iPhone",
+		At: now.UTC().Format(time.RFC3339), Confirm: &contract.ConfirmAnswer{Via: contract.ViaDevice,
+			DecidedAt: d.DecidedAt, DeviceKey: d.DeviceKey, DevicePub: confirm.Encode(pub),
+			Request: confirm.Encode(req), Sig: confirm.Encode(sig), Envelope: env, Bundle: bundle}}
+}
+
+// publishSignup publishes a sign-up's key as a receiver of v1.4 does after its pre-check: with the mode and the
+// sign-up form's rules. mode "" plays a receiver that predates sign-ups.
+func (r *receiver) publishSignup(req string, notAfter int64, mode string, rules *wire.Rules) error {
+	r.e.t.Helper()
+	k, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		r.e.t.Fatal(err)
+	}
+	r.keys[req+"/2"] = k
+	pub := k.PublicKey().Bytes()
+	sig, err := confirm.Sign(r.identity, confirm.ReceiverKeyStatement(hub, wire.Module, r.rcv, pub, notAfter, req))
+	if err != nil {
+		r.e.t.Fatal(err)
+	}
+	_, err = r.call(wire.OpKey, wire.Key{Common: r.common(), Req: req, Round: 2, Kid: confirm.KID(pub),
+		Pub: confirm.Encode(pub), NotAfter: notAfter, Sig: confirm.Encode(sig), Label: r.label, Mode: mode, Rules: rules})
+	return err
+}
+
+func (r *receiver) reportDetail(req, outcome, detail string) {
+	r.e.t.Helper()
+	if _, err := r.call(wire.OpReport, wire.Report{Common: r.common(), Req: req, Outcome: outcome,
+		Detail: detail}); err != nil {
+		r.e.t.Fatalf("report: %v", err)
+	}
+}
+
+func (e *env) signup(c Caller, in SignupIn) (string, string) {
+	e.t.Helper()
+	res, err := e.svc.Signup(e.ctx, c, in)
+	if err != nil {
+		e.t.Fatalf("signup: %v", err)
+	}
+	d := res.Data.(map[string]string)
+	return d["request_id"], d["code"]
+}

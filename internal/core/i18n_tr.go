@@ -144,4 +144,21 @@ var textsTR = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "%s için giriş bilgisi oluşturulsun mu?",
+	"badge.new":              "yeni",
+	"badge.unconfirmed":      "onaylanmadı",
+	"fact.created":           "Oluşturuldu",
+	"fact.created_value":     "%s, %s üzerinden · %s",
+	"page.signup_unclear":    "Kasa, %s sitesinin hesabı oluşturup oluşturmadığını anlayamadı: gönderdikten sonra kayıt formu sayfada duruyordu. Kontrol etmek için giriş yapın; hesap yoksa bu giriş bilgisini silin.",
+	"status.signed_up":       "kaydoldu",
+	"status.signup_unclear":  "kayıt onaylanmadı",
+	"status.no_signup_form":  "kayıt formu yok",
+	"status.login_mismatch":  "formda başka giriş adı",
+	"status.password_rules":  "parola kurallara uymuyor",
+	"act.export":             "1Password’e taşı",
+	"act.export_all":         "1Password’e taşı…",
+	"export.note":            "Family Hub Kasası’ndan",
+	"ref.export_app":         "Giriş bilgilerini 1Password’e taşımak, iOS 26 yüklü bir iPhone’daki Family Hub uygulamasında çalışır. Uygulamayı orada güncelleyin.",
+	"alert.no_device_signup": "iPhone’larınızdan hiçbiri giriş bilgisi oluşturamıyor. Family Hub uygulamasını güncelleyin, sonra yeniden isteyin.",
 }

@@ -37,6 +37,9 @@ const (
 	actRevoke  = "revoke"
 	actPick    = "pick"
 	actDecline = "decline"
+	actExport  = "export" // a login, or several, moved to another app on the iPhone (PROTOCOL §5)
+
+	exportLogin = "login" // the manifest's export of the logins (hub-module.yaml exports)
 
 	recentShown     = 20               // merged activity rows
 	activityAge     = 24 * time.Hour   // the activity shows the requests of the last day
@@ -56,6 +59,7 @@ const (
 	iconForget  = "reset"
 	iconRevoke  = "disconnect"
 	iconPick    = "checkmark"
+	iconExport  = "share"
 )
 
 // Tab is the person's screen (GET /hub/v1/tab).
@@ -85,6 +89,10 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 		Sections: []contract.TabSection{},
 		Actions:  []contract.TabAction{{ID: actAdd, Title: tr(lang, "act.add"), Icon: iconAdd, Form: formAdd}},
 		Empty:    &contract.TabEmpty{Title: tr(lang, "tab.empty.title"), Text: tr(lang, "tab.empty.text")}}
+	if len(st.Records) > 0 {
+		doc.Actions = append(doc.Actions, contract.TabAction{ID: actExport, Title: tr(lang, "act.export_all"),
+			Icon: iconExport, Export: exportLogin})
+	}
 	urgent := false
 	rows := 0
 	addSection := func(sec contract.TabSection) {
@@ -105,7 +113,7 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 			Title:  tr(lang, "tab.pick_title", r.asker(lang), cut(r.asked(), 64)),
 			Footer: tr(lang, "tab.pick_footer", r.Code, in(now, r.Deadline, lang))}
 		for _, rec := range st.candidates(r) {
-			row := st.loginRow(rec, lang)
+			row := st.loginRow(rec, now, lang)
 			row.Actions = []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use"), Icon: iconPick}}
 			row.Tap = actPick // a tap picks it: the approval opens on the phone
 			sec.Rows = append(sec.Rows, row)
@@ -135,7 +143,7 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 	room := contract.TabMaxRows - rows - len(receivers.Rows) - len(requests.Rows)
 	sorted := st.recordsByUse()
 	for _, rec := range sorted[:min(len(sorted), max(0, room))] {
-		row := st.loginRow(rec, lang)
+		row := st.loginRow(rec, now, lang)
 		row.Page = true
 		row.Actions = st.loginActions(rec, lang)
 		logins.Rows = append(logins.Rows, row)
@@ -217,14 +225,28 @@ func (s *Service) receiverState(rc *Receiver, now time.Time, lang string) (strin
 }
 
 // loginRow is a login's row, in the list and among a pick's candidates: its monogram, the alias, then "place · hint",
-// and only the badge that says it needs a short name.
-func (st *State) loginRow(rec *Record, lang string) contract.TabRow {
+// and the badge that says it needs a short name, else a sign-up's (loginBadge).
+func (st *State) loginRow(rec *Record, now time.Time, lang string) contract.TabRow {
 	row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: cut(loginSubtitle(rec), contract.TabMaxSubtitle),
-		Lead: monogram(rec)}
-	if st.needsName(rec) {
-		row.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
-	}
+		Lead: monogram(rec), Badge: st.loginBadge(rec, now, lang)}
 	return row
+}
+
+// loginBadge is a login's badge: it needs a short name; else, for a sign-up's login, new for a day after the site
+// took it, unconfirmed until a login with it went through.
+func (st *State) loginBadge(rec *Record, now time.Time, lang string) *contract.TabBadge {
+	switch {
+	case st.needsName(rec):
+		return &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
+	case rec.Signup == nil:
+		return nil
+	case rec.Signup.State == signupNew:
+		if now.Sub(time.Unix(rec.Signup.At, 0)) < signupNewFor {
+			return &contract.TabBadge{Text: tr(lang, "badge.new"), Tone: contract.ToneSuccess}
+		}
+		return nil
+	}
+	return &contract.TabBadge{Text: tr(lang, "badge.unconfirmed"), Tone: contract.ToneWarning}
 }
 
 // loginActions are a login row's actions (swipe and menu): Use next unless it is next already, Show, Edit and
@@ -325,6 +347,11 @@ var statusLeads = map[string]contract.TabLead{
 	"status.failed":           {Symbol: "failed", Tone: contract.ToneDanger},
 	"status.denied":           {Symbol: "skipped", Tone: contract.ToneNeutral},
 	"status.expired":          {Symbol: "skipped", Tone: contract.ToneNeutral},
+	"status.signed_up":        {Symbol: "done", Tone: contract.ToneSuccess},
+	"status.signup_unclear":   {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.no_signup_form":   {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.login_mismatch":   {Symbol: "attention", Tone: contract.ToneWarning},
+	"status.password_rules":   {Symbol: "attention", Tone: contract.ToneWarning},
 }
 
 // place is where a login is used, for its row: the first origin's host without a leading "www.", and " +N" for the
@@ -388,7 +415,7 @@ func (st *State) activity(now time.Time) []activityEntry {
 	var out []activityEntry
 	var prev *Request // the request before r in the list: the oldest one merged into the last entry
 	for _, r := range recent {
-		if prev != nil && sameKind(prev, r) && prev.Created-r.Created <= int64(mergeGap/time.Second) {
+		if prev != nil && st.sameKind(prev, r) && prev.Created-r.Created <= int64(mergeGap/time.Second) {
 			out[len(out)-1].count++
 		} else {
 			out = append(out, activityEntry{r: r, count: 1})
@@ -398,10 +425,10 @@ func (st *State) activity(now time.Time) []activityEntry {
 	return out
 }
 
-// sameKind reports whether two requests read the same in the activity.
-func sameKind(a, b *Request) bool {
-	return a.target() == b.target() && a.Receiver == b.Receiver && a.Client == b.Client && a.Label == b.Label &&
-		a.word() == b.word()
+// sameKind reports whether two requests read the same in the activity: a login and a sign-up never merge.
+func (st *State) sameKind(a, b *Request) bool {
+	return a.Kind == b.Kind && a.target() == b.target() && a.Receiver == b.Receiver && a.Client == b.Client &&
+		a.Label == b.Label && st.word(a) == st.word(b)
 }
 
 // target is what a request is about: its record once known, else the alias or the site it asked for.
@@ -415,10 +442,14 @@ func (r *Request) target() string {
 	return "site:" + r.Site
 }
 
-// word is the key of the request's status word on the screen.
-func (r *Request) word() string {
-	if r.State == statusDone && r.Detail == "left_origin" {
+// word is the key of the request's status word on the screen. A failed sign-up that kept its login reads "not
+// confirmed": the form may have been sent.
+func (st *State) word(r *Request) string {
+	switch {
+	case r.State == statusDone && r.Detail == "left_origin":
 		return "status.done_left"
+	case r.State == statusFailed && st.keptRecord(r) != nil:
+		return "status.signup_unclear"
 	}
 	return "status." + r.status()
 }
@@ -462,7 +493,7 @@ func (st *State) activitySection(now time.Time, lang string) contract.TabSection
 		if rec := st.record(r.Record); rec != nil {
 			title = rec.Alias
 		}
-		word := tr(lang, r.word())
+		word := tr(lang, st.word(r))
 		if e.count > 1 {
 			word += fmt.Sprintf(" (%d)", e.count)
 		}
@@ -470,7 +501,7 @@ func (st *State) activitySection(now time.Time, lang string) contract.TabSection
 		if rc := st.receiver(r.Receiver); rc != nil && live > 1 {
 			rcName = st.receiverLabel(lang, rc, st.name)
 		}
-		lead, ok := statusLeads[r.word()]
+		lead, ok := statusLeads[st.word(r)]
 		if !ok {
 			lead = contract.TabLead{Symbol: "skipped"}
 		}
@@ -520,6 +551,10 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 		switch q.Action {
 		case actAdd, actPair:
 			return "", refUpdateApp // a form action posted by a client that predates forms
+		case actExport:
+			if q.Section == "" && q.Row == "" && len(st.Records) > 0 {
+				return "", refExportApp // an export posted by a client that runs no exports (an older app, the web)
+			}
 		}
 	case q.Section == secLogins:
 		rec := st.record(q.Row)
@@ -542,6 +577,8 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 			return tr(lang, "toast.show"), nil
 		case actEdit:
 			return "", refUpdateApp
+		case actExport:
+			return "", refExportApp
 		case actDelete:
 			s.deleteRecord(st, rec.ID, t)
 			return tr(lang, "toast.deleted"), nil

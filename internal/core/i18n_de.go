@@ -144,4 +144,21 @@ var textsDE = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "Zugangsdaten für %s erstellen?",
+	"badge.new":              "neu",
+	"badge.unconfirmed":      "unbestätigt",
+	"fact.created":           "Erstellt",
+	"fact.created_value":     "%s über %s · %s",
+	"page.signup_unclear":    "Der Tresor konnte nicht erkennen, ob %s das Konto angelegt hat: Nach dem Senden war das Registrierungsformular noch auf der Seite. Melde dich an, um es zu prüfen; gibt es das Konto nicht, lösch diese Zugangsdaten.",
+	"status.signed_up":       "registriert",
+	"status.signup_unclear":  "Registrierung unbestätigt",
+	"status.no_signup_form":  "kein Registrierungsformular",
+	"status.login_mismatch":  "anderer Login im Formular",
+	"status.password_rules":  "Passwortregeln nicht erfüllbar",
+	"act.export":             "In 1Password übertragen",
+	"act.export_all":         "Mehrere in 1Password…",
+	"export.note":            "Aus dem Family Hub Tresor",
+	"ref.export_app":         "Zugangsdaten in 1Password übertragen geht in der Family Hub App auf einem iPhone mit iOS 26. Aktualisiere die App dort.",
+	"alert.no_device_signup": "Keines deiner iPhones kann Zugangsdaten erstellen. Aktualisiere die Family Hub App und frag erneut.",
 }

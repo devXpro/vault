@@ -144,4 +144,21 @@ var textsNL = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "Inloggegevens maken voor %s?",
+	"badge.new":              "nieuw",
+	"badge.unconfirmed":      "onbevestigd",
+	"fact.created":           "Gemaakt",
+	"fact.created_value":     "%s via %s · %s",
+	"page.signup_unclear":    "De kluis kon niet zien of %s het account heeft gemaakt: na het versturen stond het registratieformulier nog op de pagina. Log in om het te controleren; bestaat het account niet, wis dan deze inloggegevens.",
+	"status.signed_up":       "geregistreerd",
+	"status.signup_unclear":  "registratie onbevestigd",
+	"status.no_signup_form":  "geen registratieformulier",
+	"status.login_mismatch":  "andere login in het formulier",
+	"status.password_rules":  "wachtwoordregels niet haalbaar",
+	"act.export":             "Verplaats naar 1Password",
+	"act.export_all":         "Meerdere naar 1Password…",
+	"export.note":            "Uit de Family Hub-kluis",
+	"ref.export_app":         "Inloggegevens naar 1Password verplaatsen kan in de Family Hub-app op een iPhone met iOS 26. Werk de app daar bij.",
+	"alert.no_device_signup": "Geen van je iPhones kan inloggegevens maken. Werk de Family Hub-app bij en vraag het opnieuw.",
 }

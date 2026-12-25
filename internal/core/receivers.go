@@ -126,7 +126,9 @@ func (s *Service) Receive(ctx context.Context, op string, body []byte) (any, err
 func knownOutcome(o string) bool {
 	return slices.Contains([]string{wire.OutcomeDone, wire.OutcomeNeedsCode, wire.OutcomeLoginSent, wire.OutcomeRejected,
 		wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite, wire.OutcomeNoLoginForm,
-		wire.OutcomeTargetGone, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout, wire.OutcomeEnvelopeInvalid}, o)
+		wire.OutcomeTargetGone, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout, wire.OutcomeEnvelopeInvalid,
+		wire.OutcomeSignedUp, wire.OutcomeSignupUnclear, wire.OutcomeNoSignupForm, wire.OutcomeLoginMismatch,
+		wire.OutcomePasswordRules}, o)
 }
 
 // handsOverTab reports whether a report with this outcome may name a tab: only after a fill that went through and left
@@ -360,8 +362,12 @@ func (s *Service) events(st *State, rc *Receiver, now time.Time) []wire.Event {
 		switch r.State {
 		case stProbing, stKeying:
 			if _, ok := r.Keys[strconv.Itoa(r.Round)]; !ok {
-				out = append(out, wire.Event{Type: wire.EventKeyNeeded, Req: r.ID, Round: r.Round, NotAfter: r.KeyNA,
-					Target: r.Target})
+				ev := wire.Event{Type: wire.EventKeyNeeded, Req: r.ID, Round: r.Round, NotAfter: r.KeyNA, Target: r.Target}
+				if r.Kind == kindSignup {
+					// The receiver pre-checks the tab with them (PROTOCOL §8.5); the envelope carries the phone's.
+					ev.Mode, ev.Site, ev.Login = wire.ModeSignup, r.Site, r.Login
+				}
+				out = append(out, ev)
 			}
 		case stApproved, stFilling:
 			if r.Envelope != "" {
@@ -380,7 +386,8 @@ func (s *Service) key(ctx context.Context, a authed, p wire.Key) (any, error) {
 	now := s.now()
 	pub, err := confirm.DecodeKey(p.Pub)
 	if err != nil || !wire.RequestID.MatchString(p.Req) || p.Round != 1 && p.Round != 2 || p.Kid != confirm.KID(pub) ||
-		p.NotAfter <= now.Unix() || p.NotAfter > now.Unix()+wire.MaxKeyLife+wire.MaxSkew {
+		p.NotAfter <= now.Unix() || p.NotAfter > now.Unix()+wire.MaxKeyLife+wire.MaxSkew ||
+		p.Mode != "" && p.Mode != wire.ModeSignup || p.Rules != nil && !p.Rules.Valid() {
 		return nil, apiInvalid
 	}
 	sig, err := confirm.Decode(p.Sig)

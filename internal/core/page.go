@@ -33,17 +33,18 @@ func (s *Service) TabPage(ctx context.Context, c Caller, section, row string) (c
 	return contract.TabPage{}, localize(refGone, lang)
 }
 
-// loginPage is a login's page: Show on iPhone first (drawn filled), Use next unless it is next already, Edit at the
-// top, Delete at the bottom, and what the list has no room for. A login that needs a short name says so instead of
-// offering what would be refused.
+// loginPage is a login's page: Show on iPhone first (drawn filled), Use next unless it is next already, Move to
+// 1Password, Edit at the top, Delete at the bottom, and what the list has no room for. A login that needs a short name
+// says so instead of offering what would be refused. A sign-up's login says who created it, and, while the site did
+// not show that it took it, what to check.
 func (st *State) loginPage(rec *Record, now time.Time, lang string) contract.TabPage {
 	p := contract.TabPage{Version: contract.TabDocumentVersion, Title: rec.Alias, Lead: monogram(rec),
 		Edit: &contract.TabAction{ID: actEdit, Title: tr(lang, "act.edit"), Form: formEdit}}
 	if len(rec.Origins) > 0 {
 		p.Subtitle = origin.Host(rec.Origins[0])
 	}
+	p.Badge = st.loginBadge(rec, now, lang)
 	if st.needsName(rec) {
-		p.Badge = &contract.TabBadge{Text: tr(lang, "tab.needs_name"), Tone: contract.ToneWarning}
 		p.Blocks = append(p.Blocks, contract.TabBlock{Type: contract.BlockText, Text: tr(lang, "page.needs_name")})
 	} else {
 		p.Actions = append(p.Actions, contract.TabAction{ID: actShow, Title: tr(lang, "act.show"), Icon: iconShow})
@@ -52,6 +53,12 @@ func (st *State) loginPage(rec *Record, now time.Time, lang string) contract.Tab
 				Icon: iconUseNext})
 		}
 	}
+	if rec.Signup != nil && rec.Signup.State == signupUnclear {
+		p.Blocks = append(p.Blocks, contract.TabBlock{Type: contract.BlockText,
+			Text: tr(lang, "page.signup_unclear", origin.Host(rec.Site))})
+	}
+	p.Actions = append(p.Actions, contract.TabAction{ID: actExport, Title: tr(lang, "act.export"), Icon: iconExport,
+		Export: exportLogin})
 	p.Actions = append(p.Actions, contract.TabAction{ID: actDelete, Title: tr(lang, "act.delete_login"), Icon: iconDelete,
 		Style: contract.ActionDestructive, Confirm: tr(lang, "tab.delete_q")})
 
@@ -75,6 +82,14 @@ func (st *State) loginPage(rec *Record, now time.Time, lang string) contract.Tab
 	}
 	if rec.Hint != "" {
 		facts = append(facts, contract.TabFact{Label: tr(lang, "page.hint"), Value: rec.Hint})
+	}
+	if su := rec.Signup; su != nil {
+		through := su.Name
+		if rc := st.receiver(su.Receiver); rc != nil {
+			through = st.receiverLabel(lang, rc, st.name)
+		}
+		facts = append(facts, contract.TabFact{Label: tr(lang, "fact.created"), Value: cut(tr(lang,
+			"fact.created_value", clientName(su.Client, lang), through, date(now, su.At, lang)), contract.TabMaxFactValue)})
 	}
 	p.Blocks = append(p.Blocks, contract.TabBlock{Type: contract.BlockFacts, Facts: facts})
 	return p

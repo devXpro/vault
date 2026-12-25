@@ -4,6 +4,8 @@ import (
 	"slices"
 
 	"github.com/devXpro/family-hub/pkg/contract"
+
+	"github.com/devXpro/vault/internal/wire"
 )
 
 // State is everything vault keeps of one person, sealed as one value under the account's data key (package store).
@@ -45,11 +47,31 @@ type Record struct {
 	// left the alias empty (the domain is the alias) and for a record saved before aliases were bound: its
 	// confirmations expect the site only (see State.needsName).
 	Bound string `json:"bound,omitempty"`
+	// Signup is set on a record a sign-up made (PROTOCOL §7.4): until a login with it went through, or a new bundle
+	// replaced it.
+	Signup *SignupInfo `json:"signup,omitempty"`
 	// Drift: a rename that kept the bundle changed the alias or the hint, so the text the bundle carries bound in no
 	// longer equals the record's. The edit form then offers no bundle to prefill from (the phone would refuse it after
 	// Face ID). A new bundle clears it. See drifted for records saved before the flag.
 	Drift bool `json:"drift,omitempty"`
 }
+
+// SignupInfo is how a record came from a sign-up (vault_signup) and what is known of it.
+type SignupInfo struct {
+	State    string `json:"state"`            // signupPending, signupNew, signupUnclear
+	At       int64  `json:"at"`               // the approval
+	Client   string `json:"client,omitempty"` // the identity's clt of the assistant
+	Receiver string `json:"receiver"`         // the receiver id
+	Name     string `json:"name"`             // the receiver's label then (for the fact when it is gone)
+	Key      string `json:"key"`              // Request.SignKey: matches a later sign-up of the same site and login
+}
+
+// States of a sign-up record.
+const (
+	signupPending = "pending" // approved, the receiver has not reported yet
+	signupNew     = "new"     // the receiver reported signed_up
+	signupUnclear = "unclear" // the form may have been sent, but the site did not show that it took it
+)
 
 // Receiver is one pairing generation of a receiver (vaultd).
 type Receiver struct {
@@ -120,9 +142,10 @@ const (
 	repairApproved = "approved"
 )
 
-// Request is one login request (PROTOCOL §7).
+// Request is one login or sign-up request (PROTOCOL §7).
 type Request struct {
 	ID       string `json:"id"`
+	Kind     string `json:"kind,omitempty"` // "" a login; kindSignup
 	Code     string `json:"code"`
 	Receiver string `json:"receiver"`
 	Target   string `json:"target"`
@@ -150,6 +173,21 @@ type Request struct {
 
 	// Tab is the receiver's own tab the site's session continues in, handed to the agent (done, needs_code and login_sent only).
 	Tab string `json:"tab,omitempty"`
+
+	// A sign-up's own fields (PROTOCOL §7.4). Site holds its origin, as for a login; Record is set when the phone's
+	// approval wrote the record.
+	Login    string      `json:"login,omitempty"`     // the login of the new account, cleared when the request ends
+	Want     *SignupWant `json:"want,omitempty"`      // the assistant's rules and typed alias
+	Rules    *wire.Rules `json:"rules,omitempty"`     // the receiver's field rules from its key
+	NewAlias string      `json:"new_alias,omitempty"` // the alias bound into the mint
+	SignKey  string      `json:"sign_key,omitempty"`  // hex SHA-256 of Tuple("vault-signup/v1", origin, login)
+}
+
+// SignupWant is what the assistant asked for besides the site and the login.
+type SignupWant struct {
+	Alias   string `json:"alias,omitempty"` // the typed alias, "" for the default
+	Length  int    `json:"length"`          // 8..64, default 20
+	Symbols string `json:"symbols"`         // none, basic (default), extended
 }
 
 // Request states. The open ones come first; vault_wait shows them all as statusWaiting, the screen as statusWaiting
@@ -181,6 +219,12 @@ const (
 	statusReceiverOffline = "receiver_offline"
 	statusNoDevice        = "no_device"
 	statusFailed          = "failed"
+	// A sign-up's own (PROTOCOL §7.4).
+	statusSignedUp      = "signed_up"
+	statusSignupUnclear = "signup_unclear"
+	statusNoSignupForm  = "no_signup_form"
+	statusLoginMismatch = "login_mismatch"
+	statusPasswordRules = "password_rules"
 )
 
 // Failure codes of statusFailed (PROTOCOL §6.3, §9.7), and the phone's reasons it passes on.
@@ -194,6 +238,8 @@ const (
 	failInternal        = "internal"
 	failConfirmLimit    = "too_many_confirmations" // the person's confirmation budget was spent (takeConfirm)
 	failNeedsName       = "needs_name"             // the login has no alias of its own and another login shares its site
+	// failReceiverOutdated: the receiver published a sign-up's key without echoing its mode, so it predates sign-ups.
+	failReceiverOutdated = "receiver_outdated"
 )
 
 func (r *Request) open() bool {

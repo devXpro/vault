@@ -144,4 +144,21 @@ var textsZHHant = map[string]string{
 
 	"receiver.browser":    "Browser",
 	"receiver.browser_of": "Browser (%s)",
+
+	"confirm.signup_title":   "在 %s 建立登入資訊？",
+	"badge.new":              "新",
+	"badge.unconfirmed":      "未確認",
+	"fact.created":           "建立",
+	"fact.created_value":     "%s 透過 %s · %s",
+	"page.signup_unclear":    "保險庫無法判斷 %s 是否已建立帳號：送出後註冊表單仍在頁面上。請登入查看；如果帳號不存在，請刪除這筆登入資訊。",
+	"status.signed_up":       "已註冊",
+	"status.signup_unclear":  "註冊未確認",
+	"status.no_signup_form":  "沒有註冊表單",
+	"status.login_mismatch":  "表單中是其他帳號",
+	"status.password_rules":  "無法符合密碼規則",
+	"act.export":             "移到 1Password",
+	"act.export_all":         "移到 1Password…",
+	"export.note":            "來自 Family Hub 保險庫",
+	"ref.export_app":         "將登入資訊移到 1Password 需在裝有 iOS 26 的 iPhone 上的 Family Hub App 中進行。請在那支 iPhone 上更新 App。",
+	"alert.no_device_signup": "你的 iPhone 都無法建立登入資訊。請更新 Family Hub App，然後再試一次。",
 }
