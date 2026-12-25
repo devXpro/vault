@@ -159,6 +159,13 @@ func TestSignupWatch(t *testing.T) {
 			backend.SignedUp, "code"},
 		{"loading, then a further step", append(times(3, r()), r("nx")), paseotest.After{}, backend.SignupUnclear,
 			"next_step"},
+		// EF3 (F17): a field of the agent's part marked invalid beside the form is field_error, beside a challenge too.
+		{"a field of the agent's marked invalid", []paseotest.Reading{r("pw", "kept", "fe")}, paseotest.After{},
+			backend.SignupUnclear, "field_error"},
+		{"a field of the agent's marked invalid beside a challenge", []paseotest.Reading{r("pw", "kept", "fe", "cap")},
+			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		{"a new page, a field marked invalid, a challenge", []paseotest.Reading{r("pw", "mv", "fe", "cap")},
+			paseotest.After{}, backend.SignupUnclear, "field_error"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

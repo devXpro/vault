@@ -661,6 +661,21 @@ const pages = {
       const q = (id) => document.getElementById(id).value;
       await fetch('/api/login', { method: 'POST', body: new URLSearchParams({ email: q('email'), password: q('password') }) });
       document.body.innerHTML = '<p>Welcome back</p>'; });</script>`),
+  // EF3 F17: an SPA sign-up beside a challenge widget the provider already solved (its frame in a closed shadow root,
+  // its response field holding the token), whose server answers that the username is taken: the username field marked
+  // invalid with Bootstrap's class (?aria=1: aria-invalid) and a text; the form stays. ?open=1: the widget not solved.
+  '/su/taken': (u) => page(`<h1>Register</h1><form class="register-form"><input name="username" placeholder="Username">
+    <input name="email" type="email" placeholder="Email"><input name="password" type="password" placeholder="Password">
+    <div class="captcha-box"><div class="widget" data-closed-frame="https://challenges.cloudflare.com/x"></div>
+    <input type="hidden" name="cf-turnstile-response" value="${u.searchParams.has('open') ? '' : 'solved-token'}"></div>
+    <button type="button" id="go">Register</button></form><script>${CLOSED_WIDGETS}
+    document.getElementById('go').addEventListener('click', async () => {
+      const f = document.querySelector('.register-form');
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      const n = f.querySelector('input[name=username]');
+      ${u.searchParams.has('aria') ? "n.setAttribute('aria-invalid', 'true');" : "n.classList.add('is-invalid');"}
+      n.insertAdjacentHTML('afterend', '<div class="invalid-feedback">Username is not available</div>'); });
+    </script>`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -705,6 +720,17 @@ const CHALLENGE = {
   popup: `<div style="visibility:hidden;position:absolute;top:-10000px"><iframe title="challenge" width="400"
     height="580" src="${RECAPTCHA}/bframe?k=test"></iframe></div>`,
   token: '<input type="hidden" name="g-recaptcha-response">',
+  // EF3 F17: the same widgets once solved: the provider put its token in the response field.
+  'checkbox-solved': `<div style="width:304px;height:78px"><div><iframe title="challenge" width="304" height="78"
+    style="border:0" src="${RECAPTCHA}/anchor?k=test&size=normal"></iframe></div>
+    <textarea name="g-recaptcha-response" style="display:none">solved-token</textarea></div>`,
+  'shadow-solved': '<div class="captcha-box"><div class="widget" data-closed-frame="https://challenges.cloudflare.com/x">' +
+    '</div><input type="hidden" name="captcha" value="solved-token"></div>',
+  'busy-solved': '<div aria-busy="true" style="position:absolute"><div style="max-height:0;overflow:hidden"><div>' +
+    '<div class="widget" data-closed-frame="https://challenges.cloudflare.com/x"></div>' +
+    '<input type="hidden" name="cf-turnstile-response" value="solved-token"></div></div></div>',
+  'turnstile-solved': '<div><iframe title="challenge" width="300" height="65" src="https://challenges.cloudflare.com/x">' +
+    '</iframe><input type="hidden" name="cf-turnstile-response" value="solved-token"></div>',
 };
 // F6's identifier step, with a challenge or without (a hidden password field, as such pages carry).
 const IDENTIFIER = (challenge) => `<h1>Welcome</h1><form action="/cap/identifier" method="post"><input name="username"
@@ -3198,6 +3224,7 @@ test('EF2 F11 (a login\'s part): a login step the site answers with the same ste
 
 // EF3 (vault v1.4): the engine's fixes after the fill bench's site campaign (F14-F18), each on a page with the real
 // site's pattern (no site's code or name).
+const SU3 = { ...NOTHING_ASKED, li: false, nx: false };
 
 test('EF3 F16: a framework login (no method or action, a show-password button beside the field\'s wrapper, a type=button "Log In" whose handler posts with fetch): "Log In" is clicked, never the toggle, no submission event, the site got both, the URL stays clean; a real GET form is still refused (form_method), nothing sent, no value in the URL', async () => {
   const own = await tab('/login-next');
@@ -3225,4 +3252,30 @@ test('EF3 F16: a framework login (no method or action, a show-password button be
   assert.equal(get.url(), `${SITE}/login-next?get=1`, 'no value in the URL');
   assert.deepEqual(await values(get), [], 'the fields emptied');
   await get.close();
+});
+
+test('EF3 F17: a solved challenge is no challenge (cap): a checkbox, a widget in a closed shadow root, a busy region and a frame beside its response field, each holding the token', async () => {
+  for (const k of ['checkbox-solved', 'shadow-solved', 'busy-solved', 'turnstile-solved']) {
+    const own = await tab('/cap?k=' + k);
+    await own.waitForLoadState('load');
+    assert.equal((await probe(own, newMark())).cap, false, k);
+    await own.close();
+  }
+});
+
+test('EF3 F17: a sign-up answered "username is not available" (Bootstrap\'s is-invalid, or aria-invalid) beside a challenge the provider solved reads fe and no cap (signup_unclear/field_error, never captcha); beside an unsolved one cap stays and fe still wins', async () => {
+  for (const [q, cap] of [['', false], ['?aria=1', false], ['?open=1', true]]) {
+    const own = await tab('/su/taken' + q);
+    await own.fill('input[name=username]', 'bella');
+    await own.waitForLoadState('load');
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
+    const pr = await probeSignupUntil(own, mark, (x) => x.fe);
+    assert.deepEqual(pr, { ...SU3, pw: true, lg: true, kept: true, fe: true, cap }, q);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the form`);
+    await own.close();
+  }
 });

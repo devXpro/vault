@@ -5,10 +5,12 @@
   //   otp  a one-time-code field is visible (a field vaultd filled never counts: a numeric login looks like one),
   //        or a row of 4-8 digit boxes (a code entered box by box);
   //   lg   a field vaultd filled (the mark CFG.m) that is not a password field is still visible;
-  //   err  a field vaultd filled is visible and marked invalid (aria-invalid="true");
+  //   err  a field vaultd filled is visible and marked invalid (aria-invalid="true", or the class "is-invalid" that
+  //        Bootstrap-style forms set, v1.4 EF3);
   //   fe   a visible text-like field (text, email, tel, number or no type; no search field) vaultd did not fill is
-  //        marked invalid: after a login step, the step shown again on a new page with its own login field marked
-  //        (v1.4, EF2: "couldn't find that username");
+  //        marked invalid (as err): after a login step, the step shown again on a new page with its own login field
+  //        marked (v1.4, EF2: "couldn't find that username"); after a sign-up, a field the agent filled that the site
+  //        refused (EF3: "username is not available");
   //   kept a field vaultd filled is still in a document, visible or not;
   //   rs   the top document has finished loading (readyState "complete");
   //   mv   the top page moved since the fill function submitted: the address it stored right before (a property of
@@ -18,8 +20,10 @@
   //        challenge provider (reCAPTCHA, hCaptcha, Turnstile, Arkose; never the invisible reCAPTCHA's badge); a
   //        visible, empty box of a widget's size around a challenge's response field (a provider that draws its frame
   //        in a closed shadow root); or a shown busy region (aria-busy) holding a challenge's frame or response field,
-  //        shown or not ("verifying your request"). Page structure only: frame addresses, aria-busy, the providers'
-  //        response fields.
+  //        shown or not ("verifying your request"). Only an unsolved one counts (v1.4, EF3): a response field that
+  //        holds the provider's token is solved, and so is a frame whose widget (the nearest of its 4 ancestors that
+  //        holds a response field) holds a solved one. Page structure only: frame addresses, aria-busy, the providers'
+  //        response fields and whether they are empty (never their value).
   // With the word lists (CFG.w, js/words.json: a sign-up's watch, v1.4 EF2), two more:
   //   li   every visible password field is one the fill did not fill, in a login form: alone in its form (without
   //        one, its container) and not "new-password", and the group's submit controls all read as a log-in, or, none
@@ -83,10 +87,22 @@
   };
   const challenge = (w, doc) => {
     const badge = (e) => !!e.closest('.grecaptcha-badge');
-    const frames = Array.from(doc.querySelectorAll('iframe')).filter((f) => challengeFrame(doc, f) && !badge(f));
-    if (frames.some((f) => visible(w, f) && widgetSized(w, f))) return true;
-    const fields = Array.from(doc.querySelectorAll('input[type="hidden"], textarea')).filter((f) => !badge(f) &&
+    const all = Array.from(doc.querySelectorAll('input[type="hidden"], textarea')).filter((f) => !badge(f) &&
       (responseName.test(f.getAttribute('name') || '') || responseName.test(f.id || '')));
+    // Solved (EF3): the provider put its token in the response field; a frame's widget is the nearest of its 4
+    // ancestors below the body that holds a response field.
+    const token = (f) => f.value !== '';
+    const solved = (e) => {
+      for (let a = e.parentElement, i = 0; a && a !== doc.body && i < 4; a = a.parentElement, i++) {
+        const own = all.filter((f) => a.contains(f));
+        if (own.length) return own.some(token);
+      }
+      return false;
+    };
+    const frames = Array.from(doc.querySelectorAll('iframe')).filter((f) => challengeFrame(doc, f) && !badge(f) &&
+      !solved(f));
+    if (frames.some((f) => visible(w, f) && widgetSized(w, f))) return true;
+    const fields = all.filter((f) => !token(f));
     const controls = 'input:not([type="hidden"]), select, textarea, button';
     if (fields.some((f) => {
       const box = f.parentElement;
@@ -169,6 +185,9 @@
     return reads(RX.signup, heads) || (subs.length ? subs : ctls).some((b) => reads(RX.signup, ctlWords(b)) &&
       !reads(RX.signupStop, ctlWords(b)));
   });
+  // A field marked invalid (err, fe): aria-invalid="true", or Bootstrap's class "is-invalid" (EF3).
+  const invalid = (f) => (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true' ||
+    f.classList.contains('is-invalid');
   let passwords = 0; // visible password fields (li)
   let logins = 0; // of them, those not the fill's in a login form
   const scan = (w, depth) => {
@@ -206,13 +225,13 @@
     if (!out.cap && challenge(w, doc)) out.cap = true;
     if (inputs.some((f) => !(CFG.m && f.hasAttribute(CFG.m)) && !f.closest('[role="search"]') &&
       ['text', 'email', 'tel', 'number', ''].includes((f.getAttribute('type') || 'text').toLowerCase()) &&
-      (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true')) out.fe = true;
+      invalid(f))) out.fe = true;
     if (CFG.m) {
       const marked = Array.from(doc.querySelectorAll('input[' + CFG.m + ']'));
       if (marked.length > 0) out.kept = true;
       const seen = marked.filter((f) => visible(w, f));
       if (seen.some((f) => (f.getAttribute('type') || '').toLowerCase() !== 'password')) out.lg = true;
-      if (seen.some((f) => (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true')) out.err = true;
+      if (seen.some(invalid)) out.err = true;
     }
     if (W) {
       inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password').forEach((p) => {
