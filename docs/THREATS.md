@@ -218,8 +218,10 @@ read files in its workspace.
   value there) and every `data-*` attribute but the mark (input-mask helpers keep the previous value there); the page
   function's own wipe and its `pagehide` emptying do the same. The page function already strips those copies right
   after its click (they are never submitted), and after a native POST it lets through it empties the filled fields at
-  once (the browser built the form's entry list during the click), so a classic login's waiting document holds no
-  value while the site answers. **The strip holds at the hand-over, not after:** a framework that re-renders later (a
+  once (the browser built the form's entry list during the click), without events since v1.4 (EF2: the page's
+  validators would read them as the person's and mark the fields invalid while the next page loads, which a receiver
+  reading that document took for the site's answer), so a classic login's waiting document holds no value while the
+  site answers; the page's own state is not told (page memory, below). **The strip holds at the hand-over, not after:** a framework that re-renders later (a
   `disabled={submitting}` that flips when the request completes) can write the value back into the field and its
   `value` attribute from page memory (below). Then it closes the tab, except
   after `done`, `needs_code`, `login_sent` and `captcha`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
@@ -823,7 +825,8 @@ tab (4.19) can arrange it. What still holds:
   logins; the pre-check carries a 32-bit hash of the login, not the login.
 - **The form is sent at once**, in the same task as the fill (after the short pause of a person's paste), and every
   field the fill touched and every password field of the tab is emptied afterwards (`clear.js`); a classic POST
-  empties the filled fields right after the click and again when the document is left (`pagehide`). The password is
+  empties the filled fields right after the click (without events, EF2) and again when the document is left
+  (`pagehide`). The password is
   in the agent's page for about a second when the form goes away, and up to the end of the watch (at most 15 s) when
   the site keeps it on the page (an error, "e-mail taken"): an agent polling its tab during that window reads it
   directly, as in 4.2's timing note.
@@ -835,9 +838,12 @@ tab (4.19) can arrange it. What still holds:
   or the 15 s above.
 - The sign-up mode fills only a sign-up form (the sign-up rule): never a form with a `current-password` field (by
   its autocomplete or its words; a field the page marks `new-password` only by the words a person reads, never its
-  id or name: the bench's F5), three or more password fields, a password field already filled, a form posting to
+  id or name: the bench's F5; one marked `current-password` whose id or name reads as a sign-up likewise, a forum's
+  sign-up form: F12), three or more password fields, a password field already filled, a form posting to
   another origin, or one whose submit controls all read as a log-in; never the login field when it holds another
-  login (`login_mismatch`).
+  login (`login_mismatch`). A sign-up control outside the form is clicked only for a field that says it is a new
+  one, only when it is the one such control near the form and belongs to no other form, and never beside a log-in
+  control tied to the form (F12); the form's action is still checked and its native submission still watched.
 
 Accepted: the password is a fresh, random one of a **new** account, made by the phone for this sign-up only; it opens
 nothing else, and the person approved the sign-up on the phone. If in doubt, change it through Vault (the phone makes
@@ -853,11 +859,18 @@ it is on the record's own origin, so nothing leaves the site. The reverse stays 
 mark is `new-password`, with a neutral heading and button and no forgotten-password link, has the shape of a
 one-field registration form and is refused (`no_login_form`, `signup`), nothing filled.
 
-Two smaller residuals: the outcome is judged from outside (password fields gone: `signed_up`; still there, or a
-challenge on the page: `signup_unclear`), so a site that shows its login page right after a successful sign-up reads
-as `signup_unclear` (the record is kept either way), and a challenge the probe does not know (a site's own picture
+Smaller residuals: the outcome is judged from outside (password fields gone, or only the site's login form asking
+for one: `signed_up`; the sign-up's fields still there, a further sign-up step, or a challenge on the page:
+`signup_unclear`). Since v1.4 (EF2) a site that shows its login page right after the sign-up ("confirm your e-mail,
+then log in": `signed_up`, detail `login_page`) is taken as having made the account; a site that answers a refused
+sign-up with its login page alone ("that e-mail is registered, log in") reads the same, and `signed_up` replaces the
+unconfirmed records of the same site and login (§7.4), so a password of an earlier attempt that the site did take is
+deleted with them; a site that shows the sign-up form again, or the login form beside it, stays `signup_unclear`. A
+step after the password step is told by its words (a sign-up heading or control beside a username or a select): a
+welcome page that reads as a sign-up and asks for a name reads `signup_unclear` (`next_step`, the record kept), one
+whose further step reads as nothing stays `signed_up`. A challenge the probe does not know (a site's own picture
 puzzle, a provider's frame on an address it does not list) can leave a sign-up that waits for it reading as
-`signed_up`; and once the values reached the page a sign-up never ends with a "nothing sent"
+`signed_up`. And once the values reached the page a sign-up never ends with a "nothing sent"
 outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
 record (`signup_unclear`) rather than lose a password the site may hold.
 

@@ -264,12 +264,22 @@ page (the global `Promise` replaced, the native `then` patched, timers and liste
 zone.js's documented behaviour, no third-party code) where a login, a sign-up and a login in a frame go through and
 no wrapper of the page ever sees a value, the plain text or the drop file's key, and a `Proxy` as the intrinsic
 `Promise`'s `constructor` (at the arm, in the pre-check, or set by an agent after the arm) is refused; `internal/interop`
-runs a `captcha` report end to end (the tab handed to the assistant).
+runs a `captcha` report end to end (the tab handed to the assistant). The bench's second wave (`EF2`) adds: a
+server-rendered sign-up and login whose script marks an emptied required field invalid once submitted, posting to a
+slow endpoint, where the page's own run of `probe.js` in the waiting document reads no `err` (the filled fields are
+emptied without events after a native POST) and the site gets the values; a sign-up the site answers with its login
+page (`li`), with the sign-up form again or beside a login form (no `li`); a sign-up whose password step is followed by
+a username and a birth date (`nx`), and a welcome page with a profile and a newsletter form (no `nx`); a forum's
+sign-up (a `current-password` field named `new-account-password`, "Sign Up" below the form, a path that says nothing)
+filled and sent by that control, never "Log In" or the toggle, its login page still refused; and a login form beside
+an e-mail-only registration form (`no_password`) or a newsletter form (`current_password`). The same pages' old and new
+page functions were also run in Camoufox (the browser module's engine, main-world evaluation), outside the repo.
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
 after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot
-parser, the word lists and the login hash's vectors, and the page wait that takes a failed snapshot again
-(`TestWaitPageRetriesSnapshot`); the Paseo backend's tests above run the engine over the Paseo driver (the watch's
+parser, the word lists and the login hash's vectors, the page wait that takes a failed snapshot again
+(`TestWaitPageRetriesSnapshot`), and every probe reading of a sign-up's watch ending `signed_up`, `signup_unclear` or
+a further reading, never `signed_up` beside a challenge on the site's origin without a code (`TestSignupWatchOutcomes`); the Paseo backend's tests above run the engine over the Paseo driver (the watch's
 tables include the challenge rows).
 `calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's
 `Retry-After` holds the calls (before the fix the same login got four 429s while vault repeated the envelope), and

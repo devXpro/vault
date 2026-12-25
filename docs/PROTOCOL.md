@@ -1792,7 +1792,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    longer `type=password` the click hit a visibility toggle (a submission never changes the type): it empties the
    fields and records `not_accepted`, detail `wrong_control`. It strips the fields' `value` and `data-*` copies at once
    (they are never submitted), and when a native submission went through (not prevented, allowed origin, POST) it
-   empties the filled fields too (the browser built the entry list before the click returned). When the page does not take the submission over itself (`preventDefault`,
+   empties the filled fields too (the browser built the entry list before the click returned), without events (v1.4,
+   EF2: the page stays until the next one commits, and its validators, armed by the submit, would take an `input` on
+   an emptied field for the person's and mark it invalid; a receiver whose probe reads that waiting document, as
+   Camoufox's does, would read it as `err`). When the page does not take the submission over itself (`preventDefault`,
    an SPA that posts with `fetch`), the listener checks again at that moment and stops it (`preventDefault`, values
    emptied) unless it goes to an allowed origin **by POST** (`wrong_site`/`form_action`, or `no_login_form` with detail
    `form_method` for a GET, which would put the password in the URL). It records its result (a state word, the flags
@@ -1827,7 +1830,14 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    `funcaptcha.com`, nothing inside `.grecaptcha-badge`; or a challenge's hidden response field, whose name or id
    reads `captcha`, `turnstile` or is `fc-token`, in a visible parent of that size that holds no text and no visible
    control, the box of a frame the provider draws in a closed shadow root; or a visible `aria-busy="true"` element
-   holding such a frame or field, shown or not: "verifying your request"; page structure only). After every round,
+   holding such a frame or field, shown or not: "verifying your request"; page structure only); in a sign-up's watch
+   only, where it gets the word lists (v1.4, EF2), `li` (every visible password field is one `vaultd` did not fill,
+   in the site's login form: alone in its form, else its container, not `new-password`, and the group's submit
+   controls all read as a log-in, or, none of them reading as a sign-up, the field is `current-password` with an id
+   and name that do not read as a sign-up, a link or control of the group reads as a forgotten password, or its
+   heading as a log-in) and `nx` (no password field is visible and a further sign-up step is: a visible, writable,
+   unmarked text-like field that is no e-mail or search field, or a select, in a form, else a container, whose submit
+   controls, else controls, or heading read as a sign-up, and none of whose controls reads as a log-in). After every round,
    with `afterPassword` = the round's type from the arm answer (step 4): the watch
    starts 1 s after the round and probes every 500 ms for at most 15 s, cut 3 s before the fill's deadline (so the
    clear, the hand-over and the report still fit). A failed probe gives no reading; a reading with `rs` false is kept
@@ -1940,11 +1950,17 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    - *Groups*: the shown password fields of one form, or, without a form, of one container (the nearest of the field's
      5 ancestors holding a shown control that is not a field's adornment). Each group is judged; exactly one passing
      group is the sign-up form; none: the first group's refusal; several: `many_forms`; no password field at all:
-     `no_password` (an e-mail-first step: the agent sends it itself and calls `vault_signup` on the password step).
+     `no_password` (an e-mail-first step: the agent sends it itself and calls `vault_signup` on the password step);
+     also `no_password` when every group was refused as a login form (`current_password`, `login_form`) and a shown
+     form without a password field reads as a registration (a text-like field that is no search field, a submit
+     control reading as a sign-up and not as `signupStop`, no heading reading as `signupStop`): a shop whose
+     registration asks only for the e-mail and makes the password itself (v1.4, EF2).
    - *Refused* (`no_signup_form` with the detail): 3 or more password fields (`many_passwords`); a `current-password`
      field, by its autocomplete or its words (`currentPassword`: current, old, obecne, текущий…; `current_password`;
      v1.4: of a field marked `new-password` only the words a person reads, its labels, `aria-label` and placeholder,
-     never its id or name, which a site may set to `current-password` on its sign-up form);
+     never its id or name, which a site may set to `current-password` on its sign-up form; of a field marked
+     `current-password` whose id or name reads as a sign-up, `new-account-password` on a forum's sign-up form, the
+     same, EF2);
      a password field that already holds a value (`password_filled`); change-password words on a heading or the
      submit control (`changePassword`: change, reset, zmień, сменить… a password; `change_password`); a form whose
      action leaves the allowed origins (`form_action`). The method is checked only when the browser sends (step 6's
@@ -1971,10 +1987,15 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    `password_rules` with detail `min_length`, `max_length` or `pattern`, nothing filled. Then the login (when its
    field is empty) and the password into the new-password field and its repeat (a repeat the page enables only after
    the first may take up to 1 s, else `not_accepted`/`field_disabled`), each by the paste imitation of step 6;
-   nothing else. The value check, the submit control and the send are step 6's, with one change for sign-ups: a
+   nothing else. The value check, the submit control and the send are step 6's, with two changes for sign-ups: a
    control whose label reads as a log-in or as `signupStop` (social and passkey sign-ups, back, cancel, show/hide,
    forgotten passwords, newsletters) never counts, in a form's submit controls too, and sign-up words do not stop
-   one. A page error after the click records `submitted`, not `error`.
+   one; and a form with neither a submit control nor a single button of its own, whose password field says it is a
+   new one (`new-password`, or an id or name reading as a sign-up), is sent by the one control outside it, in the
+   nearest of its 5 ancestors that holds one, that belongs to no other form and reads as a sign-up (a forum's
+   "Sign Up" below its form; v1.4, EF2), with the form's `action` checked and the window's `submit` listener armed as
+   for a form, never when several such controls are there or a control tied to the form by its `form` attribute
+   reads as a log-in; else `requestSubmit()`. A page error after the click records `submitted`, not `error`.
 4. **The slot** (step 7): `submitted` or no slot → the watch; `not_accepted`, `wrong_site`, `no_submit` (→
    `no_signup_form`, detail `no_submit`, or `form_method` for a GET), `no_signup_form`, `login_mismatch`,
    `password_rules`, `no_fields` (→ `no_signup_form`), `error` (→ `no_signup_form`/`page_error`, or
@@ -1986,9 +2007,11 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    |---|---|
    | `!o` | `signed_up`, `left_origin` |
    | `err` (a field the fill touched is marked invalid: "e-mail taken") | `signup_unclear`, `field_error` |
-   | `pw` and not `kept` (a new page asks for a password: the form again, or the site's login page) | `signup_unclear`, `asked_again` (`captcha` with `cap`) |
+   | `pw`, `li` and not `cap` (v1.4, EF2: only the site's login form asks for a password, "confirm your e-mail, then log in") | `signed_up`, `login_page` |
+   | `pw` and not `kept` (a new page asks for a password: the sign-up form again) | `signup_unclear`, `asked_again` (`captcha` with `cap`) |
    | `pw` and `kept` | keep watching; at the end `signup_unclear`, `form_stays` (`captcha` with `cap`) |
    | `otp` | `signed_up`, `code` |
+   | `nx` (v1.4, EF2: the password went out on a step that is not the last; the site asks for a username, a birth date) | `signup_unclear`, `next_step` (`captcha` with `cap`) |
    | `cap` (v1.4: the form is gone and a challenge shows, "verifying your request") | keep watching (it may pass by itself); at the end `signup_unclear`, `captcha` |
    | nothing asked | `done`'s rule: early after `mv` or 10 equal readings, at the end with `rs` or `mv`: `signed_up`; else `signup_unclear`, `watch` |
 
@@ -2046,8 +2069,8 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: its agent endpoint turned off or moved), found no owner socket or one that failed its checks (`paseo_socket`, §9.6), could not open `vaultd`'s tab (`new_tab`), or a page builtin that no pristine one can stand in for is not native (`page_builtins`, §9.6 step 4) | no | closed | `failed` |
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved); for a sign-up only before anything was filled (`drop_unread`, `deadline`), never after the upload | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (detail `mode`: a mode the backend does not know, a sign-up's context without the phone's mint mark or a marked envelope for a login, or a mode other than the key's; `target`: a target other than the key's, §9.5) | no | closed | `failed` |
-| `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
-| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error`, `asked_again`, `form_stays`, `captcha` (v1.4: a challenge shows, never `signed_up`), `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
+| `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code; `login_page`: only the site's login form asks for a password, EF2) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
+| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error`, `asked_again`, `form_stays`, `captcha` (v1.4: a challenge shows, never `signed_up`), `next_step` (v1.4, EF2: a further sign-up step asks for more), `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
 | `no_signup_form` | v1.4: no sign-up form the fill may take (`no_password`, `many_passwords`, `current_password`, `password_filled`, `change_password`, `form_action`, `login_form`, `no_evidence`, `many_forms`, `no_fields`, `no_submit`, `form_method`, `page_error`) | no | the agent's, stays | the record is deleted |
 | `login_mismatch` | v1.4: the sign-up form's login field holds another login than the request's | no | the agent's, stays | the record is deleted |
 | `password_rules` | v1.4: the password does not fit a password field's `minlength`, `maxlength` or `pattern` (`min_length`, `max_length`, `pattern`); nothing was filled | no | the agent's, stays | the record is deleted |

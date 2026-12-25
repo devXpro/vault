@@ -61,6 +61,14 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   made with the intrinsic `Promise`, the key and the plain text come from that realm's `crypto.subtle` (also for a
   form in a frame), and each of those promises is checked right before its `await`; a `Proxy` put in place of the
   intrinsic's `constructor` is still refused (THREATS 4.2, "The awaits").
+- **The fill engine after the bench's second wave** (EF2): after a native POST the filled fields are emptied without
+  events (a page that checks its fields once submitted marked the emptied password invalid while the next page
+  loaded, and the browser module read that as `signup_unclear`/`field_error` or `rejected` for a sign-up or a login
+  the site took); a sign-up the site answers with its login page ("confirm your e-mail, then log in") is `signed_up`,
+  detail `login_page`, and one whose password step is followed by another step (a username, a birth date) is
+  `signup_unclear`, detail `next_step`, never `signed_up`; a forum's sign-up form (a `current-password` field named
+  `new-account-password`, its "Sign Up" below the form) is filled and sent; a login form beside a registration form
+  that asks for no password is `no_signup_form`, detail `no_password` (the site makes the password).
 
 ## [1.3.1] - 2026-12-24
 
