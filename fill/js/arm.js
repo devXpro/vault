@@ -14,6 +14,8 @@
   // realm (docs/THREATS.md 4.2).
   // They are called through the Reflect.apply taken here, never through a method looked up later, so a replacement
   // made after this point (Function.prototype.call, TextDecoder.prototype.decode, the value setter) is never used.
+  // The page's global Promise and its then are never used (v1.4, EF1b): the awaits run on this function realm's own
+  // promises (below), so a page that replaced them (zone.js, which Angular loads) is filled like any other.
   //
   // The round type is decided here: "armed_password" when a fillable password field is visible (the round fills the
   // password, and the login too in round 1 or when the login field is empty), "armed" for a login-only round, which
@@ -256,7 +258,9 @@
   const fnText = realm ? realm.T : win.Function.prototype.toString;
   const native = (f) => nativeBy(fnText, f);
   const desc = (proto, name) => A(gopd, null, [proto, name]) || {};
-  const subtle = win.crypto && win.crypto.subtle;
+  // The crypto of this function's realm (the document vaultd runs it in, also when the form is in a frame): its promises
+  // are this realm's, so the awaits of the key and the plain text look up no "then" (the awaits, below).
+  const subtle = window.crypto && window.crypto.subtle;
   // The builtins of window w. A table without a prototype: nothing a page adds to Object.prototype shows in it, and
   // it is never handed to page code.
   const take = (w) => ({
@@ -287,8 +291,6 @@
     prevented: desc(w.Event.prototype, 'defaultPrevented').get,
     preventDefault: w.Event.prototype.preventDefault,
     submitter: w.SubmitEvent ? desc(w.SubmitEvent.prototype, 'submitter').get : undefined,
-    Promise: w.Promise,
-    then: desc(w.Promise.prototype, 'then').value,
     setTimeout: w.setTimeout,
     dispatch: w.EventTarget.prototype.dispatchEvent,
     listen: w.EventTarget.prototype.addEventListener,
@@ -327,14 +329,14 @@
   // the key, the drop file's bytes or text, or a value (Reflect.apply and the descriptor and prototype lookups,
   // crypto.subtle's importKey and decrypt, JSON.parse, TextDecoder and decode, atob, charCodeAt, Uint8Array, InputEvent,
   // dispatchEvent, the value setter and getter, the paste's DataTransfer and setData, and in sign-up mode RegExp and
-  // exec). Only the page's own can serve for OWN: Promise and then (an await runs on the page's own promises, whatever
-  // is called) and HTMLButtonElement (an instanceof test answers only with the page's own constructor); Reflect.apply
-  // and getOwnPropertyDescriptor were checked with the realm. One of those that is not native refuses the fill
-  // (tampered), and so does any other one when there is no pristine realm (judged by the page's toString, as before
-  // v1.1.8). The optional ones (the paste's ClipboardEvent, DataTransfer and setData, getRandomValues) are taken from
-  // the realm the same way, and without one are checked where they are used (the paste event is left out, a fixed
-  // pause), never a refusal.
-  const OWN = { __proto__: null, apply: 1, gopd: 1, Promise: 1, then: 1, Button: 1 };
+  // exec). Only the page's own can serve for OWN: HTMLButtonElement (an instanceof test answers only with the page's
+  // own constructor); Reflect.apply and getOwnPropertyDescriptor were checked with the realm. One of those that is not
+  // native refuses the fill (tampered), and so does any other one when there is no pristine realm (judged by the
+  // page's toString, as before v1.1.8). The optional ones (the paste's ClipboardEvent, DataTransfer and setData,
+  // getRandomValues) are taken from the realm the same way, and without one are checked where they are used (the paste
+  // event is left out, a fixed pause), never a refusal. The page's Promise and then are not taken at all (EF1b: the
+  // awaits below).
+  const OWN = { __proto__: null, apply: 1, gopd: 1, Button: 1 };
   const OPTIONAL = { __proto__: null, ClipboardEvent: 1, DataTransfer: 1, setData: 1, getRandomValues: 1 };
   const same = (a, b) => {
     try { return A(fnText, a, []) === A(fnText, b, []); } catch (e) { return false; }
@@ -352,10 +354,19 @@
     }
     if (OPTIONAL[k] !== 1) intact = false;
   }
-  // An await reads the awaited promise's "constructor" (and, for a promise of another realm, calls its "then"): both
-  // must be the natives, as data properties, in the realm of this function and in the page's (a frame may differ), and
-  // in the pristine realm's while it serves (its crypto.subtle answers with promises of its receiver's realm, the
-  // page's; this does not rest on that). The awaited promises' prototype is read with the lookup chosen above.
+  // The awaits (v1.4, EF1b; docs/THREATS.md 4.2). An await of a promise of this function's realm whose prototype's
+  // "constructor" is that realm's own (intrinsic) Promise reads that one property and goes on inside the engine: it
+  // never looks up "then" and never calls the global Promise. So the page's global Promise and its promises' then may
+  // be anything (zone.js, which Angular loads, replaces the one and patches the other; it also wraps the timers and
+  // listeners, which the table above then takes from the pristine realm). The fill's own promises (the pauses) are made
+  // with the intrinsic Promise; the key and the plain text come as promises of this realm (subtle, above); and right
+  // before either is awaited, quiet checks the promise in hand: no own "constructor" or "then", and of this realm with
+  // its prototype's "constructor" still the intrinsic as a data property, or of another realm (a page that swapped the
+  // crypto object, a browser that makes it elsewhere) with that realm's native "constructor" and "then" as data
+  // properties (the await then calls that "then"). The intrinsic is IP's "constructor" at the arm: native, owning IP as
+  // its prototype and, with a pristine realm, printing the pristine Promise's text (a Proxy or a bound function prints
+  // no name); without one, IP's "then" must be native too (judged by the page's toString, as before v1.1.8). The
+  // prototypes are read with the lookups chosen above.
   const dataIs = (o, name, v) => {
     const d = A(gopd, null, [o, name]);
     return !!d && d.get === undefined && d.set === undefined && d.value === v;
@@ -363,12 +374,27 @@
   const IP = A(B.proto, null, [(async () => {})()]);
   const codeCtor = desc(IP, 'constructor').value;
   const codeThen = desc(IP, 'then').value;
-  const promisesIntact = () => dataIs(B.Promise.prototype, 'constructor', B.Promise) &&
-    dataIs(B.Promise.prototype, 'then', B.then) && dataIs(IP, 'constructor', codeCtor) && dataIs(IP, 'then', codeThen) &&
-    (!pristineUsed || dataIs(P.Promise.prototype, 'constructor', P.Promise) &&
-      dataIs(P.Promise.prototype, 'then', P.then));
-  intact = intact && native(codeCtor) && native(codeThen) && !!codeCtor && codeCtor.prototype === IP &&
-    promisesIntact();
+  // The pristine realm's Promise and then, read now: the frame may be gone when a promise is checked.
+  const pPromise = realm ? realm.iw.Promise : null;
+  const pThen = realm ? desc(realm.iw.Promise.prototype, 'then').value : null;
+  const thenFree = () => !!realm || dataIs(IP, 'then', codeThen);
+  const intrinsic = native(codeCtor) && !!codeCtor && codeCtor.prototype === IP && dataIs(IP, 'constructor', codeCtor) &&
+    (realm ? same(codeCtor, pPromise) : native(codeThen) && thenFree());
+  intact = intact && intrinsic;
+  // An await of p runs no page code (above); checked right before it, in the same task.
+  const quiet = (p) => {
+    try {
+      if (A(B.hasOwn, p, ['constructor']) || A(B.hasOwn, p, ['then'])) return false;
+      const pp = A(B.proto, null, [p]);
+      if (pp === IP) return dataIs(IP, 'constructor', codeCtor) && thenFree();
+      const c = desc(pp, 'constructor').value;
+      const t = desc(pp, 'then').value;
+      return native(c) && native(t) && dataIs(pp, 'constructor', c) && dataIs(pp, 'then', t) && c.prototype === pp &&
+        (!realm || same(c, pPromise) && same(t, pThen));
+    } catch (e) {
+      return false;
+    }
+  };
   // URL and its origin getter go together: an object of one realm, the getter of the same.
   if (P && (B.URL === P.URL) !== (B.urlOrigin === P.urlOrigin)) {
     B.URL = P.URL;
@@ -403,7 +429,8 @@
   const stamp = () => {
     try { win.top[CFG.m] = win.top.location.href; } catch (e) { /* ignore */ }
   };
-  const wait = (ms) => new B.Promise((res) => { A(B.setTimeout, timerWin, [res, ms]); });
+  // A pause: a promise of the intrinsic Promise (the awaits above), resolved by the timer chosen above.
+  const wait = (ms) => new codeCtor((res) => { A(B.setTimeout, timerWin, [res, ms]); });
   // A random integer in [lo, hi] from the page's crypto.getRandomValues (never Math.random). When it is not native or
   // not available, a fixed mid value, so a fill never blocks on a missing or replaced builtin.
   const rnd = (lo, hi) => {
@@ -857,11 +884,13 @@
     let clicked = false; // the submit control was clicked (or requestSubmit called)
     try {
       if (!allowed()) { put('wrong_site'); return; }
-      // The key and the plain text pass only through awaits whose promise lookups are still the natives.
-      if (!promisesIntact()) { put('error', { d: 'page_builtins' }); return; }
-      const key = await A(B.importKey, subtle, ['raw', b64(CFG.k), 'AES-GCM', false, ['decrypt']]);
-      if (!promisesIntact()) { put('error', { d: 'page_builtins' }); return; }
-      const pt = await A(B.decrypt, subtle, [{ name: 'AES-GCM', iv: b64(raw.iv) }, key, b64(raw.ct)]);
+      // The key and the plain text pass only through awaits that run no page code (quiet).
+      const kp = A(B.importKey, subtle, ['raw', b64(CFG.k), 'AES-GCM', false, ['decrypt']]);
+      if (!quiet(kp)) { put('error', { d: 'page_builtins' }); return; }
+      const key = await kp;
+      const dp = A(B.decrypt, subtle, [{ name: 'AES-GCM', iv: b64(raw.iv) }, key, b64(raw.ct)]);
+      if (!quiet(dp)) { put('error', { d: 'page_builtins' }); return; }
+      const pt = await dp;
       raw = null;
       const dec = new B.TextDecoder();
       let c = A(B.parse, win.JSON, [A(B.decode, dec, [pt])]);

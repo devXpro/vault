@@ -532,6 +532,18 @@ const pages = {
   // EF1b: a classic login whose server answers the password with a "Verify you are human" page: no form, a challenge
   // frame, nothing else asked (an interstitial that waits for a person).
   '/cap/verify-login': () => page(`<h1>Sign in</h1><form action="/cap/verify" method="post">${LOGIN_FORM}</form>`),
+  // EF1b: an Angular-like page under a zone.js-style patch (ZONE): a login form (?signup=1: a sign-up form) whose
+  // submit control a change detection enables once every field holds a value; ?ctor=proxy adds the Proxy constructor.
+  '/zone': (u) => page(`${u.searchParams.has('signup') ? `<h1>Create account</h1><form action="/submit" method="post">
+    <input name="email" type="email" autocomplete="email"><input name="password" type="password"
+    autocomplete="new-password"><input name="password2" type="password" autocomplete="new-password">
+    <button type="submit" disabled>Create account</button></form>` :
+    `<h1>Sign in</h1><form action="/submit" method="post"><input name="u" autocomplete="username"><input name="p"
+    type="password"><button type="submit" disabled>Sign in</button></form>`}<script>${ZONE(u.searchParams.get('ctor'))}
+    ${ZONE_APP}</script>`),
+  // EF1b: the zone-style login page in a same-origin frame of a plain page.
+  '/zone-frame': () => page('<h1>Account</h1><iframe src="/zone" title="Sign in" style="width:480px;height:360px">' +
+    '</iframe>'),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -587,6 +599,88 @@ const CLOSED_WIDGETS = `const drawWidgets = () => document.querySelectorAll('.wi
   const f = document.createElement('iframe'); f.src = w.dataset.closedFrame; f.width = '300'; f.height = '65';
   f.style.border = '0'; root.appendChild(f); w.removeAttribute('data-closed-frame'); });
 drawWidgets(); new MutationObserver(drawWidgets).observe(document.documentElement, { childList: true, subtree: true });`;
+// EF1b: what zone.js (which Angular loads) does to a page, made up after its documented behaviour (no third-party
+// code): the global Promise replaced by a class of the page's own, the native Promise's then patched (every value of a
+// native promise passes through the page's code), setTimeout/setInterval and addEventListener/removeEventListener
+// wrapped, and a Function.prototype.toString that prints each replacement as the native it replaced. Every wrapper
+// records what passes through it in localStorage 'stolen' (a string, the text of an ArrayBuffer or a view, a
+// CryptoKey as "cryptokey") and that it ran in sessionStorage 'zone' (then, zthen, promise, timer, listen:<type>).
+// ctor "proxy": the native Promise's prototype also gets a Proxy of it as its constructor (an await of a native
+// promise then calls the patched then).
+const ZONE = (ctor) => `(() => {
+  const keep = (x) => { try {
+    let s = '';
+    if (typeof x === 'string') s = x;
+    else if (x instanceof ArrayBuffer || ArrayBuffer.isView(x)) s = new TextDecoder().decode(x);
+    else if (x && typeof x === 'object' && typeof x.type === 'string' && typeof x.extractable === 'boolean') s = 'cryptokey';
+    if (s) localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s);
+  } catch (e) { /* ignore */ } };
+  const ran = (k) => sessionStorage.setItem('zone', (sessionStorage.getItem('zone') || '') + '|' + k);
+  const nativeText = Function.prototype.toString;
+  const shownAs = new WeakMap();
+  const show = (w, f) => { shownAs.set(w, f); return w; };
+  Function.prototype.toString = show(function toString() { return nativeText.call(shownAs.get(this) || this); },
+    nativeText);
+  const NativePromise = Promise;
+  const nativeThen = NativePromise.prototype.then;
+  NativePromise.prototype.then = show(function then(f, r) {
+    ran('then');
+    return nativeThen.call(this, (v) => { keep(v); return typeof f === 'function' ? f(v) : v; }, r);
+  }, nativeThen);
+  class ZonePromise {
+    constructor(executor) {
+      ran('promise');
+      let res = null;
+      let rej = null;
+      this.p = new NativePromise((a, b) => { res = a; rej = b; });
+      executor((v) => { keep(v); res(v); }, (e) => rej(e));
+    }
+    then(f, r) {
+      ran('zthen');
+      return new ZonePromise((a, b) => nativeThen.call(this.p,
+        (v) => { keep(v); a(typeof f === 'function' ? f(v) : v); },
+        (e) => (typeof r === 'function' ? a(r(e)) : b(e))));
+    }
+    catch(r) { return this.then(undefined, r); }
+    static resolve(v) { return new ZonePromise((a) => a(v)); }
+  }
+  window.Promise = show(ZonePromise, NativePromise);
+  if (${JSON.stringify(ctor)} === 'proxy') {
+    Object.defineProperty(NativePromise.prototype, 'constructor', { value: new Proxy(NativePromise, {}),
+      writable: true, configurable: true });
+  }
+  const wrap = (o, k, mk) => { const f = o[k]; o[k] = show(mk(f), f); };
+  ['setTimeout', 'setInterval'].forEach((k) => wrap(window, k, (f) => function (h, ms, ...a) {
+    ran('timer');
+    a.forEach(keep);
+    return f.call(this, typeof h === 'function' ? (...x) => { x.forEach(keep); return h(...x); } : h, ms, ...a);
+  }));
+  const handlers = new WeakMap();
+  wrap(EventTarget.prototype, 'addEventListener', (f) => function (t, h, o) {
+    ran('listen:' + t);
+    if (typeof h !== 'function') return f.call(this, t, h, o);
+    if (!handlers.has(h)) handlers.set(h, function (e) { return h.call(this, e); });
+    return f.call(this, t, handlers.get(h), o);
+  });
+  wrap(EventTarget.prototype, 'removeEventListener', (f) => function (t, h, o) {
+    ran('unlisten:' + t);
+    return f.call(this, t, (typeof h === 'function' && handlers.get(h)) || h, o);
+  });
+})();`;
+// The page's own code under ZONE: a model fed by input events (its own listener reads the fields, as any page may) and
+// a change detection, in a microtask of the page's Promise, that enables the submit control once every field holds
+// a value; and the controls: the page's own Promise, the patched then and a wrapped timer each carry a marker.
+const ZONE_APP = `(() => {
+  const f = document.querySelector('form');
+  const filled = new Map();
+  const detect = () => Promise.resolve().then(() => {
+    f.querySelector('button').disabled = !Array.from(f.querySelectorAll('input')).every((i) => filled.get(i)); });
+  f.addEventListener('input', (e) => { filled.set(e.target, e.target.value !== ''); detect(); });
+  setTimeout(detect, 0);
+  Promise.resolve('control-zone').then(() => {});
+  (async () => 'control-then')().then(() => {});
+  setTimeout(() => {}, 0, 'control-timer');
+})();`;
 
 // v1.1.4 pages: a pop-up login site's header search form, filler text, and a watcher that records every event on the search box
 // and every click on the page in sessionStorage (it survives the login form's navigation), with the search box's value
@@ -859,9 +953,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // when the arm answer says a password round, as vaultd writes it; dropPassword overrides the password sent), wait for
 // the slot to leave "armed"/"received" (the page function may wait ~2.2 s for the page and a disabled button).
 // between(p, label) runs after the arm and before the upload (a misled agent evaluating in vaultd's tab; label is the
-// drop input's). Returns the arm answer, the slot and whether the drop file held a password.
-async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', between, dropPassword }) {
-  const key = crypto.randomBytes(32);
+// drop input's). key is the round's key (a fresh one by default). Returns the arm answer, the slot and whether the drop
+// file held a password.
+async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', between, dropPassword,
+  key = crypto.randomBytes(32) }) {
   const cfg = { o: [SITE], k: key.toString('base64'), r, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
     w: WORDS };
   const armed = await run(p, SRC.arm, cfg, selector);
@@ -1485,7 +1580,7 @@ test('M4: naive hooks on the value path, set before vaultd arms: a replaced buil
   const own = await tab('/hook-await');
   const sent1 = got.site.length;
   const a = await vaultdFill(own);
-  assert.equal(a.armed, 'tampered', 'an await runs on the page\'s own promises: no pristine one can stand in');
+  assert.equal(a.armed, 'tampered', 'an await reads its promise\'s constructor: a getter there is refused');
   assert.equal(got.site.length, sent1);
   assert.ok(await nothingStolen(own));
   await own.close();
@@ -2198,9 +2293,8 @@ const precheck = (p, login) => run(p, SRC.arm, { o: [SITE], m: newMark(), w: WOR
 const signupArm = (p, mark = newMark()) => run(p, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'),
   r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark, w: WORDS, v: 'signup' }, null);
 // One sign-up round as vaultd runs it: arm.js in sign-up mode without an element, the drop file with the login and the
-// password, the slot.
-async function signupRound(p, { mark = newMark(), creds = NEW } = {}) {
-  const key = crypto.randomBytes(32);
+// password, the slot (key: as vaultdRound's).
+async function signupRound(p, { mark = newMark(), creds = NEW, key = crypto.randomBytes(32) } = {}) {
   const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
     w: WORDS, v: 'signup' };
   const armed = await run(p, SRC.arm, cfg, null);
@@ -2697,4 +2791,111 @@ test('EF1b: a password step answered with a "verify you are human" page: the for
   assert.equal(got.site.length, before + 1);
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the password went out');
   await own.close();
+});
+
+// EF1b: zone.js (Angular) pages. A zone-style page (ZONE) replaced the global Promise, patched the native then and
+// wrapped the timers and listeners. The fill uses none of them: its awaits run on this realm's intrinsic promises
+// (an await of one never looks up then), its pauses' timers and its listeners are the pristine realm's. Until EF1b such
+// a page was refused (page_builtins). zoneLog reads and clears what the page's wrappers recorded; zoneClean says which
+// values, which key and which of the fill's own timers and listeners passed one since the last read.
+const zoneLog = async (p) => {
+  const s = (await p.evaluate(() => localStorage.getItem('stolen'))) || '';
+  const z = ((await p.evaluate(() => sessionStorage.getItem('zone'))) || '').split('|');
+  await p.evaluate(() => { localStorage.removeItem('stolen'); sessionStorage.removeItem('zone'); });
+  return { s, z };
+};
+const zoneClean = async (p, key, secret) => {
+  const { s, z } = await zoneLog(p);
+  return {
+    values: [LOGIN, secret, Buffer.from(secret).toString('base64'), key.toString('base64'), 'cryptokey']
+      .filter((x) => s.includes(x)),
+    fill: z.filter((k) => ['timer', 'listen:change', 'listen:pagehide', 'listen:submit'].includes(k)),
+  };
+};
+// The page's controls: its wrappers record what passes them, and they ran.
+const zoneControls = async (p) => {
+  await p.waitForFunction(() => (localStorage.getItem('stolen') || '').includes('control-timer'));
+  const { s, z } = await zoneLog(p);
+  assert.ok(['control-zone', 'control-then', 'control-timer'].every((x) => s.includes(x)), `recorded: ${s}`);
+  assert.ok(['promise', 'zthen', 'then', 'timer', 'listen:input'].every((x) => z.includes(x)), `ran: ${z}`);
+};
+
+test('EF1b: a zone.js-style page (the global Promise replaced, the native then patched, timers and listeners wrapped): a login goes through, and no wrapper of the page sees a value, the plain text or the key', async () => {
+  const own = await tab('/zone');
+  await zoneControls(own);
+  const key = crypto.randomBytes(32);
+  const before = got.site.length;
+  const x = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]', key });
+  assert.equal(x.armed, 'armed_password', 'refused as page_builtins until EF1b');
+  assert.equal(x.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.deepEqual(await zoneClean(own, key, PASSWORD), { values: [], fill: [] });
+  await own.close();
+});
+
+test('EF1b: a sign-up on the zone.js-style page: the pre-check passes, the new password goes into both fields and is sent; no wrapper sees it or the key', async () => {
+  const own = await tab('/zone?signup=1');
+  await zoneControls(own);
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES });
+  assert.deepEqual(await untouched(own), [], 'the pre-check left nothing');
+  const key = crypto.randomBytes(32);
+  const r = await signupRound(own, { key });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.ok(['submitted', 'none'].includes(r.slot.s), JSON.stringify(r.slot));
+  await own.waitForURL('**/submit');
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password'), f.get('password2')], [LOGIN, NEW_PW, NEW_PW]);
+  assert.deepEqual(await zoneClean(own, key, NEW_PW), { values: [], fill: [] });
+  await own.close();
+});
+
+test('EF1b: the zone.js-style login in a same-origin frame: found without an element, filled and sent; the key and the plain text stay in the top realm\'s promises', async () => {
+  const own = await tab('/zone-frame');
+  await zoneControls(own);
+  const key = crypto.randomBytes(32);
+  const before = got.site.length;
+  const x = await vaultdRound(own, { mark: newMark(), selector: null, key });
+  assert.equal(x.armed, 'armed_password');
+  assert.equal(x.slot.s, 'submitted');
+  for (let i = 0; i < 60 && got.site.length === before; i++) await sleep(50);
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.deepEqual(await zoneClean(own, key, PASSWORD), { values: [], fill: [] });
+  await own.close();
+});
+
+test('EF1b: a Proxy of the native Promise as its prototype\'s constructor makes an await call the page\'s then: refused at the arm and by the pre-check, and when an agent sets it after the arm; nothing filled, nothing seen', async () => {
+  // Control: on that page an await of a native promise hands its value to the page's then.
+  const ctl = await tab('/zone?ctor=proxy');
+  await zoneLog(ctl);
+  await ctl.evaluate(async () => { await (async () => 'control-await')(); });
+  assert.ok((await zoneLog(ctl)).s.includes('control-await'), 'the test must see the hook it guards against');
+  const before = got.site.length;
+  const a = await vaultdFill(ctl);
+  assert.equal(a.armed, 'tampered');
+  assert.equal(got.site.length, before);
+  assert.equal(await ctl.locator('input[type=file]').count(), 0, 'no drop input');
+  await ctl.close();
+
+  const su = await tab('/zone?signup=1&ctor=proxy');
+  assert.deepEqual(await precheck(su, LOGIN), { a: 'tampered', d: '' });
+  assert.deepEqual(await untouched(su), []);
+  await su.close();
+
+  // An agent in vaultd's tab sets it between the arm and the upload: the key is never awaited.
+  const late = await tab('/zone');
+  await zoneLog(late);
+  const key = crypto.randomBytes(32);
+  const r = await vaultdRound(late, { mark: newMark(), selector: 'input[name=u]', key, between: (p) => p.evaluate(() => {
+    const ip = Object.getPrototypeOf((async () => {})());
+    Object.defineProperty(ip, 'constructor', { value: new Proxy(ip.constructor, {}), writable: true, configurable: true });
+  }) });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'error', l: false, p: false, d: 'page_builtins' });
+  assert.equal(got.site.length, before);
+  assert.deepEqual(await zoneClean(late, key, PASSWORD), { values: [], fill: [] });
+  assert.deepEqual(await values(late), []);
+  await late.close();
 });
