@@ -1613,7 +1613,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    goes on at once when the snapshot shows a text box, else once the page has been on an allowed origin for 3 s
    (`PageGrace`, v1.1.5; counted from the first of the consecutive snapshots on one, a snapshot off the origins starts
    it again), because Paseo's snapshot leaves out a field with opacity 0 and cuts a long page after about 1500 nodes,
-   while the login opener and `arm.js` look at the page itself. Then wait for the page to be loaded (`probe.js` says
+   while the login opener and `arm.js` look at the page itself. A snapshot that fails is taken again (v1.4: a browser
+   that answers before the new tab has a document), as one off the origins; a gone tab, a refusal, the deadline, or a
+   failure once the 10 s passed end the fill with that failure (`target_gone` or `backend_unavailable`, detail
+   `snapshot`). Then wait for the page to be loaded (`probe.js` says
    the top document's `readyState` is `complete`; at most 10 s more, and it goes on without), then 500 ms of quiet: a
    page still hydrating may reset a field filled too early. Every later step works in this tab.
 
@@ -1679,18 +1682,24 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    (`crypto.subtle.importKey`/`decrypt`, `JSON.parse`, `TextDecoder`, `atob`, `URL`, `Event`, `KeyboardEvent`,
    `InputEvent`, `FocusEvent`, `dispatchEvent`, `addEventListener`, `setTimeout`, the input value setter and getter,
    the form and button `action`/`method` getters, `requestSubmit`, `click`, `focus`, `blur`, `removeAttribute`,
-   `getAttributeNames`) before any value exists and refuses with `tampered` (`backend_unavailable`, detail
-   `page_builtins`) when one of them is not native code. Since v1.1.8 "native" is judged by the
+   `getAttributeNames`) before any value exists. Since v1.1.8 "native" is judged by the
    `Function.prototype.toString` of a **pristine realm**: a hidden `about:blank` iframe it creates in the form
-   document in the same task (attribute `<mark>-p`), used only when it is a real, fresh child (the page's
-   `createElement`, `appendChild`, `setAttribute` and `contentWindow` getter native by its judge, the window at one of
-   the form window's indices, its `frameElement` the element just made, an empty `about:blank` document, another
-   realm); else the page's own `toString` judges, as before. A builtin on the value path (`Reflect.apply`,
-   `getOwnPropertyDescriptor`, `getPrototypeOf`, `hasOwnProperty`, `importKey`/`decrypt`, `JSON.parse`,
-   `TextDecoder` and `decode`, `atob`, `charCodeAt`, `Uint8Array`, `InputEvent`, `Promise` and `then`,
-   `dispatchEvent`, the value setter and getter, `HTMLButtonElement`) is always the page's and refused when not
-   native; any other one that is not native, or whose text differs from its pristine counterpart's, is taken from
-   the pristine realm (`URL` with its `origin` getter as a pair; a pristine `setTimeout` runs on the frame's window).
+   document in the same task, used only when it is a real, fresh child (the page's `createElement`, `appendChild`,
+   `contentWindow` getter, `Reflect.apply` and `getOwnPropertyDescriptor` native by its judge and, v1.4, printing the
+   same text as the frame's own; the window at one of the form window's indices, its `frameElement` the element just
+   made, an empty `about:blank` document, another realm) and then marked, with the frame's own `setAttribute` (v1.4),
+   with the attribute `<mark>-p`; else the page's own `toString` judges, as before. A builtin that is not native, or
+   (with a pristine realm) whose text differs from its pristine counterpart's (a wrapper, a `Proxy`, a bound
+   function), is taken from the pristine realm and called on the page's objects; since v1.4 that includes the value
+   path (`Reflect.apply`, `getOwnPropertyDescriptor`, `getPrototypeOf`, `hasOwnProperty`, `importKey`/`decrypt`,
+   `JSON.parse`, `TextDecoder` and `decode`, `atob`, `charCodeAt`, `Uint8Array`, `InputEvent`, `dispatchEvent`, the
+   value setter and getter, `DataTransfer` and `setData`; and in sign-up mode `RegExp` and `exec`), which was refused
+   until then (`URL` with its `origin` getter as a pair; a pristine `setTimeout` runs on the frame's window). It
+   refuses with `tampered` (`backend_unavailable`, detail `page_builtins`) when one of them is not native and no
+   pristine realm can stand in: without a trusted pristine realm, any one (as before v1.1.8); with one, the page's
+   `Promise` and `then` (and its promises' `constructor` and `then` as native data properties: the awaits run on them)
+   and `HTMLButtonElement` (an `instanceof` test). The optional ones (`ClipboardEvent`, `DataTransfer`, `setData`,
+   `getRandomValues`) never refuse: without a pristine one the paste event is left out, a fixed pause used.
    When nothing was taken from it, the frame is removed at once; else it stays until `clear.js` removes it. Then it adds an off-screen file input (a 2 px box, opacity 1: elements with opacity 0 or no box get
    no ref in Paseo's snapshots) with that label, as the first child of the body (v1.1.5: Paseo's snapshot is cut after
    about 1500 nodes, so an input appended at the end of a long page would get no ref), always the TOP document's body
@@ -1701,10 +1710,12 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    `family-name` or `name`, or another password field (`new-password` alone does not count: some login forms set it to
    keep autofill away); and since v1.4 (SR-A L6) when the group of the password field it would fill passes the
    sign-up rule of "Sign-up mode" below on **positive evidence**: its submit control reads as a sign-up and no
-   control as a log-in, or, unless every submit control reads as a log-in, a `new-password` field, a heading or the
-   page's path that reads as a sign-up (a one-field registration form: an e-mail and one new password). A
-   new/repeat pair alone is no such evidence, and a login form that sets `new-password` beside a log-in button still
-   fills. An unknown login sent in round 1 can bring a sign-up form up for round 2. The same check runs
+   control as a log-in, or, unless every submit control reads as a log-in, a heading or the page's path that reads as
+   a sign-up, or a `new-password` field without a log-in sign (v1.4, EF1: no heading that reads as a log-in,
+   `triggerText`, and no shown link or control of the group that reads as a forgotten password, `forgotPassword`:
+   forgot password, nie pamiętasz hasła, забыли пароль…) (a one-field registration form: an e-mail and one new
+   password). A new/repeat pair alone is no such evidence, and a login form that sets `new-password` beside a log-in
+   button, a log-in heading or a forgotten-password link still fills. An unknown login sent in round 1 can bring a sign-up form up for round 2. The same check runs
    again in the handler before any field is filled (slot `no_submit`, detail `signup`). Otherwise it returns **the
    round's type**:
    `armed_password` when a password field it can fill (visible, enabled, not read-only) is shown at that moment (a
@@ -1795,7 +1806,15 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    marked input with `aria-invalid="true"`), `kept` (a marked input is still in a document, visible or not), `rs` (the
    top document's `readyState` is `complete`), `mv` (the top page moved since the submission: the property step 6
    stored is missing, a new document, or differs from `location.href`, a navigation or an SPA route change; false
-   without a mark). After every round, with `afterPassword` = the round's type from the arm answer (step 4): the watch
+   without a mark), `cap` (v1.4: a challenge shows, the site wants a person before it goes on: a visible frame, at
+   least 40 by 20 pixels and not parked above or left of the page, whose address is a challenge provider's,
+   reCAPTCHA's `/recaptcha/` on `www.google.com`, `www.recaptcha.net` or `recaptcha.google.com` but its invisible
+   anchor (`size=invisible`, the badge), `challenges.cloudflare.com`, `hcaptcha.com`, `arkoselabs.com`,
+   `funcaptcha.com`, nothing inside `.grecaptcha-badge`; or a challenge's hidden response field, whose name or id
+   reads `captcha`, `turnstile` or is `fc-token`, in a visible parent of that size that holds no text and no visible
+   control, the box of a frame the provider draws in a closed shadow root; or a visible `aria-busy="true"` element
+   holding such a frame or field, shown or not: "verifying your request"; page structure only). After every round,
+   with `afterPassword` = the round's type from the arm answer (step 4): the watch
    starts 1 s after the round and probes every 500 ms for at most 15 s, cut 3 s before the fill's deadline (so the
    clear, the hand-over and the report still fit). A failed probe gives no reading; a reading with `rs` false is kept
    but never decides early. It decides **early** once two readings in a row agree on everything but `rs` and the last
@@ -1817,11 +1836,14 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
 
    Otherwise it decides **at the end** by the last reading, settled or not: no reading at all → `timeout`, detail
    `watch`; after a login-only round `!o` → `wrong_site`/`next_step_origin`, `pw` → round 2, `otp` → `needs_code`,
-   `err` → `login_rejected`/`login_error`, `lg` (the login field stayed) → `login_rejected`/`login_stays`, else (the
+   `err` → `login_rejected`/`login_error`, `cap` (v1.4: a challenge, often the login step again on a new page whose
+   field `vaultd` never marked; it may pass by itself, so it never decides early) → `login_rejected`/`captcha`, `lg`
+   (the login field stayed) → `login_rejected`/`login_stays`, else (the
    login field is gone and nothing is asked: an e-mail link, a confirmation in an app) → `login_sent`; after a password
    round `!o` → `done`/`left_origin`, `otp` → `needs_code`, `err` → `rejected`/`password_error`, `pw` or `lg` →
    `rejected`, else (nothing asked) `done` when the last reading has `rs` or `mv`, and otherwise `timeout`, detail
-   `watch` (the page never settled and never moved: the watch could not tell, and the tab is closed). **`done` only
+   `watch` (the page never settled and never moved: the watch could not tell, and the tab is closed); a password round
+   does not read `cap`. **`done` only
    when a password went out**; a login-only round never ends `done`. At most two rounds, one attempt, no retries: no
    round ever follows a password round, and a third step ends `no_login_form`, detail `rounds`. The whole fill has 45 s (`MaxFill`):
    when the deadline passes, `done`, `needs_code` and `login_sent` stand and every other outcome becomes `timeout`,
@@ -1903,7 +1925,9 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
      group is the sign-up form; none: the first group's refusal; several: `many_forms`; no password field at all:
      `no_password` (an e-mail-first step: the agent sends it itself and calls `vault_signup` on the password step).
    - *Refused* (`no_signup_form` with the detail): 3 or more password fields (`many_passwords`); a `current-password`
-     field, by its autocomplete or its words (`currentPassword`: current, old, obecne, текущий…; `current_password`);
+     field, by its autocomplete or its words (`currentPassword`: current, old, obecne, текущий…; `current_password`;
+     v1.4: of a field marked `new-password` only the words a person reads, its labels, `aria-label` and placeholder,
+     never its id or name, which a site may set to `current-password` on its sign-up form);
      a password field that already holds a value (`password_filled`); change-password words on a heading or the
      submit control (`changePassword`: change, reset, zmień, сменить… a password; `change_password`); a form whose
      action leaves the allowed origins (`form_action`). The method is checked only when the browser sends (step 6's
@@ -1913,7 +1937,9 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
      a submit control reading as a sign-up (`signup`: sign up, register, create account, zarejestruj, załóż konto,
      зарегистрироваться, створити акаунт…) passes when no control of the group reads as a log-in; else a password
      field marked `new-password`, a heading of the group (else the nearest one before it) reading as a sign-up, or
-     the top page's path and hash reading as one (`signupPath`: register, signup, rejestracja, account/create…) pass;
+     the top page's path and hash reading as one (`signupPath`: register, signup, rejestracja, account/create…) pass
+     (for a login's check of the form, step 4, `new-password` only without a log-in sign: a heading that reads as a
+     log-in, or a link or control of the group that reads as a forgotten password, v1.4);
      else `login_form` when a control reads as a log-in, `no_evidence` otherwise.
    - The group's first password field must be writable (else `no_fields`). The answer is an object
      `{"a":"armed_signup","d":""}`, or `{"a":<refusal>,"d":<detail>}` (`wrong_site`, `tampered`, `no_signup_form`).
@@ -1943,12 +1969,14 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    |---|---|
    | `!o` | `signed_up`, `left_origin` |
    | `err` (a field the fill touched is marked invalid: "e-mail taken") | `signup_unclear`, `field_error` |
-   | `pw` and not `kept` (a new page asks for a password: the form again, or the site's login page) | `signup_unclear`, `asked_again` |
-   | `pw` and `kept` | keep watching; at the end `signup_unclear`, `form_stays` |
+   | `pw` and not `kept` (a new page asks for a password: the form again, or the site's login page) | `signup_unclear`, `asked_again` (`captcha` with `cap`) |
+   | `pw` and `kept` | keep watching; at the end `signup_unclear`, `form_stays` (`captcha` with `cap`) |
    | `otp` | `signed_up`, `code` |
+   | `cap` (v1.4: the form is gone and a challenge shows, "verifying your request") | keep watching (it may pass by itself); at the end `signup_unclear`, `captcha` |
    | nothing asked | `done`'s rule: early after `mv` or 10 equal readings, at the end with `rs` or `mv`: `signed_up`; else `signup_unclear`, `watch` |
 
-   No reading at all is `signup_unclear`, `watch`.
+   No reading at all is `signup_unclear`, `watch`. A challenge without a code step or another origin never ends
+   `signed_up`: the site did not take the sign-up yet (the record stays, as unconfirmed).
 6. **After every outcome**, once the drop file was uploaded or `arm.js` armed the tab: `clear.js` in the agent's tab
    (once more when it fails). The tab stays the agent's and nothing is handed over (`Tab` is empty), except: when the
    clear failed twice, or when its URL carries the password (step 9's check; the outcome becomes
@@ -1992,16 +2020,16 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `needs_code` | sent; the site asks for a one-time code (after a password, or after a login-only step); the report carries `tab` like `done` | maybe | handed over | `needs_code` |
 | `login_sent` | a login-only step was sent and the site moved on without asking for a password or a code (an e-mail link, an app confirmation); the report carries `tab` like `done` (v1.1.1) | no | handed over | `login_sent` |
 | `rejected` | the password was sent and the site still asks for it, or marked it invalid (every filled field is emptied after every outcome, §9.6 step 9); detail `password_error` (an error mark), `asked_again` (a new page asks again), or none (still asked at the end of the watch) | yes | closed | `rejected` |
-| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1) | no | closed | `login_rejected` |
+| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`) (v1.1.1), or a challenge shows (`captcha`, v1.4: a person must solve it; never `login_sent`) | no | closed | `login_rejected` |
 | `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), the submit control stayed disabled (`button_disabled`), the click hit a show-password toggle (`wrong_control`), or the browser found the form invalid (`form_invalid`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
 | `no_login_form` | no usable fields (`no_fields`; `no_textbox`, no text box in Paseo's snapshot, is sent only by a `vaultd` before v1.1.5), or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed); the login opener (§9.6 step 2, v1.1.4) found no login control (`no_trigger`), several (`many_triggers`), or clicked one and no login field showed within 6 s (`trigger_no_form`) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
-| `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: its agent endpoint turned off or moved), found no owner socket or one that failed its checks (`paseo_socket`, §9.6), could not open `vaultd`'s tab (`new_tab`), or the page's builtins are not native (`page_builtins`) | no | closed | `failed` |
+| `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: its agent endpoint turned off or moved), found no owner socket or one that failed its checks (`paseo_socket`, §9.6), could not open `vaultd`'s tab (`new_tab`), or a page builtin that no pristine one can stand in for is not native (`page_builtins`, §9.6 step 4) | no | closed | `failed` |
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved); for a sign-up only before anything was filled (`drop_unread`, `deadline`), never after the upload | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (detail `mode`: a mode the backend does not know, a sign-up's context without the phone's mint mark or a marked envelope for a login, or a mode other than the key's; `target`: a target other than the key's, §9.5) | no | closed | `failed` |
 | `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
-| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error`, `asked_again`, `form_stays`, `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
+| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error`, `asked_again`, `form_stays`, `captcha` (v1.4: a challenge shows, never `signed_up`), `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
 | `no_signup_form` | v1.4: no sign-up form the fill may take (`no_password`, `many_passwords`, `current_password`, `password_filled`, `change_password`, `form_action`, `login_form`, `no_evidence`, `many_forms`, `no_fields`, `no_submit`, `form_method`, `page_error`) | no | the agent's, stays | the record is deleted |
 | `login_mismatch` | v1.4: the sign-up form's login field holds another login than the request's | no | the agent's, stays | the record is deleted |
 | `password_rules` | v1.4: the password does not fit a password field's `minlength`, `maxlength` or `pattern` (`min_length`, `max_length`, `pattern`); nothing was filled | no | the agent's, stays | the record is deleted |

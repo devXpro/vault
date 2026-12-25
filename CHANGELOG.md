@@ -38,6 +38,16 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   the agent's tab (`envelope_invalid`, detail `mode` or `target`). A login refuses a form the sign-up rule takes on
   positive evidence (a one-field registration form), and the paste's clipboard data goes through the checked
   builtins.
+- **The fill engine after the bench's first live wave** (EF1): a page builtin the site replaced (a tracking script's
+  wrapper of the value setter, a hook hidden by a replaced `toString`, a `Proxy` that prints native code) is taken
+  from the pristine realm, the value path's too, instead of refusing the fill (`page_builtins` stays where no
+  pristine builtin can stand in: no trusted realm, the page's own promises); the pristine realm is built and marked
+  without the page's `setAttribute` (a script-address rewriter refused whole shops); a `new-password` field is a
+  current-password one only by its label, never its id or name; a login form whose `new-password` sits beside a
+  log-in heading or a forgotten-password link is filled as a login; a challenge after a send (a captcha's frame or
+  widget, a "verifying your request" interstitial) makes a sign-up `signup_unclear` and a login step
+  `login_rejected`, detail `captcha`, never `signed_up` or `login_sent`; the login's page wait takes a failed snapshot
+  again within its 10 s.
 
 ## [1.3.1] - 2026-12-24
 

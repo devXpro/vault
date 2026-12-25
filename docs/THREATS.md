@@ -115,37 +115,63 @@ read files in its workspace.
   event constructors and the event getters it reads, `click`, `focus`, `blur`, `setTimeout`, `Promise` and its `then`,
   the attribute methods, the form getters, `URL` and its `origin` getter, `checkValidity`, `requestSubmit`,
   `Reflect.apply`, `Object.getOwnPropertyDescriptor`, and `DataTransfer` with its `setData` (the paste's clipboard
-  data: a value goes in there; when either is not native the paste event is left out, never sent through a
-  replacement). It refuses (`backend_unavailable`, detail `page_builtins`) when
-  one of them is not native code, and when `Promise.prototype.constructor` or `then` is not a native data property
-  (an `await` reads them: a getter there would see the decrypted text). It calls them only through the
+  data: a value goes in there). It calls them only through the
   `Reflect.apply` it took, so a replacement made **after** the arm (`Function.prototype.call`, a prototype's method or
   setter, a global) is never called with a value. `clear.js`, which runs after the fill, calls the value getter and
   setter through `.call`: a replaced `Function.prototype.call` there receives the field and the empty string, never a
-  value as an argument, and a script that can replace it can read the field directly anyway (the residual below); the
-  promise check runs again right before the key and the
-  plain text pass through an `await` (the slot then says `error`, detail `page_builtins`). The origin checks are plain
-  loops, not page methods, and the check itself uses no page method it has not checked. **The judge (v1.1.8).** A
+  value as an argument, and a script that can replace it can read the field directly anyway (the residual below). The
+  origin checks are plain loops, not page methods, and the check itself uses no page method it has not checked.
+  **The judge (v1.1.8).** A
   page's own `Function.prototype.toString` is no judge: error-monitoring SDKs replace it so that their wrappers (of
   `addEventListener`, `removeEventListener`, `setTimeout`) print the originals' native text, which hid them from the
   check, and the same trick would hide a hook on the value path. The page function therefore creates a hidden
   `about:blank` iframe in the form document, in the same task (no page script runs in between), and judges every
   builtin with that fresh realm's `toString`. It trusts the frame only when the page's `createElement`,
-  `appendChild`, `setAttribute` and `contentWindow` getter are native by that judge, the frame's window is the form
-  window's child at an index (a script cannot redefine a `WindowProxy` index), its `frameElement` is the element just
-  made and its document an empty `about:blank`; otherwise the page's `toString` judges, exactly as before v1.1.8. A
-  builtin on the value path (the key, the drop file's bytes and text, the values, the awaits: `Reflect.apply`, the
-  descriptor and prototype lookups, `crypto.subtle`, `JSON.parse`, `TextDecoder`, `atob`, `charCodeAt`, `Uint8Array`,
-  `InputEvent`, `Promise`/`then`, `dispatchEvent`, the value setter and getter) is still refused when it is not native:
-  a page hooking it is refused, not worked around. Any other builtin (listeners, timers, the events that carry no
-  value, clicks, attributes, form getters, `URL`) that is not native, or whose text differs from the pristine one, is
-  taken from the pristine realm, so such a wrapper never sees a call of the fill. A page that knows this code can
-  still fake the frame (hook the creating builtins so they print native text, or plant a tampered child at an index)
-  as it could replace `toString` before: the speed bump below is unchanged against it. What is and is not possible
+  `appendChild`, `contentWindow` getter, `Reflect.apply` and `Object.getOwnPropertyDescriptor` (the frame is made and
+  read through them) are native by that judge and print the same text as the frame's own (v1.4: a `Proxy` or a bound
+  function prints native code without the function's name), the frame's window is the form window's child at an index
+  (a script cannot redefine a `WindowProxy` index), its `frameElement` is the element just made and its document an
+  empty `about:blank`; otherwise the page's `toString` judges, exactly as before v1.1.8. It marks the frame with the
+  frame's own `setAttribute` (v1.4: with the page's, which is on no value path, a shop's script-address rewriter kept
+  the realm from being built and had the whole page refused, the bench's F7).
+  **The pristine builtins (v1.4).** Every builtin the page replaced (not native by the judge, or printing another
+  text than its pristine counterpart: a wrapper, a `Proxy`, a bound function) is taken from the pristine realm and
+  called on the page's objects (the browser's methods and accessors check their receiver's interface, not its realm),
+  **the value path's too**: `Reflect.apply` and the descriptor and prototype lookups, `crypto.subtle`, `JSON.parse`,
+  `TextDecoder`, `atob`, `charCodeAt`, `Uint8Array`, `InputEvent`, `dispatchEvent`, the value setter and getter, the
+  paste's `DataTransfer` and `setData`, and in sign-up mode `RegExp` and `exec`. No wrapper of the page is called by the
+  fill, with a value or without. Until v1.4 a value-path builtin that was not native refused the fill
+  (`backend_unavailable`, detail `page_builtins`): a site's own tracking script that wraps the value setter once its
+  cookie banner is accepted made every fill on that site impossible (the bench's F1), while a `Proxy` around a
+  value-path builtin passed as native and was called with the value. The refusal stays where no pristine builtin can
+  stand in: without a trusted pristine realm (a replaced value-path builtin refuses, judged by the page's `toString`
+  as before v1.1.8), and for `Promise` with `then` and `constructor` as native data properties of the page's
+  promises (an `await` runs on the page's own promises and reads them: a getter there would see the decrypted text;
+  the check runs again right before the key and the plain text pass through an `await`, and the slot then says
+  `error`, detail `page_builtins`) and `HTMLButtonElement` (an `instanceof` test). The optional ones (`DataTransfer`,
+  `setData`, `ClipboardEvent`, `getRandomValues`) never refuse: without a realm to take them from, a replaced one is
+  left out (no paste event, a fixed pause). **Why bypassing is as safe as refusing.** Neither hands the hook a value;
+  what a page can read anyway is the same in both: the paste the fill imitates carries the value in its events
+  (`paste`, `beforeinput`, `input`) and the field holds it until it is emptied, so a listener or a poll sees it on any
+  page, hook or not (in `vaultd`'s tab that is the site's own code, which receives the password anyway; in the agent's
+  tab, 4.20's residual). What the refusal added was a tripwire: a page that hooked a builtin **and** listened was
+  refused whole; now its hook is bypassed and its listener hears the paste, as on a page that only listens. **What it
+  does not see.** An `await` of the key or of the decrypted bytes looks up `then` on their prototypes (a promise
+  resolves a thenable), so a getter on `Object.prototype.then`, set before the arm or by an agent in `vaultd`'s tab
+  between the arm and the decryption, is handed the key object (which decrypts the drop file a `change` listener can
+  read) and the decrypted bytes: the values a moment before they reach the fields, and in the rounds the page
+  function refuses after the decryption (a page that turned into a sign-up form, `login_mismatch`, `password_rules`)
+  values that are never filled. Not a replaced builtin and not a new class: a script in the tab at that moment reads
+  the fields as well (the timing note below). A page that knows this code can still fake the frame (hook the creating
+  builtins, plant a tampered child at an index, or tamper with the new realm from a capturing `load` listener:
+  Chromium fires an inserted frame's `load` synchronously, before the page function reads the realm) as it could
+  replace `toString` before; a faked realm now lends its own builtins to the fill where before it only lied about
+  the page's, the same capability. What is and is not possible
   in the main world: a script that ran in the page before can replace anything there, including
   `Function.prototype.toString` that the check relies on, so the check is **a speed bump against a page that knows
-  this code**, not a barrier: it stops naive hooks (SR4 M4: a wrapped `TextDecoder.prototype.decode`, a
-  `Promise.prototype.constructor` getter, an always-true `Array.prototype.includes`, all covered by `pagetest`). In
+  this code**, not a barrier: it stops naive hooks (SR4 M4: a wrapped `TextDecoder.prototype.decode` and the value
+  setter, bypassed since v1.4; a `Promise.prototype.constructor` getter and an always-true `Array.prototype.includes`,
+  refused; all covered by `pagetest`). In
   `vaultd`'s own tab the scripts that ran before are the site's own (and whatever the site loads from its storage);
   the site receives the password anyway. An isolated world (a browser extension, or Playwright's utility world) is the
   structural answer; Paseo's tools offer only the main world, so it waits for the stage-4 server browser.
@@ -760,13 +786,15 @@ and fires the paste and input events a real paste fires, and any of these sees t
 "THREATS 4.20" shows the listener case). A page-injected agent (4.1) or a program of the user's driving that agent's
 tab (4.19) can arrange it. What still holds:
 
-- **The value-path builtins check** (4.2 "Page builtins") is unchanged: a hook on a builtin the key, the drop file or
-  the value passes through (`crypto.subtle`, `JSON.parse`, `TextDecoder`, the value setter and getter, `Promise`,
-  `dispatchEvent`…, and in sign-up mode `RegExp` and `RegExp.prototype.exec`, which the pattern check runs the value
-  through) is refused (`backend_unavailable`, `page_builtins`), judged by a fresh `about:blank` realm's `toString`,
-  at the arm and again before the values pass an `await`. The pre-check runs the same check before the phone rings.
-  As in 4.2 it is a speed bump against a page that knows this code, not a barrier; and it says nothing about
-  listeners, which are not builtins.
+- **The value-path builtins** (4.2 "Page builtins"): a hook on a builtin the key, the drop file or the value passes
+  through (`crypto.subtle`, `JSON.parse`, `TextDecoder`, the value setter and getter, `dispatchEvent`…, and in sign-up
+  mode `RegExp` and `RegExp.prototype.exec`, which the pattern check runs the value through), judged by a fresh
+  `about:blank` realm's `toString`, is never called: since v1.4 (EF1) the pristine realm's builtin serves in its
+  place; without a trusted pristine realm, and for the page's own `Promise` (the awaits), it is refused
+  (`backend_unavailable`, `page_builtins`), at the arm and again before the values pass an `await`. The pre-check runs
+  the same check before the phone rings. As in 4.2 it is a speed bump against a page that knows this code, not a
+  barrier; it says nothing about listeners, which are not builtins, and since v1.4 it no longer refuses a page that
+  hooked a builtin and also listens (4.2: the hook is bypassed, the listener hears the paste as on any page).
 - The login and the password never travel in a tool argument: the drop file and its key in the function text, as for
   logins; the pre-check carries a 32-bit hash of the login, not the login.
 - **The form is sent at once**, in the same task as the fill (after the short pause of a person's paste), and every
@@ -781,23 +809,31 @@ tab (4.19) can arrange it. What still holds:
   form stays mounted with its state. A single-page app's form state, a request or mutation cache, or a kept request
   body can hold the new password well after the watch, readable with one `browser_evaluate`: longer than the second
   or the 15 s above.
-- The sign-up mode fills only a sign-up form (the sign-up rule): never a form with a `current-password` field, three
-  or more password fields, a password field already filled, a form posting to another origin, or one whose submit
-  controls all read as a log-in; never the login field when it holds another login (`login_mismatch`).
+- The sign-up mode fills only a sign-up form (the sign-up rule): never a form with a `current-password` field (by
+  its autocomplete or its words; a field the page marks `new-password` only by the words a person reads, never its
+  id or name: the bench's F5), three or more password fields, a password field already filled, a form posting to
+  another origin, or one whose submit controls all read as a log-in; never the login field when it holds another
+  login (`login_mismatch`).
 
 Accepted: the password is a fresh, random one of a **new** account, made by the phone for this sign-up only; it opens
 nothing else, and the person approved the sign-up on the phone. If in doubt, change it through Vault (the phone makes
 a new one). A login (mode absent) still fills only in `vaultd`'s own tab (4.2), and a stored login never reaches the
 agent's tab (4.4, SR-A M1). A login refuses a form the sign-up rule takes on positive evidence (a sign-up button and no
-log-in control, or, unless every submit control reads as a log-in, `new-password`, a sign-up heading or path) and a
-`new-password` field beside a name or another password field; a sign-up never fills a login form. Residual (SR-A
-L6): a registration form with none of that evidence (no `new-password`, a neutral heading, button and path) looks
-like a login form and is filled as one when a login lands on it; it is on the record's own origin, so nothing leaves
-the site.
+log-in control, or, unless every submit control reads as a log-in, a sign-up heading or path, or `new-password` with
+neither a heading that reads as a log-in nor a forgotten-password link or control in the form: some login forms set
+`new-password` to keep the browser's autofill away, FX-V's risk, EF1) and a `new-password` field beside a name or
+another password field; a sign-up never fills a login form. Residual (SR-A L6): a registration form with none of that
+evidence (no `new-password`, a neutral heading, button and path), or whose only evidence is `new-password` beside a
+log-in heading or a forgotten-password link, looks like a login form and is filled as one when a login lands on it;
+it is on the record's own origin, so nothing leaves the site. The reverse stays refused: a login form whose only
+mark is `new-password`, with a neutral heading and button and no forgotten-password link, has the shape of a
+one-field registration form and is refused (`no_login_form`, `signup`), nothing filled.
 
-Two smaller residuals: the outcome is judged from outside (password fields gone: `signed_up`; still there:
-`signup_unclear`), so a site that shows its login page right after a successful sign-up reads as `signup_unclear`
-(the record is kept either way); and once the values reached the page a sign-up never ends with a "nothing sent"
+Two smaller residuals: the outcome is judged from outside (password fields gone: `signed_up`; still there, or a
+challenge on the page: `signup_unclear`), so a site that shows its login page right after a successful sign-up reads
+as `signup_unclear` (the record is kept either way), and a challenge the probe does not know (a site's own picture
+puzzle, a provider's frame on an address it does not list) can leave a sign-up that waits for it reading as
+`signed_up`; and once the values reached the page a sign-up never ends with a "nothing sent"
 outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
 record (`signup_unclear`) rather than lose a password the site may hold.
 

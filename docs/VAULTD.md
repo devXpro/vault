@@ -246,12 +246,22 @@ backstops, the pre-check (its two calls, the login's hash instead of the login, 
 `make pagetest` runs `arm.js` in sign-up mode on fake sign-up pages (one page with a repeat and terms, e-mail first,
 password only, a formless React-style form, a frame, a login form beside a sign-up form, password changes, `maxlength`,
 `minlength` and `pattern`, an error after sending, a login form in sign-up mode and a sign-up form in login mode, value
-hooks), plus a control test that shows the residual of THREATS 4.20.
+hooks), plus a control test that shows the residual of THREATS 4.20. The fill bench's first live wave (the tests named
+`EF1`) added a page per finding, each with the real site's pattern and none of its code: a `new-password` field whose id
+reads `current-password`; a wrapped `setAttribute` with a `toString` that prints it as native (the pristine realm
+still stands); a tracking script's wrapper of the value setter, a function and a `Proxy`, and decode and `RegExp`
+hooks in a sign-up (the pristine builtins serve, the hooks see nothing, the site gets the values); a login form with
+`new-password` and a neutral button beside a log-in heading or a forgotten-password link (filled) or without (refused);
+and the challenges `probe.js` reads (`cap`: a checkbox frame, a widget in a closed shadow root, "verifying your
+request", never an invisible badge, a hidden pop-up or a token field), with a sign-up answered by a challenge
+interstitial, one answered by its form again behind a checkbox, and an e-mail step answered by itself behind a
+challenge. The challenges' frames are answered by the test's own route, never the network.
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
 after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot
-parser, the word lists and the login hash's vectors; the Paseo backend's tests above run the engine over the Paseo
-driver.
+parser, the word lists and the login hash's vectors, and the page wait that takes a failed snapshot again
+(`TestWaitPageRetriesSnapshot`); the Paseo backend's tests above run the engine over the Paseo driver (the watch's
+tables include the challenge rows).
 `calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's
 `Retry-After` holds the calls (before the fix the same login got four 429s while vault repeated the envelope), and
 three logins one right after the other with the default limits (each within 3 s of the approval, each key within
