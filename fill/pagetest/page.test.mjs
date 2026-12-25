@@ -695,6 +695,47 @@ const pages = {
       ${u.searchParams.has('aria') ? "n.setAttribute('aria-invalid', 'true');" : "n.classList.add('is-invalid');"}
       n.insertAdjacentHTML('afterend', '<div class="invalid-feedback">Username is not available</div>'); });
     </script>`),
+  // EF3 F18: a PWA shop's sign-up (a React-style view, made up after React's documented value tracking, no React
+  // here): each text field's own "value" property records the last value the view wrote (as React's tracker does), and
+  // an input or change event commits the field into the view's state only when the field's value differs from it; the
+  // view writes its state back into the fields, feeds a strength meter from it, and on submit (the form is novalidate)
+  // checks its state, not the fields: required fields, the repeat, the terms box; then posts the state with fetch and
+  // shows "check your e-mail". A refusal is kept in sessionStorage "refused"; window.__state is the state.
+  '/su/pwa': () => page(`<div id="app"><h4>Enter your details to register</h4><form id="f" novalidate>
+    <input id="firstname" name="firstname" placeholder="Your first name" autocomplete="given-name">
+    <input id="lastname" name="lastname" placeholder="Your last name" autocomplete="family-name">
+    <input id="email" name="email" type="email" placeholder="E-mail address" autocomplete="email">
+    <input id="userPassword" name="password" type="password" placeholder="Enter password" autocomplete="new-password">
+    <div class="strength"><span id="meter">No password</span></div>
+    <input id="confirm_password" name="confirm_password" type="password" placeholder="Repeat password"
+    autocomplete="new-password"><label><input type="checkbox" name="accept_terms"> I accept the terms</label>
+    <button type="submit">Create account</button></form></div><script>
+    const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    const state = {}; window.__state = state;
+    const fields = Array.from(document.querySelectorAll('#f input:not([type=checkbox])'));
+    const render = () => {
+      fields.forEach((el) => { if (el.value !== state[el.name]) el.value = state[el.name]; });
+      document.getElementById('meter').textContent = state.password ? 'Strong' : 'No password'; };
+    fields.forEach((el) => {
+      let tracked = '';
+      state[el.name] = '';
+      Object.defineProperty(el, 'value', { configurable: true, get() { return proto.get.call(this); },
+        set(v) { tracked = String(v); proto.set.call(this, v); } });
+      const commit = () => { const cur = proto.get.call(el); if (cur === tracked) return; tracked = cur;
+        state[el.name] = cur; render(); };
+      el.addEventListener('input', commit);
+      el.addEventListener('change', commit); });
+    const terms = document.querySelector('[name=accept_terms]');
+    state.accept_terms = false;
+    terms.addEventListener('change', () => { state.accept_terms = terms.checked; });
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      const bad = ['firstname', 'lastname', 'email', 'password', 'confirm_password'].filter((n) => !state[n]);
+      if (state.password !== state.confirm_password) bad.push('repeat');
+      if (!state.accept_terms) bad.push('accept_terms');
+      if (bad.length) { sessionStorage.setItem('refused', bad.join(',')); return; }
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(state) });
+      document.getElementById('app').innerHTML = '<p>Check your e-mail to activate your account.</p>'; });
+    render();</script>`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -3372,4 +3413,31 @@ test('EF3 F17: a sign-up answered "username is not available" (Bootstrap\'s is-i
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the form`);
     await own.close();
   }
+});
+
+test('EF3 F18: a PWA sign-up whose view tracks each field\'s value as React does and checks its own state on submit: the fill\'s value reaches the state (the meter moves), the view takes the form and posts it; control: a value written through the field\'s own setter never reaches the state', async () => {
+  const ctl = await tab('/su/pwa');
+  await ctl.evaluate(() => { const p = document.getElementById('userPassword');
+    p.value = 'Naive-0001'; p.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.deepEqual(await ctl.evaluate(() => [window.__state.password, document.getElementById('meter').textContent]),
+    ['', 'No password'], 'the test must see the tracker swallow a write through the field\'s own setter');
+  await ctl.close();
+
+  const own = await tab('/su/pwa');
+  await own.fill('#firstname', 'Bella');
+  await own.fill('#lastname', 'Example');
+  await own.check('input[name=accept_terms]');
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES });
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await signupRound(own, { mark });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await own.waitForSelector('text=Check your e-mail');
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('refused')), null, 'the view took every field');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password'), f.get('confirm_password'), f.get('accept_terms')],
+    [LOGIN, NEW_PW, NEW_PW, 'true']);
+  assert.deepEqual(await probeSignup(own, mark), SU3, 'the form gone: signed_up');
+  await own.close();
 });
