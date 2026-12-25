@@ -175,7 +175,8 @@ form in a cross-origin frame is still out of reach: `no_login_form`.
 (no tab of `vaultd`'s, no login opener, no hand-over): `arm.js` in sign-up mode puts the login into the form's login
 field when it is empty and the password into the new-password field and its repeat, after checking it against their
 `minlength`, `maxlength` and `pattern`, and sends the form at once; the watch then says `signed_up` (the password
-fields are gone) or `signup_unclear` (still there, or it could not tell); the tab is emptied and stays the agent's.
+fields are gone, or the site shows the new account's page, EF3) or `signup_unclear` (still there, or it could not
+tell); the tab is emptied and stays the agent's.
 Refusals: `no_signup_form` (no sign-up form: a `current-password` field, three password fields, a filled password
 field, a login form…), `login_mismatch`, `password_rules`. Before the key of a sign-up request is published, the
 backend's `Precheck` (at most 5 s, no value in the page; at most two at once) runs the same rule on the agent's tab
@@ -276,13 +277,26 @@ sign-up (a `current-password` field named `new-account-password`, "Sign Up" belo
 filled and sent by that control, never "Log In" or the toggle, its login page still refused; and a login form beside
 an e-mail-only registration form (`no_password`) or a newsletter form (`current_password`). The same pages' old and new
 page functions were also run in Camoufox (the browser module's engine, main-world evaluation), outside the repo.
+The site campaign (`EF3`) adds: a sign-up the site answers with the new account's page (`ac`: a password change form
+beside a log-out link, shown or as a path in a closed menu), without a log-out control or with the sign-up form again
+(no `ac`); a sign-up whose page patches the form back to its own markup (the fill's marks dropped) and sends it 3 s
+later, where the waiting document reads the password field neither kept nor moved, then the code step; a framework
+login whose type=button "Log In" sits beside a show-password button outside the field's wrapper (clicked, never the
+toggle, no submission event, the URL clean), beside a real GET form (still `form_method`, nothing sent); solved
+challenges (a token in the response field: no `cap`) and a sign-up answered "username is not available" by Bootstrap's
+`is-invalid` or `aria-invalid` beside a solved and an unsolved challenge (`fe`); and a PWA sign-up whose view tracks
+each field's value as React does and checks its own state on submit (the fill's values reach the state, the form goes
+out), with a control that a write through the field's own setter does not.
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
 after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot
 parser, the word lists and the login hash's vectors, the page wait that takes a failed snapshot again
 (`TestWaitPageRetriesSnapshot`), and every probe reading of a sign-up's watch ending `signed_up`, `signup_unclear` or
-a further reading, never `signed_up` beside a challenge on the site's origin without a code (`TestSignupWatchOutcomes`); the Paseo backend's tests above run the engine over the Paseo driver (the watch's
-tables include the challenge rows).
+a further reading, never `signed_up` beside a challenge on the site's origin without a code, never decided early on
+the same document while it shows a password field (but a field of the fill's marked invalid, the site's login form or
+the account page), `field_error` for a field of the agent's part marked invalid, `signed_up`/`account` for the
+account page (`TestSignupWatchOutcomes`); the Paseo backend's tests above run the engine over the Paseo driver (the
+watch's tables include the challenge rows).
 `calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's
 `Retry-After` holds the calls (before the fix the same login got four 429s while vault repeated the envelope), and
 three logins one right after the other with the default limits (each within 3 s of the approval, each key within

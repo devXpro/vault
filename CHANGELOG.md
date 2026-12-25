@@ -71,6 +71,17 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   that asks for no password is `no_signup_form`, detail `no_password` (the site makes the password); a login step the
   site answers with the same step on a new page, its login field marked invalid ("couldn't find that username"), is
   `login_rejected`, detail `login_error`, no longer `login_sent`.
+- **The fill engine after the bench's site campaign** (EF3): a sign-up the site answers with the new account's page (a
+  password change form beside a log-out control) is `signed_up`, detail `account`, no longer `asked_again`; while the
+  same document still shows a password field the sign-up's watch waits for the next page or its end (a page that
+  re-renders its form before it sends it, read in the browser module's waiting document, ended `asked_again` 2.5 s
+  after the send while the site went on to its code step); a field of the agent's part marked invalid beside the form
+  ("username is not available", also Bootstrap's class `is-invalid`, which now marks a field invalid for every
+  reading) is `signup_unclear`, detail `field_error`, also beside a challenge; a challenge whose response field holds
+  the provider's token (solved) is no challenge any more; a login form whose only send control is a `type=button`
+  "Log in" beside a show-password button (outside the field's wrapper) clicks "Log in" instead of submitting the form
+  by GET (`no_login_form`/`form_method`, nothing sent): a button labelled show, hide, back or cancel is never the form's
+  only control.
 
 ## [1.3.1] - 2026-12-24
 

@@ -868,9 +868,16 @@ e-mail, then log in") or refused it ("that e-mail is registered, log in"), so it
 until a login with one of them reads `done`; the cost is a record that stays unconfirmed after a sign-up that worked. A
 step after the password step is told by its words (a sign-up heading or control beside a username or a select): a
 welcome page that reads as a sign-up and asks for a name reads `signup_unclear` (`next_step`, the record kept), one
-whose further step reads as nothing stays `signed_up`. A challenge the probe does not know (a site's own picture
-puzzle, a provider's frame on an address it does not list) can leave a sign-up that waits for it reading as
-`signed_up`. And once the values reached the page a sign-up never ends with a "nothing sent"
+whose further step reads as nothing stays `signed_up`. The new account's page (v1.4, EF3: a password change form
+beside a log-out control) reads `signed_up`, detail `account`: it is told by the page, not by the session behind it,
+so a site that answers a sign-up it refused with the account page of a session that was already logged in on that
+browser (another account) would read `signed_up` and replace the unconfirmed records of the same site and login; an
+agent's tab on a sign-up page rarely holds such a session (a site shows its sign-up form to a person who is logged
+out), and the probe wants both the change form and the log-out control. A challenge whose response field holds a
+token counts as solved (EF3; the probe reads whether the field is empty, never its value): a provider that fills the
+field before the person passed would leave a sign-up that waits for it reading as `signed_up`, as for a challenge the
+probe does not know (a site's own picture puzzle, a provider's frame on an address it does not list). And once the
+values reached the page a sign-up never ends with a "nothing sent"
 outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
 record (`signup_unclear`) rather than lose a password the site may hold.
 
