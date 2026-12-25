@@ -518,6 +518,9 @@
   //   1. in f's form, a shown submit control (one that is not a field's adornment preferred);
   //   2. a form without one: its only shown button (type=button, role=button) that is not a field's adornment (a
   //      reset button does not count);
+  //      a form with no candidate of its own for 1 or 2: the same among the controls its form attribute ties to it from
+  //      outside (EF4, bench F20: a forum's "Log In" type=button beside its form, whose script logs in; requestSubmit
+  //      sent the form natively to an address that only redirects, so the site never took the login);
   //   3. a form with neither: no control (the form is sent with requestSubmit);
   //   4. no form: within the nearest 5 ancestors, the nearest shown submit control; else the nearest ancestor with
   //      exactly one shown button; adornments never count.
@@ -545,12 +548,19 @@
       (b) => ok(b) && !reads(RX.stop, [words(b.textContent), words(b.getAttribute('aria-label'))]) &&
         !reads(RX.signupStop, ctlWords(b));
     if (f.form) {
-      const all = Array.from(f.form.querySelectorAll(SUBMITS));
-      const subs = su ? all.filter(go) : all;
-      const b = pick(subs.filter(ok)) || pick(subs);
+      // 1 and 2 among the form's own controls, else among those tied to it from outside (EF4).
+      const BTNS = 'button:not([type="reset"]), input[type="button"], [role="button"]';
+      const among = (list) => {
+        const subs = su ? list(SUBMITS).filter(go) : list(SUBMITS);
+        return { b: pick(subs.filter(ok)) || pick(subs), btns: list(BTNS).filter((x) => shown(x) && go(x)) };
+      };
+      let c = among((sel) => Array.from(f.form.querySelectorAll(sel)));
+      if (!c.b && c.btns.length === 0) {
+        c = among((sel) => Array.from(doc.querySelectorAll(sel)).filter((x) => x.form === f.form &&
+          !f.form.contains(x)));
+      }
+      const { b, btns } = c;
       if (b) return { form: f.form, button: b, kind: 1 };
-      const btns = Array.from(f.form.querySelectorAll(
-        'button:not([type="reset"]), input[type="button"], [role="button"]')).filter((x) => shown(x) && go(x));
       if (btns.length === 1) return { form: f.form, button: btns[0], kind: 2 };
       if (su && SIGNUP && btns.length === 0 && isPassword(f) && (codeSignup(f) || tokens(f).includes('new-password'))) {
         let n = f.form.parentElement;

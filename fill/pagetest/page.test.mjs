@@ -776,6 +776,44 @@ const pages = {
     <input name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters">
     <button type="button" aria-label="Show password">Show</button><button type="submit">Create account</button>
     </form>`}`),
+  // EF4 F20: a forum's full-page login (after a forum software's markup): the e-mail and the password in a form with no
+  // control of its own (method post, no action), "Log In" a type=button outside it that the form attribute ties to it,
+  // "Sign Up", a social and a passkey button beside. "Log In" posts both with fetch to /forum/session; a wrong password
+  // shows "Incorrect username, email or password" and keeps the form; a right one puts them into the hidden form the
+  // forum keeps for password managers and sends that natively to /forum/enter, which leads to the home page logged in.
+  // The visible form sent natively goes to /forum-login, which only leads to the home page (not logged in). A click on
+  // any other button is kept in sessionStorage "clicks".
+  '/forum-login': () => page(`<h1>Welcome back</h1><form id="login-form" method="post"><div id="credentials">
+    <input id="login-account-name" autocomplete="username webauthn" type="email">
+    <label for="login-account-name">Email / Username</label><a href="" id="email-login-link">Skip the password; email me
+    a login link</a><input id="login-account-password" type="password" autocomplete="current-password" maxlength="200">
+    <label for="login-account-password">Password</label><a href="" id="forgot-password-link">I forgot my password</a>
+    </div></form><div class="cta"><button id="login-button" form="login-form" type="button">Log In</button>
+    <span>Don't have an account?</span><button id="new-account-link" type="button">Sign Up</button></div>
+    <div class="side"><button class="btn-social" type="button" aria-label="Sign in with Google">Google</button>
+    <button class="passkey-login-button" type="button">Log in with a passkey</button></div>
+    <form id="hidden-login-form" method="post" action="/forum/enter" style="display:none"><input name="username"
+    type="text" id="signin_username"><input name="password" type="password" id="signin_password"><input type="submit"
+    id="signin-button"></form><script>
+    const name = document.getElementById('login-account-name');
+    const pw = document.getElementById('login-account-password');
+    document.querySelectorAll('button:not(#login-button)').forEach((b) => b.addEventListener('click', () =>
+      sessionStorage.setItem('clicks', b.id || b.className)));
+    document.getElementById('login-button').addEventListener('click', async () => {
+      const r = await fetch('/forum/session', { method: 'POST',
+        body: new URLSearchParams({ login: name.value, password: pw.value }) });
+      if ((await r.text()) !== 'ok') {
+        if (!document.getElementById('modal-alert')) document.querySelector('h1').insertAdjacentHTML('afterend',
+          '<div id="modal-alert" role="alert">Incorrect username, email or password</div>');
+        return;
+      }
+      document.getElementById('signin_username').value = name.value;
+      document.getElementById('signin_password').value = pw.value;
+      document.getElementById('hidden-login-form').submit(); });</script>`),
+  // The forum's home page: ?user=1 logged in (the user's menu and "Log Out"), else "Sign Up" and "Log In".
+  '/forum/home': (u) => page(`<header>${u.searchParams.has('user') ? '<a href="/u/bella">bella</a> ' +
+    '<a href="/logout">Log Out</a>' : '<button type="button">Sign Up</button><button type="button">Log In</button>'}
+    </header><h1>Latest</h1><p>Topics of the forum.</p>`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -1219,6 +1257,21 @@ const site = http.createServer(async (req, res) => {
     got.site.push(await body(req));
     res.setHeader('Content-Type', 'text/html');
     res.end(page('<p>Check your e-mail: we sent you a link to log in.</p>'));
+    return;
+  }
+  // EF4 F20: the forum's login (see '/forum-login'): its session endpoint, the hidden form's address and the visible
+  // form sent natively (which only leads home). Each is kept in got.site with its name.
+  if (u.pathname === '/forum/session' && req.method === 'POST') {
+    const b = await body(req);
+    got.site.push('session|' + b);
+    res.end(new URLSearchParams(b).get('password') === PASSWORD ? 'ok' : 'no');
+    return;
+  }
+  if ((u.pathname === '/forum/enter' || u.pathname === '/forum-login') && req.method === 'POST') {
+    got.site.push((u.pathname === '/forum/enter' ? 'enter|' : 'native|') + (await body(req)));
+    res.statusCode = 302;
+    res.setHeader('Location', u.pathname === '/forum/enter' ? '/forum/home?user=1' : '/forum/home');
+    res.end();
     return;
   }
   res.statusCode = 404;
@@ -3646,3 +3699,39 @@ test('EF4 F19: a consent manager that wraps createElement and appendChild (and t
   await all.close();
 });
 
+test('EF4 F20: a forum\'s full-page login whose form has no control of its own ("Log In" a type=button outside it, tied by its form attribute): "Log In" is clicked, never requestSubmit (control: that sends the form natively to an address that only leads home, not logged in) nor "Sign Up", the social or the passkey button; a right password logs in, a wrong one keeps the form (rejected, never done)', async () => {
+  const ctl = await tab('/forum-login');
+  await ctl.fill('#login-account-name', LOGIN);
+  await ctl.fill('#login-account-password', PASSWORD);
+  await ctl.evaluate(() => document.getElementById('login-form').requestSubmit());
+  await ctl.waitForURL('**/forum/home');
+  assert.ok(got.site.at(-1).startsWith('native|'), 'the visible form went out natively');
+  assert.equal(await ctl.locator('text=Log Out').count(), 0, 'and the forum did not log in');
+  await ctl.close();
+
+  const own = await tab('/forum-login');
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark: newMark(), selector: '#login-account-name' });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, 'before EF4: requestSubmit');
+  await own.waitForURL('**/forum/home?user=1');
+  const calls = got.site.slice(before);
+  assert.deepEqual(calls.map((c) => c.split('|')[0]), ['session', 'enter'], 'the forum\'s own way, no native post');
+  const f = new URLSearchParams(calls[0].slice('session|'.length));
+  assert.deepEqual([f.get('login'), f.get('password')], [LOGIN, PASSWORD]);
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('clicks')), null, 'only "Log In" was clicked');
+  await own.close();
+
+  const wrong = await tab('/forum-login');
+  const mark = newMark();
+  const b2 = got.site.length;
+  const w = await vaultdRound(wrong, { mark, selector: '#login-account-name', dropPassword: 'Wrong-pass-0001' });
+  assert.deepEqual(w.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await wrong.waitForSelector('#modal-alert');
+  assert.deepEqual(got.site.slice(b2).map((c) => c.split('|')[0]), ['session']);
+  assert.deepEqual(await probe(wrong, mark), REJECTED, 'the form stays: rejected');
+  assert.equal(wrong.url(), `${SITE}/forum-login`);
+  assert.ok((await clearPage(wrong, mark)) > 0);
+  assert.deepEqual(await values(wrong), []);
+  await wrong.close();
+});
