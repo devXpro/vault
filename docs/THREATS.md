@@ -47,15 +47,15 @@ uses, when, from which receiver); availability (being able to log in at all).
 
 | Part | Sees | Never sees |
 |---|---|---|
-| Assistant (the model and its client) | the aliases of logins already used with a receiver (`known`, only for `vault_aliases`), the tab it was handed after a login (`tab`), receiver names and online state, request ids, codes, outcome words, the page after login | a login or password value; whether an alias or a site exists (but see 4.15 for `needs_name` and the time to `expired`); capabilities, tickets, keys |
+| Assistant (the model and its client) | the aliases of logins already used with a receiver (`known`, only for `vault_aliases`), the tab it was handed after a login (`tab`), receiver names and online state, request ids, codes, outcome words, the page after login; for a sign-up (v1.4) the login it gave and, once the person approved, the new login's alias | a login or password value of the person's records; a sign-up's password; whether an alias or a site exists (but see 4.15 for `needs_name` and the time to `expired`); capabilities, tickets, keys |
 | Paseo plugin | `vaultd`'s status (names, fingerprints, error codes), the pairing code and its QR (a public key's fingerprint), the targets its `vault_target` tool makes and the agents' titles | values, capabilities, keys, envelopes |
-| Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's bodies as it forwards them, with each receiver's capability in clear (4.6) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd` |
+| Hub | the vault module's tool calls and answers, outbox items (titles, bodies, codes), bundles and envelopes **as ciphertext**, the phone's decisions, the receiver API's bodies as it forwards them, with each receiver's capability in clear (4.6); a sign-up's login in clear (the tool call, `key_needed`, the mint item: the assistant's own input, 4.20); the bundles an export hands the app (4.21) | values: bundles are sealed to the phone, envelopes to a short-lived key held by `vaultd`; a sign-up's password |
 | Push relay, Apple | sealed push payloads (hub docs/PUSH.md) | anything of vault |
 | `vault` module | aliases, sites, hints, which receiver used which login when, receiver public keys and fingerprints, capability and ticket **hashes**, bundles and envelopes as ciphertext; a new receiver's capability and ticket in clear from its pairing until the receiver fetched them (it makes them; at rest only in the sealed person state, PROTOCOL §8.3) | values; any private key |
 | `vaultd` | its identity key and capability; the values of **one** login for the seconds of its fill; the record's login page and the agent tab's URL; the pinned device keys; the targets agents made with `vault_target`; owner access to Paseo through its owner socket during a fill (4.19) | records at rest; any other login |
 | Paseo daemon | the fill script's text (origins and a one-time file key, no values), the path of the drop file, the tab `vaultd` opens for the fill | the values (they travel in the file) |
 | Browser and the login page | the values while the form is filled and sent; then the session | other logins |
-| Phone | everything of the person's own records (after Face ID) | — |
+| Phone | everything of the person's own records (after Face ID); a sign-up's password, which it makes and never shows | — |
 | Other programs of the owner's macOS user | the Keychain item only through the system's prompt (an item another program could read is never used, 4.6); the drop file for well under a second, encrypted | the file key (it is in a Paseo call, not on disk) |
 
 ## 3. During a login and between logins
@@ -670,9 +670,43 @@ as the person. Decision for the owner (SR2 H2): limit logins to agents without c
 `vault_target` for agents with shell tools, and `vaultd` would keep an allow-list), or keep them for every agent with
 this residual stated, as now.
 
-### 4.20 Sign-ups fill in the agent's own tab (v1.4)
+### 4.20 Sign-ups (v1.4)
 
-A sign-up (`vault_signup`, envelope `mode` `signup`, PROTOCOL §9.6 "Sign-up mode") is filled in **the agent's own
+`vault_signup` (PROTOCOL §6.7, §7.4) has an assistant create the login of a new account: the phone makes the password
+and the record after Face ID, and the receiver fills the sign-up form in the agent's own tab.
+
+- **R5 holds in substance.** Every record is still made by the phone after Face ID: a sign-up's record is the bundle
+  the phone sealed to itself while it approved the mint, exactly as a submission of the add form; vault and the hub
+  only carry ciphertext and the login. The decision the phone signs (`fh-confirm-decision/v2`) covers that bundle, so
+  a hub that swaps it breaks the signature vault checks; the phone binds hub, module, account, person and form into
+  it and opens it later only when everything matches.
+- **A lying vault (or hub) can mint a login for any site and login.** The person sees both on the sheet before Face
+  ID, the password goes only to a receiver the phone pinned, and the harm is a record and an account the person did
+  not want (clutter). It can shorten the password to the phone's floor (12 characters, or 8 under a site's cap), never
+  choose it: the phone draws uniformly random candidates and the rules (length, pattern, runs) only reject, which
+  loses at most about 10 bits of a candidate's entropy. It cannot slip a password in as a given value: the hub refuses
+  a mint whose given values name a password field, and the sheet shows every given value in clear.
+- **The login passes the hub in clear** (the tool call, `key_needed`, the mint item): it is the assistant's own input,
+  never a value of a record. The password never does.
+- **A misled agent can register accounts in the person's name.** It could before, with a password of its own; now
+  each sign-up needs the person's Face ID, shows the site and the login on the sheet, and stays in the Activity.
+- **Old receivers never get a sign-up's envelope.** A receiver that publishes a sign-up's key without echoing its
+  mode predates sign-ups and would fill the envelope as a login: vault ends the request `receiver_outdated` before the
+  phone rings. A receiver takes the mode only from the phone-signed context.
+- **An unconfirmed record may hold a password the site never took, and a site may hold the password of an
+  unconfirmed record.** A new attempt for the same site and login replaces an unconfirmed one only when the site took
+  the new password (`signed_up`); until then both are kept and marked "unconfirmed", so no password the site may hold
+  is lost. After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
+  sent nothing delete it.
+- **Existence oracles (4.15).** `vault_signup`'s answer and timing never depend on the records but for their count
+  (`too_many_records`); the alias the login gets, and so whether the wanted one was taken, is told only after the
+  person approved.
+- **Sign-up keys** (`vault-signup/v1`, a hash of the origin and the login) are not secret, as an e-mail is guessable;
+  they only spare vault keeping the login text after the request.
+- `recent` never moves for a sign-up, so an assistant cannot make its new login the one `vault_login("recent")`
+  uses.
+
+**The fill in the agent's own tab.** A sign-up (`vault_signup`, envelope `mode` `signup`, PROTOCOL §9.6 "Sign-up mode") is filled in **the agent's own
 tab**, not in a tab of `vaultd`'s: a sign-up is often several steps the agent has half filled (names, consents, an
 e-mail step), and a fresh tab would lose them. That gives up the protections that came from `vaultd`'s own tab (4.2):
 no window of the agent's pages holding a reference to the fill's tab, no script of the agent's having run in it, the
@@ -717,6 +751,17 @@ Two smaller residuals: the outcome is judged from outside (password fields gone:
 (the record is kept either way); and once the values reached the page a sign-up never ends with a "nothing sent"
 outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
 record (`signup_unclear`) rather than lose a password the site may hold.
+
+### 4.21 Export to 1Password (v1.4)
+
+The iPhone app moves logins to 1Password (or another app that imports) through the system's Credential Exchange
+(PROTOCOL §5, "Exports"; family-hub's SECURITY.md). The plaintext exists only on the phone, after one Face ID, for the
+logins the person ticked, and leaves it only through the system's export to an app the person picks in the system's
+sheet; no MCP tool, no web. vault answers the list and the records' bundles to the hub, which hands them to the app's
+session only: nothing vault did not already send in every confirmation. A lying vault or hub can withhold, reorder or
+substitute bundles: only bundles this phone signed open, another of the person's own bundles carries its own bound
+site (so a password still goes to its own site's entry), `expect` catches a swap where it matters, and a wrong title
+is the residual. A plain post of the action (an old app, the web) is refused.
 
 ## 5. Not covered (accepted)
 
