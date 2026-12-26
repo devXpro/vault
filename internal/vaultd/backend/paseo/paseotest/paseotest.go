@@ -49,6 +49,9 @@ type Reading struct {
 	Fe                                bool // a text field the fill did not fill marked invalid (v1.4, EF2)
 	Li, Nx                            bool // the site's login form only; a further sign-up step (v1.4, EF2)
 	Ac                                bool // the new account's page: a password change form, a log-out control (EF3)
+	Nq, St                            bool // no request since the send; the filled fields as the fill left them (EF6)
+	Ls, Lo                            bool // the login step again; logged out (EF6, a login's watch)
+	Rz                                bool // the sign-up form reset, every field empty (EF6)
 	Fail                              bool // the call answers a Paseo error: no reading
 }
 
@@ -87,28 +90,32 @@ type Fake struct {
 	// Socket is the owner socket the fake serves on, the only file in its directory SocketDir.
 	Socket, SocketDir string
 
-	mu            sync.Mutex
-	Agent         string
-	Browser       string // the agent's tab
-	Cwd           string
-	WorkspaceID   string
-	URL           string // the agent tab's URL
-	Forms         []Form
-	After         After
-	ArmAnswer     string            // overrides the arm function's answer ("wrong_site", "tampered")
-	Refuse        string            // the page function refuses at sending: the state it records ("not_accepted")
-	RefuseCode    string            // and its detail ("form_action", "value_reset")
-	LandOn        string            // vaultd's tab lands on this URL instead of the one asked for (a redirect)
-	NewTabID      string            // the id browser_new_tab answers (default: a fresh one)
-	ToolErr       map[string]string // tool -> Paseo browser error code
-	Down          bool              // answer 503
-	SSE           bool              // answer as an event stream
-	Delay         time.Duration     // before every answer
-	NoRead        bool              // the page never reads the uploaded file
-	ClearFails    bool              // the clear function cannot run (a tool error)
-	ClearFailOnce bool              // only its first run fails
-	AgentCloseErr string            // browser_close_tab of the agent's own tab answers this Paseo error code
-	SlotGone      bool              // the result slot is gone once the page sent (it left the origin's session)
+	mu          sync.Mutex
+	Agent       string
+	Browser     string // the agent's tab
+	Cwd         string
+	WorkspaceID string
+	URL         string // the agent tab's URL
+	Forms       []Form
+	After       After
+	ArmAnswer   string            // overrides the arm function's answer ("wrong_site", "tampered")
+	Refuse      string            // the page function refuses at sending: the state it records ("not_accepted")
+	RefuseCode  string            // and its detail ("form_action", "value_reset")
+	LandOn      string            // vaultd's tab lands on this URL instead of the one asked for (a redirect)
+	NewTabID    string            // the id browser_new_tab answers (default: a fresh one)
+	ToolErr     map[string]string // tool -> Paseo browser error code
+	Down        bool              // answer 503
+	SSE         bool              // answer as an event stream
+	Delay       time.Duration     // before every answer
+	NoRead      bool              // the page never reads the uploaded file
+	// AfterCancel is the slot a read with the cancel mark (SR-C I3) finds, when set: a page function that read the drop
+	// file right before the mark. CancelReads records the mark each such read carried.
+	AfterCancel   map[string]any
+	CancelReads   []string
+	ClearFails    bool   // the clear function cannot run (a tool error)
+	ClearFailOnce bool   // only its first run fails
+	AgentCloseErr string // browser_close_tab of the agent's own tab answers this Paseo error code
+	SlotGone      bool   // the result slot is gone once the page sent (it left the origin's session)
 	// Before scripts the probe's readings before the first round, in order (the last repeats); nil: the page as
 	// Forms shows it, loaded.
 	Before []Reading
@@ -181,7 +188,8 @@ type Fake struct {
 	ProbesBefore int
 	ProbesAfter  []int
 	ProbeMarks   []string // the mark each probe call was given
-	ProbeWords   []bool   // whether each probe call was given the word lists (a sign-up's watch)
+	ProbeWords   []bool   // whether each probe call was given the word lists (every watch since EF6)
+	ProbeLogin   []bool   // whether each probe call was given CFG.l (a login's watch, EF6)
 	// The login opener in vaultd's current tab: open.js calls with c:false and with c:true, and every CFG it got.
 	OpenChecks int
 	OpenClicks int
@@ -474,6 +482,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 		f.tabs[tid] = u
 		f.idx, f.armed, f.dropLabel = 0, nil, ""
 		f.sent, f.probePos, f.ProbesBefore, f.ProbesAfter, f.ProbeMarks, f.ProbeWords = 0, 0, 0, nil, nil, nil
+		f.ProbeLogin = nil
 		f.popupOpen, f.polls, f.OpenChecks, f.OpenClicks, f.OpenCfgs = false, 0, 0, 0, nil
 		return map[string]any{"command": "new_tab", "browserId": tid, "workspaceId": f.WorkspaceID, "url": u}, ""
 	}
@@ -529,7 +538,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 			}
 			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
 				"rs": r.Rs, "mv": r.Mv, "cap": r.Cap, "fe": r.Fe, "li": r.Li, "nx": r.Nx,
-				"ac": r.Ac}
+				"ac": r.Ac, "nq": r.Nq, "st": r.St, "ls": r.Ls, "lo": r.Lo, "rz": r.Rz}
 		default:
 			ref, _ := args["ref"].(string)
 			res = f.evaluate(fn, ref)
@@ -631,6 +640,14 @@ func (f *Fake) evaluate(fn, ref string) any {
 		return "armed"
 	case strings.HasPrefix(Purpose(fn), "Reads (and, once final"):
 		s, _ := cfg["s"].(string)
+		if c, _ := cfg["c"].(bool); c {
+			// SR-C I3: the cancel mark, then the read; AfterCancel is the page function that read the drop just before.
+			m, _ := cfg["m"].(string)
+			f.CancelReads = append(f.CancelReads, m)
+			if f.AfterCancel != nil && f.slots[s] != nil {
+				f.slots[s] = f.AfterCancel
+			}
+		}
 		v := f.slots[s]
 		if v == nil {
 			return map[string]any{"s": "none", "l": false, "p": false, "d": ""}
@@ -682,6 +699,8 @@ func (f *Fake) nextReading(cfg map[string]any) Reading {
 	f.ProbeMarks = append(f.ProbeMarks, m)
 	_, w := cfg["w"].(map[string]any)
 	f.ProbeWords = append(f.ProbeWords, w)
+	l, _ := cfg["l"].(bool)
+	f.ProbeLogin = append(f.ProbeLogin, l)
 	var script []Reading
 	if f.sent == 0 {
 		f.ProbesBefore++

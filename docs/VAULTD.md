@@ -301,6 +301,34 @@ in, no native submission; a wrong password keeps the form: rejected), with a con
 form natively to an address that only leads home, not logged in; and a second sign-up step that says no sign-up but
 keeps its submit control disabled until a username is given (`nx`). Pages like the deadline and cancel-mark ones were
 also run in Camoufox, outside the repo.
+`EF5` adds: a browser monitoring agent's page (its global `Promise` a function that makes the native's promises with
+`Reflect.construct`, the native `then`, `appendChild`, the listeners, timers and `XMLHttpRequest` wrapped: the sign-up and
+the login go through, no wrapper sees a value, the plain text or the key); a consent manager that wraps every way to add
+a node it knows of and the DOM actions that may send, in an older shape and a newer one whose wrapped `contentWindow`
+getter puts its wrappers into every new realm (the frame surrounded by a range and read at its index, the sign-up and
+the login go through, no wrapper sees a value; with `surroundContents` wrapped too, refused); a fake `contentWindow` and
+a frame the page planted at an index (never judge); a one-page sign-up whose only password field says
+`current-password` (the new password goes in; refused with a forgotten-password link, a log-in heading, a "Current
+password" label or a log-in title; the log-in page's field stays the current password in both modes); and R1's pages
+that v1.4.0 filled and EF4 refused: a `Proxy` of `getOwnPropertyDescriptor`, `Reflect.apply`, the `contentWindow` getter
+or the creating builtins, or a bound `getOwnPropertyDescriptor`, beside a monitoring agent's timers (the login goes
+through, no wrapper sees a value), with `Proxy` creating builtins that spoil the new realm (its `Reflect.apply`, its
+value setter, a second frame: refused); a bank-like password step with `new-password` beside "Next" (round 2 fills,
+round 1 refuses); and a page with no frame and a replaced `Date.now` (`performance.now` counts the deadline; with both
+clocks replaced, refused). The bench's recorded pages and R1's pages were also replayed in Chromium and Camoufox,
+outside the repo. Last, a sign-up answered with the site's message that its challenge refused the send (`cap`;
+not for a hidden one, another error or the protected-by notice with its links; SR-C: as whole words, never a Polish or
+Ukrainian maintenance banner). SR-C's round adds a page with an element named "1" and no frame (the realm is built), a
+page that removes the pristine frame (`error`/`page_builtins` at once, nothing sent), getters on `Object.prototype`
+named after event dictionary members (never a value) and a read with the cancel mark (`armed` then final). `EF6` adds:
+a form whose page script takes the send and does nothing (`nq` and `st`: `no_effect`), posts and keeps the form (a
+request: no `nq`), shows an error (no `st`), or posts and empties every field without a word (`rz`: `form_reset`;
+not with a message or the fields kept), each in a sign-up and a login; a field a framework empties once after the fill
+(refilled once, the whole password sent) or cuts to another length (`value_reset`, nothing sent); a two-step login
+whose password step is answered by the identifier step drawn anew, with and without a request (`ls`), and one whose
+identifier step is drawn anew at once (`ls` after the login step), beside a logged-in page (no `ls`); a forum's home
+page with a "Log In" control and none to log out (`lo`) or with one (no `lo`); and a login whose page patches its form
+back and sends it 3 s later (the waiting document: `pw`, not `kept`, not `mv`, so never `asked_again` early).
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
 after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot
@@ -309,7 +337,11 @@ parser, the word lists and the login hash's vectors, the page wait that takes a 
 a further reading, never `signed_up` beside a challenge on the site's origin without a code, never decided early on
 the same document while it shows a password field (but a field of the fill's marked invalid, the site's login form or
 the account page), `field_error` for a field of the agent's part marked invalid, `signed_up`/`account` for the
-account page (`TestSignupWatchOutcomes`), and the round's deadline (`TestPageDeadline`, EF4: the arm's `t` is
+account page, `form_reset` only for a reset form and `no_effect` only at the end for a send nothing answered
+(`TestSignupWatchOutcomes`), every probe reading of a login's watch never claiming more than it saw (EF6: `rejected`
+never for the login step again or a send nothing answered, `asked_again` only after a move, `done` never beside a
+log-in offered without a log-out control, `login_sent` never for the login step drawn anew; `TestLoginWatchHonest`),
+and the round's deadline (`TestPageDeadline`, EF4: the arm's `t` is
 `UploadWait` plus the login's or the sign-up's result wait, cut near the fill's deadline; the clear comes only once it
 and the margin have passed; a `late` slot ends `timeout`/`page_late`, a sign-up's too); the Paseo backend's tests above
 run the engine over the Paseo driver (the watch's tables include the challenge rows).

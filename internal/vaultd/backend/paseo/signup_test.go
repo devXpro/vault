@@ -178,6 +178,20 @@ func TestSignupWatch(t *testing.T) {
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
 		{"a new page, a field marked invalid, a challenge", []paseotest.Reading{r("pw", "mv", "fe", "cap")},
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		// EF6 (the bench's F28): the form shown again with every field empty, the agent's e-mail too, and no error is
+		// form_reset (still unclear: the record stays).
+		{"the form reset in place", []paseotest.Reading{r("pw", "kept", "rz")}, paseotest.After{},
+			backend.SignupUnclear, "form_reset"},
+		{"a new page with the form reset", []paseotest.Reading{r("pw", "mv", "rz")}, paseotest.After{},
+			backend.SignupUnclear, "form_reset"},
+		// EF6 (the bench's F27): the form as the fill left it, nothing answering the send, is no_effect at the end (the
+		// record stays); a request or a change keeps form_stays.
+		{"nothing answered the sign-up", []paseotest.Reading{r("pw", "kept", "nq", "st")}, paseotest.After{},
+			backend.SignupUnclear, "no_effect"},
+		{"a request answered the sign-up", []paseotest.Reading{r("pw", "kept", "st")}, paseotest.After{},
+			backend.SignupUnclear, "form_stays"},
+		{"nothing answered, then the next page", append(times(4, r("pw", "kept", "nq", "st")), r("mv")),
+			paseotest.After{}, backend.SignedUp, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -193,9 +207,9 @@ func TestSignupWatch(t *testing.T) {
 			if len(f.Got) != 1 || f.Cleared != 1 {
 				t.Fatalf("rounds %d, cleared %d", len(f.Got), f.Cleared)
 			}
-			for _, w := range f.ProbeWords {
-				if !w {
-					t.Fatal("a sign-up's probe without the word lists (li, nx)")
+			for i, w := range f.ProbeWords {
+				if !w || f.ProbeLogin[i] {
+					t.Fatal("a sign-up's probe without the word lists (li, nx), or with a login's CFG.l")
 				}
 			}
 			noLeak(t, f)
@@ -280,6 +294,26 @@ func TestSignupUnknownEnd(t *testing.T) {
 	defer f.Close()
 	f.NoRead = true
 	check(t, signup(t, newBackend(t, f), f.Target()), backend.Timeout, "drop_unread")
+	// SR-C I3: drop_unread only after a read that first set the cancel mark (the fill's own) still said "armed".
+	if len(f.CancelReads) != 1 || f.CancelReads[0] != f.ClearMarks[0] {
+		t.Fatalf("cancel reads %v, the fill's mark %v", f.CancelReads, f.ClearMarks)
+	}
+	// The page function read the drop file right before the mark: what it says decides, never drop_unread.
+	for _, c := range []struct {
+		slot   map[string]any
+		want   backend.Outcome
+		detail string
+	}{
+		{map[string]any{"s": "received"}, backend.SignupUnclear, "page_result"},
+		{map[string]any{"s": "late", "d": "cancelled"}, backend.Timeout, "page_late"},
+		{map[string]any{"s": "not_accepted", "d": "value_reset"}, backend.NotAccepted, "value_reset"},
+	} {
+		f7 := newSignup(t)
+		f7.NoRead = true
+		f7.AfterCancel = c.slot
+		check(t, signup(t, newBackend(t, f7), f7.Target()), c.want, c.detail)
+		f7.Close()
+	}
 
 	f2 := newSignup(t)
 	defer f2.Close()

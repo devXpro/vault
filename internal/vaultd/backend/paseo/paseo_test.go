@@ -475,6 +475,16 @@ func r(marks ...string) paseotest.Reading {
 			rd.Nx = true
 		case "ac":
 			rd.Ac = true
+		case "nq":
+			rd.Nq = true
+		case "st":
+			rd.St = true
+		case "ls":
+			rd.Ls = true
+		case "lo":
+			rd.Lo = true
+		case "rz":
+			rd.Rz = true
 		}
 	}
 	return rd
@@ -558,7 +568,40 @@ func TestWatch(t *testing.T) {
 			backend.NoLoginForm, "no_fields", 2, 1, false},
 		{"password still asked, form kept", nil, [][]paseotest.Reading{{r("pw", "kept")}},
 			backend.Rejected, "", -10, 1, false},
-		{"password asked again", nil, [][]paseotest.Reading{{r("pw")}}, backend.Rejected, "asked_again", 2, 1, false},
+		{"password asked again", nil, [][]paseotest.Reading{{r("pw", "mv")}}, backend.Rejected, "asked_again", 2, 1,
+			false},
+		// EF6 (the bench's F15, a login's side): the password field without its mark in the same document (a page that
+		// patched its form, a document that waits for the next one) decides nothing early; at the end it is rejected.
+		{"password field re-rendered in the same document", nil, [][]paseotest.Reading{{r("pw")}}, backend.Rejected, "",
+			-10, 1, false},
+		{"password field re-rendered, then the next page", nil,
+			[][]paseotest.Reading{append(times(6, r("pw")), r("mv"))}, backend.Done, "", 8, 1, true},
+		// EF6 (the bench's F27): nothing answered the send (no request, no navigation, the form as the fill left it, no
+		// error): not_accepted/no_effect at the end, never rejected; a request, a navigation or a change keeps rejected.
+		{"nothing answered the password", nil, [][]paseotest.Reading{{r("pw", "kept", "nq", "st")}},
+			backend.NotAccepted, "no_effect", -10, 1, false},
+		{"a request answered the password", nil, [][]paseotest.Reading{{r("pw", "kept", "st")}},
+			backend.Rejected, "", -10, 1, false},
+		{"the form changed after the password", nil, [][]paseotest.Reading{{r("pw", "kept", "nq")}},
+			backend.Rejected, "", -10, 1, false},
+		{"nothing answered the login step", loginStep, [][]paseotest.Reading{{r("lg", "kept", "nq", "st")}},
+			backend.NotAccepted, "no_effect", -10, 1, false},
+		// EF6 (the bench's F25): the site's login step again after the password round is never rejected or done:
+		// login_rejected/login_step when no request followed (the password never left), else timeout/login_step; after
+		// a login-only round it is login_rejected/login_step, never login_sent.
+		{"password round, the login step again, nothing sent", twoSteps,
+			[][]paseotest.Reading{{r("pw")}, {r("ls", "mv", "nq")}}, backend.LoginRejected, "login_step", -10, 2, false},
+		{"password round, the login step again after a request", twoSteps,
+			[][]paseotest.Reading{{r("pw")}, {r("ls", "lg", "kept", "mv")}}, backend.Timeout, "login_step", -10, 2,
+			false},
+		{"login step drawn anew", loginStep, [][]paseotest.Reading{{r("ls", "mv")}}, backend.LoginRejected,
+			"login_step", -10, 1, false},
+		// EF6 (the bench's F20, generalised): after the password round, a page that offers a log-in and shows no log-out
+		// control is never done; a page without one is done as before.
+		{"password round, a log-in offered, no session", nil, [][]paseotest.Reading{{r("lo", "mv")}},
+			backend.Timeout, "logged_out", -10, 1, false},
+		{"password round, a log-in offered, then the session", nil,
+			[][]paseotest.Reading{append(times(4, r("lo", "mv")), r("mv"))}, backend.Done, "", 6, 1, true},
 		{"password error", nil, [][]paseotest.Reading{{r("pw", "kept"), r("pw", "err", "kept")}},
 			backend.Rejected, "password_error", 3, 1, false},
 		// SR4 M1: a toggle turned the filled password field into text (lg) and nothing was sent: never done.
@@ -650,8 +693,8 @@ func TestWatch(t *testing.T) {
 				if m != f.ClearMarks[0] {
 					t.Fatalf("a probe got mark %q, the fill's is %q", m, f.ClearMarks[0])
 				}
-				if f.ProbeWords[i] {
-					t.Fatal("a login's probe got the word lists (a sign-up's watch only)")
+				if !f.ProbeWords[i] || !f.ProbeLogin[i] {
+					t.Fatal("a login's probe without the word lists or CFG.l (EF6: lo, ls)")
 				}
 			}
 			noLeak(t, f)

@@ -113,6 +113,23 @@ var waitSignupText = map[string]string{
 		"with approvals on.",
 }
 
+// waitSignupDetail replaces waitSignupText's signup_unclear sentence for the receiver's details on which the assistant
+// does something else (PROTOCOL §6.7, v1.4 EF6); %s is the alias.
+var waitSignupDetail = map[string]string{
+	// The form came back with every field empty and no message: sites that made the account do that.
+	"form_reset": "The receiver filled the new password and sent the form, and the site showed the sign-up form " +
+		"again with every field empty and no message: it may have created the account. The login is saved in the " +
+		"owner's vault as %s, marked unconfirmed. Look for a confirmation e-mail, or try vault_login with it; only if " +
+		"the account was not created, call vault_signup again with the same site and login. Never type a password " +
+		"yourself.",
+	// Nothing answered the send: no new page, no request, no message.
+	"no_effect": "The receiver filled the new password and pressed the form's button, but the page did not answer: " +
+		"no new page, no request, no message, so the site may not have received the form. The password fields were " +
+		"emptied. The login is saved in the owner's vault as %s, marked unconfirmed. Check the page (a field the site " +
+		"still wants, another button) and tell the owner; to try again, call vault_signup with the same site and " +
+		"login. Never type a password yourself.",
+}
+
 // The sign-up texts of a failed request (PROTOCOL §6.7).
 const (
 	txtSignupFailed = "The sign-up could not be completed (%s). Nothing more was tried and no login was saved. Tell " +

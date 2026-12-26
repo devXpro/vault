@@ -517,6 +517,9 @@ func waitSignup(st *State, r *Request) ToolResult {
 		if name == "" {
 			name = r.NewAlias // the person deleted the login meanwhile
 		}
+		if d, ok := waitSignupDetail[r.Detail]; ok && status == statusSignupUnclear {
+			text = d // EF6: a reading the assistant acts on differently
+		}
 		text = fmt.Sprintf(text, name)
 	case !ok:
 		text = waitText[status] // denied, expired: as for a login
@@ -818,14 +821,18 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 		}
 		if rec := st.record(r.Record); rec != nil {
 			rec.Used = t
-			if outcome == wire.OutcomeDone {
-				// The password works: a sign-up's record is a login like any other now. needs_code may follow a
-				// login-only step (PROTOCOL §9.7), so it proves nothing of the password and keeps the mark.
+			signKey := ""
+			if outcome == wire.OutcomeDone && rec.Signup != nil {
+				// The password works: a sign-up's record is a login like any other now, and the unconfirmed records of
+				// its site and login go below (SR-C L2). needs_code may follow a login-only step (PROTOCOL §9.7), so it
+				// proves nothing of the password and keeps the mark.
+				signKey = rec.Signup.Key
 				rec.Signup = nil
 			}
 			if !slices.Contains(rc.Known, rec.ID) {
 				rc.Known = append(rc.Known, rec.ID)
 			}
+			s.unconfirmedGo(st, rec.ID, signKey, t) // last: it deletes from st.Records, which rec points into
 		}
 	case wire.OutcomeLoginSent, wire.OutcomeCaptcha:
 		// login_sent: the login step went out and the site moved on without a password or a code; captcha: a step went

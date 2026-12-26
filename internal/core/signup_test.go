@@ -502,6 +502,31 @@ func TestSignupTimeouts(t *testing.T) {
 	}
 }
 
+// TestSignupUnclearDetails (EF6): vault_wait tells the assistant two of the receiver's signup_unclear details apart
+// (form_reset: check the mail or log in; no_effect: the site may not have the form); any other detail keeps the
+// signup_unclear sentence. The record stays unclear either way.
+func TestSignupUnclearDetails(t *testing.T) {
+	for _, c := range []struct{ detail, text string }{
+		{"form_reset", waitSignupDetail["form_reset"]},
+		{"no_effect", waitSignupDetail["no_effect"]},
+		{"form_stays", waitSignupText[statusSignupUnclear]},
+		{"", waitSignupText[statusSignupUnclear]},
+	} {
+		e, r := signupEnv(t)
+		a := e.alice
+		id, recID := e.approved(r, signupIn(target))
+		e.filling(r, id)
+		r.reportDetail(id, wire.OutcomeSignupUnclear, c.detail)
+		st := e.state(a)
+		if req := st.request(id); req.State != statusSignupUnclear || st.record(recID).Signup.State != signupUnclear {
+			t.Fatalf("%s: %+v", c.detail, req)
+		}
+		if w := e.wait(a, id); w["message"] != fmt.Sprintf(c.text, "example.com") || w["alias"] != "example.com" {
+			t.Fatalf("%s: wait %+v", c.detail, w)
+		}
+	}
+}
+
 // TestSignupRecordTable: what becomes of the record the approval wrote, for every way the request ends (PROTOCOL
 // §7.4).
 func TestSignupRecordTable(t *testing.T) {
@@ -616,8 +641,10 @@ func (e *env) revokeMac(r *receiver) {
 	}
 }
 
-// TestSignupReplace: a sign-up that the site took replaces an earlier unconfirmed one of the same site and login;
-// one that stays unclear keeps both, and another login is never touched.
+// TestSignupReplace: a sign-up whose record's first login goes through replaces an earlier unconfirmed one of the same
+// site and login; one that stays unclear keeps both, and so does one that reads signed_up until its first done login
+// (SR-C L2: a site that took the earlier attempt may answer a later one with a page that reads signed_up); another
+// login is never touched.
 func TestSignupReplace(t *testing.T) {
 	e, r := signupEnv(t)
 	a := e.alice
@@ -648,8 +675,35 @@ func TestSignupReplace(t *testing.T) {
 	e.filling(r, id3)
 	r.report(id3, wire.OutcomeSignedUp)
 	st := e.state(a)
-	if st.record(rec1) != nil || st.record(rec2) != nil || st.record(rec3) == nil || st.record(recB) == nil {
-		t.Fatalf("after signed_up: %d records", len(st.Records))
+	if st.record(rec1) == nil || st.record(rec2) == nil || st.record(rec3) == nil || st.record(recB) == nil {
+		t.Fatalf("after signed_up: %d records; the unconfirmed ones must stay until a login proves the new one",
+			len(st.Records))
+	}
+	alias3 := st.record(rec3).Alias
+	login := func(outcome string) {
+		t.Helper()
+		e.clock.add(time.Minute)
+		r.poll()
+		lid, _ := e.login(a, LoginIn{Alias: alias3, Receiver: "mac", Target: target})
+		r.answer(r.poll())
+		r.answer(r.poll())
+		if err := e.svc.Result(e.ctx, a, e.phone.approve(e.item(confirmID(lid)), e.clock.now())); err != nil {
+			t.Fatal(err)
+		}
+		e.filling(r, lid)
+		r.report(lid, outcome)
+	}
+	// A login that proves nothing of the password keeps them.
+	login(wire.OutcomeCaptcha)
+	if st := e.state(a); st.record(rec1) == nil || st.record(rec2) == nil {
+		t.Fatal("captcha deleted an unconfirmed record")
+	}
+	// The new record's first login that goes through deletes the unconfirmed records of its site and login.
+	login(wire.OutcomeDone)
+	st = e.state(a)
+	if st.record(rec1) != nil || st.record(rec2) != nil || st.record(rec3) == nil || st.record(recB) == nil ||
+		st.record(rec3).Signup != nil {
+		t.Fatalf("after the first done login: %d records", len(st.Records))
 	}
 	if slices.Contains(st.receiver(r.rcv).Known, rec1) {
 		t.Fatal("the receiver still knows a replaced login")

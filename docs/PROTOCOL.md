@@ -695,6 +695,8 @@ browser variant where one is given:
 | `waiting`, `denied`, `expired` | as for a login (§6.3) |
 | `signed_up` | `Registered: the receiver filled the new password and sent the form. Saved in the owner's vault as <alias>. Check the page: the site may send a confirmation e-mail.` |
 | `signup_unclear` | `The receiver filled the new password and sent the form, but the sign-up form is still on the page: the site may show an error (the e-mail is taken, a field is missing, a captcha). The password fields were emptied. Check the page and tell the owner. The login is saved in the owner's vault as <alias>, marked unconfirmed. If the account was not created, fix the form and call vault_signup again with the same site and login; never type a password yourself.` |
+| `signup_unclear` with the receiver's detail `form_reset` (v1.4, EF6) | `The receiver filled the new password and sent the form, and the site showed the sign-up form again with every field empty and no message: it may have created the account. The login is saved in the owner's vault as <alias>, marked unconfirmed. Look for a confirmation e-mail, or try vault_login with it; only if the account was not created, call vault_signup again with the same site and login. Never type a password yourself.` |
+| `signup_unclear` with the receiver's detail `no_effect` (v1.4, EF6) | `The receiver filled the new password and pressed the form's button, but the page did not answer: no new page, no request, no message, so the site may not have received the form. The password fields were emptied. The login is saved in the owner's vault as <alias>, marked unconfirmed. Check the page (a field the site still wants, another button) and tell the owner; to try again, call vault_signup with the same site and login. Never type a password yourself.` |
 | `wrong_site` | `The tab was not on that site, so nothing was filled and no login was saved. Open the site's sign-up page in that tab and try again.` |
 | `no_signup_form` | `No sign-up form asking for a new password was found in the tab, so nothing was filled and no login was saved. Go to the step of the sign-up that asks for the new password, then try again. For an account that exists already use vault_login.` |
 | `login_mismatch` | `The sign-up form holds another e-mail or username than the login you gave, so nothing was filled and no login was saved. Clear that field and type the login you meant, then try again; never take a login from the page.` |
@@ -897,7 +899,7 @@ app, then ask again.`
 
 | End | Request status | Record |
 |---|---|---|
-| report `signed_up` | `signed_up` | `new`; joins the receiver's `known`; every **other** record that is `unclear` with the same sign-up key is deleted |
+| report `signed_up` | `signed_up` | `new`; joins the receiver's `known` (the other `unclear` records of the same sign-up key stay until this one's first `done` login, below) |
 | report `signup_unclear` | `signup_unclear` | `unclear`; joins `known` |
 | report `wrong_site`, `no_signup_form`, `login_mismatch`, `password_rules`, `target_gone`, `not_accepted` | the same | deleted (nothing was sent) |
 | report `envelope_invalid`, `backend_unavailable`, `timeout` | `failed`/<outcome> | deleted (a sign-up's `timeout` means nothing was sent, §9.7) |
@@ -908,9 +910,13 @@ app, then ask again.`
 | the receiver revoked | `failed`/`receiver_revoked` | deleted while approved, `unclear` while filling |
 | the person deleted the login | approved: `failed`/`record_gone` (the key is cancelled, nothing is filled); filling: as reported | — |
 
-**Replace only on `signed_up`.** A new attempt for the same site and login gets its own alias (`example.com-2`) and
-replaces an unconfirmed record only when the site took the new one: replacing at the approval could drop the one
-password a site did take (it registered, but its page kept the form). Until then both are kept and marked.
+**Replace only on the first `done`.** A new attempt for the same site and login gets its own alias (`example.com-2`)
+and replaces an unconfirmed record only when a login with the new one went through: its first `done` deletes every
+**other** record that is `unclear` with the same sign-up key (SR-C L2; until then, `signed_up` did). Replacing at the
+approval could drop the one password a site did take (it registered, but its page kept the form), and so could
+replacing at `signed_up`: a site that took the earlier attempt may answer the later one with a page that reads
+`signed_up` (an enumeration-safe "check your inbox", "that e-mail has an account" without a password field, a code
+step to the existing account). Until then both are kept and marked.
 
 ## 8. Receiver API
 
@@ -1686,26 +1692,41 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    the form and button `action`/`method` getters, `requestSubmit`, `click`, `focus`, `blur`, `removeAttribute`,
    `getAttributeNames`, and since v1.4 EF4 `Date.now`, the clock of the round's deadline) before any value exists. Since v1.1.8 "native" is judged by the
    `Function.prototype.toString` of a **pristine realm**: a hidden `about:blank` iframe it creates in the form
-   document in the same task, used only when it is a real, fresh child (the page's `createElement`, `appendChild`,
-   `contentWindow` getter, `Reflect.apply` and `getOwnPropertyDescriptor` native by its judge and, v1.4, printing the
-   same text as the frame's own; the window at one of the form window's indices, its `frameElement` the element just
-   made, an empty `about:blank` document, another realm) and then marked, with the frame's own `setAttribute` (v1.4),
-   with the attribute `<mark>-p`. When the page wrapped `createElement` or `appendChild` (v1.4, EF4: a consent manager
-   that blocks scripts and frames until consent wraps the ways to make and add elements it knows of, and its
-   `dispatchEvent` and listener wrappers then refused the whole page, the bench's F19), that frame is removed and a
-   second one is parsed into place as the root's last child with `insertAdjacentHTML` (`<iframe hidden
-   style="display:none !important">`), which counts on the same terms, `insertAdjacentHTML` and the `lastElementChild`
-   getter in place of the first two (a page that enforces Trusted Types refuses the string: no realm); else the page's
-   own `toString` judges, as before. A builtin that is not native, or
+   document in the same task, used only when it is a real, fresh child, proven without calling a function of the page
+   (v1.4, EF5): its window is the one child of the form window at an index that was not there before the frame was
+   added (the page's `contentWindow` getter is never called: a consent manager wraps it to put its own wrappers into
+   every new realm), its `frameElement` the element just made, its `parent` the form window, its `Function` not the
+   form window's, its document an empty `about:blank` without frames; the frame's own `Reflect.apply` then makes every
+   call of the judgement. The page's builtins the frame was made through (`createElement` and `appendChild`, or the
+   others below; `Reflect.apply` and `getOwnPropertyDescriptor`) must be native by its judge, as in v1.4.0: a function
+   of the page there refuses the frame, a `Proxy` or a bound function (native code without a name) does not (EF4 asked
+   them to print the same text as the frame's own, which refused a page with a `Proxy` there and an ordinary timer
+   wrapper that v1.4.0 filled, R1's R-b). When the page's `Reflect.apply` or `getOwnPropertyDescriptor` prints
+   another text than the frame's own, every later call and lookup goes through the frame's, and the frame stays. The
+   frame is marked with its own `setAttribute` (v1.4) with the attribute `<mark>-p`. When the page wrapped
+   `createElement` or `appendChild` (v1.4, EF4: a consent manager that blocks scripts and frames until consent wraps
+   the ways to make and add elements it knows of, and its `dispatchEvent` and listener wrappers then refused the whole
+   page, the bench's F19), that frame is removed and a second one is parsed into place as the root's last child with
+   `insertAdjacentHTML` (`<iframe hidden style="display:none !important">`), which counts on the same terms,
+   `insertAdjacentHTML` and the `lastElementChild` getter in place of the first two (a page that enforces Trusted
+   Types refuses the string: no realm); when that is wrapped too (EF5: a consent manager that wraps every way to add
+   a node it knows of, the parser's included), a third frame made with `createElement` is surrounded by a range
+   collapsed at the end of the root (`createRange`, `selectNodeContents`, `collapse`, `surroundContents` in place
+   of `appendChild`); else the page's own `toString` judges, as before. A builtin that is not native, or
    (with a pristine realm) whose text differs from its pristine counterpart's (a wrapper, a `Proxy`, a bound
    function), is taken from the pristine realm and called on the page's objects; since v1.4 that includes the value
    path (`Reflect.apply`, `getOwnPropertyDescriptor`, `getPrototypeOf`, `hasOwnProperty`, `importKey`/`decrypt`,
    `JSON.parse`, `TextDecoder` and `decode`, `atob`, `charCodeAt`, `Uint8Array`, `InputEvent`, `dispatchEvent`, the
    value setter and getter, `DataTransfer` and `setData`; and in sign-up mode `RegExp` and `exec`), which was refused
-   until then (`URL` with its `origin` getter as a pair; a pristine `setTimeout` runs on the frame's window). It
+   until then (`URL` with its `origin` getter as a pair; a pristine `setTimeout` runs on the form window, SR-C L3: a
+   removed frame's window never fires its timers, and when the page removes the frame while anything of it serves
+   (an iframe blocker), the change handler stops at its next check of the deadline, empties what it filled and records
+   `error`, detail `page_builtins`: `backend_unavailable`, nothing sent). It
    refuses with `tampered` (`backend_unavailable`, detail `page_builtins`) when one of them is not native and no
-   pristine realm can stand in: without a trusted pristine realm, any one (as before v1.1.8); with one,
-   `HTMLButtonElement` (an `instanceof` test). The optional ones (`ClipboardEvent`, `DataTransfer`, `setData`,
+   pristine realm can stand in: without a trusted pristine realm, any one (as before v1.1.8; but a replaced
+   `Date.now` gives way to the page's `performance.now` when that is native, one clock for the round's deadline and
+   every check of it, v1.4 EF5, R1's R-a); with one, `HTMLButtonElement` (an `instanceof` test). The optional ones
+   (`ClipboardEvent`, `DataTransfer`, `setData`,
    `getRandomValues`) never refuse: without a pristine one the paste event is left out, a fixed pause used.
    **The awaits (v1.4, EF1b).** The page's global `Promise` and its promises' `then` are not taken and never used
    (until EF1b they had to be native: a zone.js page, which every Angular app is, replaces the one and patches the
@@ -1731,7 +1752,9 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    keep autofill away); and since v1.4 (SR-A L6) when the group of the password field it would fill passes the
    sign-up rule of "Sign-up mode" below on **positive evidence**: its submit control reads as a sign-up and no
    control as a log-in, or, unless every submit control reads as a log-in, a heading or the page's path that reads as
-   a sign-up, or a `new-password` field without a log-in sign (v1.4, EF1: no heading that reads as a log-in,
+   a sign-up, or, in round 1 only (v1.4, EF5, R1's R-c: a bank's password step that sets `new-password` beside a
+   "Next" button follows a login step the site took), a `new-password` field without a log-in sign (v1.4, EF1: no
+   heading that reads as a log-in,
    `triggerText`, and no shown link or control of the group that reads as a forgotten password, `forgotPassword`:
    forgot password, nie pamiętasz hasła, забыли пароль…) (a one-field registration form: an e-mail and one new
    password). A new/repeat pair alone is no such evidence, and a login form that sets `new-password` beside a log-in
@@ -1771,13 +1794,23 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    `change`; `blur()` (and synthetic `blur`/`focusout` when the focus was synthetic). **The value check:** about 150 ms
    after the last field (so the page re-renders) every filled field must read non-empty through the native getter (a
    value the page reformatted counts); else it empties them and records `not_accepted` with detail `value_reset`, and
-   nothing is sent.
+   nothing is sent. Since v1.4 EF6 (bench F27) a password field must also hold a value of the length it was filled
+   with (a script that cut or changed it would have the site keep another password; lengths and emptiness only, no
+   value is read out of a field), and a field that fails the check, when every filled field is still in the document
+   and visible, gets its value once more, the same fill, and the check runs again after the same gap (a framework that
+   mounted late or re-rendered from its own state); one such refill per round, and the check after the wait for a
+   disabled control below counts against the same one; still failing → `not_accepted`, `value_reset`, nothing sent.
    **The submit control** of the password field (else of the login field): in its form, a visible
    `button[type=submit]`, `input[type=submit]`, `input[type=image]` or `button` without a type; else, in a form without
    one, its single visible `button`, `input[type=button]` or `[role=button]`; a form with no candidate of its own for
    either: the same among the controls its `form` attribute ties to it from outside (v1.4, EF4: a forum's "Log In"
    `type=button` beside its form, whose script logs in; `requestSubmit()` sent the form natively to an address that
    only leads home, not logged in, and the watch read `done` for a right and a wrong password alike, the bench's F20);
+   in the first rule a submit control inside a `label` (a consent box's "More..." button without a type) counts only
+   when no other one does (v1.4, EF6, bench F27: the fill pressed it and nothing was sent); in a sign-up's round, for
+   a new password, a form with neither is sent by the one control outside it that reads as a sign-up (EF2, F12), else
+   (EF6, bench F27) by the one control beside it in its parent that the rules let count (a step's "Next" beside
+   "Back", whose page does nothing with the form's own submission);
    else `requestSubmit()` on the form; with
    no form, the nearest ancestor's submit control (all 5 levels are searched for one first), else its single visible
    button. In the last two rules a control inside the field's own wrapper (its parent element, when that is not the
@@ -1800,7 +1833,13 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    one, else the form's own `action`, read through the prototypes' getters (a field named `action` cannot stand in);
    not on the origins → it empties what it set and records `wrong_site` with detail `form_action`. It then adds a
    one-shot `submit` listener on the window (it runs after the page's own handlers), stores the top page's
-   `location.href` under the mark's name on the top window (the probe's `mv`, step 8), records `submitted` and clicks
+   `location.href` under the mark's name on the top window (the probe's `mv`, step 8) and (v1.4, EF6) beside it, page
+   structure only: `<mark>-n`, how many fields the round filled; `<mark>-f`, the filled login field's `id`, `name`,
+   `type` and `autocomplete` (kept from the round that filled it); `<mark>-q`, `false`, which a `PerformanceObserver`
+   of the form window and of the top window turns `true` once any resource entry arrives (a request of the page
+   completed; a full timeline buffer does not hold such entries back), and which is `true` at once when the page's
+   `PerformanceObserver` is not native or observing fails, and after a native submission (the probe's `nq`, `st` and
+   `ls`, step 8). It then records `submitted` and clicks
    the control (or calls `requestSubmit`). Right after the click, in the same task: when a filled password field is no
    longer `type=password` the click hit a visibility toggle (a submission never changes the type): it empties the
    fields and records `not_accepted`, detail `wrong_control`. It strips the fields' `value` and `data-*` copies at once
@@ -1864,8 +1903,15 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    holding such a frame or field, shown or not: "verifying your request"; only an unsolved one counts (v1.4, EF3): a
    response field that holds the provider's token is solved, and so is a frame whose widget, the nearest of its 4
    ancestors below the body that holds a response field, holds a solved one; page structure only, and of a response
-   field only whether it is empty); in a sign-up's watch
-   only, where it gets the word lists (v1.4, EF2), `li` (every visible password field is one `vaultd` did not fill,
+   field only whether it is empty; or, v1.4 EF5, the site's message that its challenge refused the send: a shown
+   element marked as an error message, `role="alert"`, `aria-live="assertive"` or a class or id that reads `error`,
+   `danger`, `invalid` or `validation`, that holds no link, control or frame and whose text, at most 300
+   characters, names one as a whole word (`captcha`, `recaptcha`, `hcaptcha`, `капча` and its forms, `robot`,
+   `robotem`, `robots`, `робот`, `роботом`; SR-C L4: never "технічні роботи" or "roboty serwisowe", works, a
+   maintenance banner): "There was an error validating recaptcha" beside a
+   form that only an invisible challenge guards, the bench's F24; a sign-up then ends `signup_unclear`, detail
+   `captcha`, no longer `asked_again`); in a sign-up's watch
+   only (it gets the word lists there since v1.4 EF2, in every watch since EF6), `li` (every visible password field is one `vaultd` did not fill,
    in the site's login form: alone in its form, else its container, not `new-password`, and the group's submit
    controls all read as a log-in, or, none of them reading as a sign-up, the field is `current-password` with an id
    and name that do not read as a sign-up, a link or control of the group reads as a forgotten password, or its
@@ -1879,7 +1925,20 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    change form, its form, else its container, showing two or more password fields, one of them current by its
    `autocomplete` or the words a person reads, or a heading or submit control reading as a password change; and a
    log-out control, a link or control whose label, or a link whose path, reads as a log-out (`logout` of
-   `words.json`), is in a document, shown or in a closed menu). After every round,
+   `words.json`), is in a document, shown or in a closed menu), and `rz` (v1.4, EF6, bench F28: the form reset: a
+   password field is visible, every visible one empty and in no login or password change form, as `li` and `ac` read
+   them, every visible, enabled text-like field of their groups (at least one) empty too, the e-mail the agent typed
+   included, nothing marked invalid, no challenge, no error message as `st` reads one). In every watch since EF6,
+   where it gets the word lists too (a login's with `l: true`), from what step 6 stored: `nq` (no request of the page
+   completed since the send: `<mark>-q` is still `false`; false when nothing was stored, or the observers could not
+   count), `st` (the send changed nothing the probe sees: as many marked fields as `<mark>-n` says, every one shown,
+   enabled, holding a value and not marked invalid; not `fe`, not `cap`, and no error message: a shown element marked
+   as one, as `cap`'s message rule reads them, with a text of at most 300 characters); and in a login's watch `ls`
+   (the site's login step again, bench F25: no password field is visible, no log-out control is in the page, and a
+   visible, writable, empty text-like field is the marked login field or has the `id`, `name`, `type` and
+   `autocomplete` stored in `<mark>-f`, when those name it by more than its type) and `lo` (logged out, bench F20's
+   class: no password field is visible, a shown link or control reads as a log-in and not as a sign-up or a stop word,
+   and no log-out control is in the page). After every round,
    with `afterPassword` = the round's type from the arm answer (step 4): the watch
    starts 1 s after the round and probes every 500 ms for at most 15 s, cut 3 s before the fill's deadline (so the
    clear, the hand-over and the report still fit). A failed probe gives no reading; a reading with `rs` false is kept
@@ -1895,9 +1954,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    | password | `!o` | `done`, `left_origin` |
    | password | `otp` | `needs_code` |
    | password | `err` | `rejected`, `password_error` |
-   | password | `pw` and not `kept` (a new page asks again) | `rejected`, `asked_again` |
-   | password | `pw` or `lg`, and `kept` (a filled field is still shown: the site may be at work) | keep watching |
+   | password | `pw`, not `kept` and `mv` (a new page asks again; since v1.4 EF6, bench F15's login side, never in the same document: a page that patched its form, or one that waits for the next document, shows it so) | `rejected`, `asked_again` |
+   | password | `pw` or `lg` (a filled field is still shown: the site may be at work), or `ls` (EF6) | keep watching |
    | password | nothing asked (not `pw`, `lg`, `otp`, `err`) and `cap` (v1.4, EF1b: a challenge, "verify you are human"; it may pass by itself) | keep watching |
+   | password | nothing asked and `lo` (EF6: a log-in offered, no log-out control; a page on its way to the session may still change) | keep watching |
    | password | nothing asked and `mv` | `done` |
    | password | nothing asked, not `mv` (the same document: an SPA may unmount its form while it signs in and show it again with an error) | `done` only after 10 equal readings (5 s) |
 
@@ -1905,12 +1965,19 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    `watch`; after a login-only round `!o` → `wrong_site`/`next_step_origin`, `pw` → round 2, `otp` → `needs_code`,
    `err` → `login_rejected`/`login_error`, `cap` (v1.4: a challenge, often the login step again on a new page whose
    field `vaultd` never marked; it may pass by itself, so it never decides early) → `captcha`/`login_step` (EF1b;
-   `login_rejected`/`captcha` before), `lg` (the login field stayed) → `login_rejected`/`login_stays`, else (the
-   login field is gone and nothing is asked: an e-mail link, a confirmation in an app) → `login_sent`; after a password
-   round `!o` → `done`/`left_origin`, `otp` → `needs_code`, `err` → `rejected`/`password_error`, `pw` or `lg` →
-   `rejected` (a challenge beside a password field that is still asked does not change it: a widget that passes by
-   itself stays on a form that refused the password), else (nothing asked) `cap` → `captcha`/`password_step` (v1.4,
-   EF1b: the site waits for a person; never `done`), `done` when the last reading has `rs` or `mv`, and otherwise
+   `login_rejected`/`captcha` before), `lg` with `nq` and `st` and not `mv` (v1.4, EF6, bench F27: nothing answered
+   the send) → `not_accepted`/`no_effect`, `lg` (the login field stayed) → `login_rejected`/`login_stays`, `ls` (EF6,
+   bench F25: the login step drawn anew, its field empty) → `login_rejected`/`login_step`, else (the login field is
+   gone and nothing is asked: an e-mail link, a confirmation in an app) → `login_sent`; after a password round `!o` →
+   `done`/`left_origin`, `otp` → `needs_code`, `err` → `rejected`/`password_error`, `ls` (EF6, bench F25: the site's
+   login step again, never `rejected` or `done`) → `login_rejected`/`login_step` with `nq` (no request followed the
+   send: the password never left the page), else `timeout`/`login_step` (whether the site took it is unknown: a bot
+   check that failed, an expired step), `pw` or `lg` with `nq` and `st` and not `mv` (EF6, bench F27: nothing answered
+   the send; the password never reached the site) → `not_accepted`/`no_effect`, `pw` or `lg` → `rejected` (a
+   challenge beside a password field that is still asked does not change it: a widget that passes by itself stays on a
+   form that refused the password), else (nothing asked) `cap` → `captcha`/`password_step` (v1.4, EF1b: the site waits
+   for a person; never `done`), `lo` → `timeout`/`logged_out` (EF6, bench F20's class: the page offers a log-in and
+   shows no session; never `done`), `done` when the last reading has `rs` or `mv`, and otherwise
    `timeout`, detail `watch` (the page never settled and never moved: the watch could not tell, and the tab is
    closed). **`done` only when a password went out**; a login-only round never ends `done`. At most two rounds, one
    attempt, no retries: no round ever follows a password round, and a third step ends `no_login_form`, detail
@@ -2005,7 +2072,12 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
      v1.4: of a field marked `new-password` only the words a person reads, its labels, `aria-label` and placeholder,
      never its id or name, which a site may set to `current-password` on its sign-up form; of a field marked
      `current-password` whose id or name reads as a sign-up, `new-account-password` on a forum's sign-up form, the
-     same, EF2);
+     same, EF2; a lone field marked `current-password` by its autocomplete only, no word of it, its id and name
+     included, reading as a current password, is none on a form that is plainly a sign-up, EF5: the control that
+     sends it reads as a sign-up and no control of the group as a log-in, the top page's path or title reads as a
+     sign-up and its title not only as a log-in, no heading of the group reads as a log-in and no link or control of
+     the page as a forgotten password; a one-page sign-up whose only password field says `current-password`, the
+     bench's F23; the login mode's check never takes that exception);
      a password field that already holds a value (`password_filled`); change-password words on a heading or the
      submit control (`changePassword`: change, reset, zmień, сменить… a password; `change_password`); a form whose
      action leaves the allowed origins (`form_action`). The method is checked only when the browser sends (step 6's
@@ -2046,7 +2118,10 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    `password_rules`, `no_fields` (→ `no_signup_form`), `error` (→ `no_signup_form`/`page_error`, or
    `backend_unavailable`/`page_builtins`), `late` (v1.4, EF4: the page function stopped itself before sending, step 6's
    deadline → `timeout`/`page_late`) → their outcomes, nothing sent; a page that never read the drop file →
-   `timeout`/`drop_unread`; one that read it and never said what came of it before the round's deadline (step 7, with
+   `timeout`/`drop_unread`, judged by one more read of the slot that first sets the cancel mark in the same evaluation
+   (`read.js` with `c`, SR-C I3: the last read before the deadline may have run in the page well before it came back,
+   and the page function checks the mark before it decrypts, so `armed` then is final; anything else it says decides
+   as above); one that read it and never said what came of it before the round's deadline (step 7, with
    `SignupResultWait` 8 s: 3 + 8 s from the arm, 5 s after the hand-over until EF4) → `signup_unclear`/`page_result`
    (from then on it fills and sends nothing, but whether it sent before is unknown: the record stays).
 5. **The watch** of step 8, with this table (early: two equal readings with `rs`; at the end: the last reading):
@@ -2056,11 +2131,11 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    | `!o` | `signed_up`, `left_origin` |
    | `err` (a field the fill touched is marked invalid: "e-mail taken") | `signup_unclear`, `field_error` |
    | `pw` and `ac` and not `cap` (v1.4, EF3: the new account's page, logged in: a password change form beside a log-out control, not the sign-up form again) | `signed_up`, `account` |
-   | `pw` and `li` (v1.4, EF2: only the site's login form asks for a password: "confirm your e-mail, then log in" after a sign-up it took, or "that e-mail is registered, log in" after one it refused; never `signed_up`, which would replace the unconfirmed records of the same site and login, §7.4) | `signup_unclear`, `login_page` (`captcha` with `cap`) |
+   | `pw` and `li` (v1.4, EF2: only the site's login form asks for a password: "confirm your e-mail, then log in" after a sign-up it took, or "that e-mail is registered, log in" after one it refused; never `signed_up`, which would mark a login the site may not hold `new`, §7.4) | `signup_unclear`, `login_page` (`captcha` with `cap`) |
    | `pw`, early, not `mv` (v1.4, EF3: the same document still shows a password field, the fill's or a copy a re-render left unmarked, while the site works or a navigation is pending; a browser that evaluates in the waiting document reads the old page until the next one commits) | keep watching |
    | `pw` and `fe` (v1.4, EF3: a field of the agent's part marked invalid beside the form: "username is not available") | `signup_unclear`, `field_error` (also with `cap`) |
-   | `pw` and not `kept`, early (a new page asks for a password: the sign-up form again) | `signup_unclear`, `asked_again` (`captcha` with `cap`) |
-   | `pw` | keep watching; at the end `signup_unclear`, `form_stays` (`captcha` with `cap`) |
+   | `pw` and not `kept`, early (a new page asks for a password: the sign-up form again) | with `rz` (v1.4, EF6, bench F28: every field empty, the e-mail too, and no error) `signup_unclear`, `form_reset`; else `signup_unclear`, `asked_again` (`captcha` with `cap`) |
+   | `pw` | keep watching; at the end: with `rz` `signup_unclear`, `form_reset` (EF6: a site that made the account and emptied the form without a word, so the agent can check the mail or try the login; still unclear, as a wrong `signed_up` costs more); with `nq` and `st` and not `mv` `signup_unclear`, `no_effect` (EF6, bench F27: nothing answered the send; the record stays, as a request over a socket or from a worker is not counted); else `signup_unclear`, `form_stays` (`captcha` with `cap`) |
    | `otp` | `signed_up`, `code` |
    | `nx` (v1.4, EF2: the password went out on a step that is not the last; the site asks for a username, a birth date; EF4: also an empty field beside a submit control the page keeps disabled) | `signup_unclear`, `next_step` (`captcha` with `cap`) |
    | `cap` (v1.4: the form is gone and a challenge shows, "verifying your request") | keep watching (it may pass by itself); at the end `signup_unclear`, `captcha` |
@@ -2111,18 +2186,18 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `done` | the password was sent and the site no longer asks for it (**only when a password went out**); the report carries `tab` (the Paseo backend's hand-over, §9.6 step 9) (detail `left_origin`: the site then moved to an origin the record does not name) | yes | handed over | `done` (the screen says "logged in, then another site" for `left_origin`) |
 | `needs_code` | sent; the site asks for a one-time code (after a password, or after a login-only step); the report carries `tab` like `done` | maybe | handed over | `needs_code` |
 | `login_sent` | a login-only step was sent and the site moved on without asking for a password or a code (an e-mail link, an app confirmation); the report carries `tab` like `done` (v1.1.1) | no | handed over | `login_sent` |
-| `rejected` | the password was sent and the site still asks for it, or marked it invalid (every filled field is emptied after every outcome, §9.6 step 9); detail `password_error` (an error mark), `asked_again` (a new page asks again), or none (still asked at the end of the watch) | yes | closed | `rejected` |
-| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`; v1.4, EF2: also the step shown again on a new page with its own login field marked invalid) (v1.1.1) | no | closed | `login_rejected` |
+| `rejected` | the password was sent and the site still asks for it, or marked it invalid (every filled field is emptied after every outcome, §9.6 step 9); detail `password_error` (an error mark), `asked_again` (a new page asks again), or none (still asked at the end of the watch); never for the site's login step again or a send nothing answered (v1.4, EF6) | yes | closed | `rejected` |
+| `login_rejected` | a login-only step was sent and the site did not go on to a password step: the login field stayed (detail `login_stays`) or shows an error (`login_error`; v1.4, EF2: also the step shown again on a new page with its own login field marked invalid), or the step was drawn anew with its field empty (`login_step`, v1.4 EF6; also after a password round when no request followed its send: the password never left the page) (v1.1.1) | no | closed | `login_rejected` |
 | `captcha` | v1.4 (EF1b): a login step (detail `login_step`) or a password step (`password_step`) was sent and the site shows a challenge ("verify you are human": §9.6 step 8's `cap`) with nothing else asked: it waits for a person. Never `done`, `login_sent` or `login_rejected`; the report carries `tab` like `done` | no (`login_step`), yes (`password_step`) | handed over | `captcha` (the record is neither marked used nor changed) |
-| `not_accepted` | the form did not take the values: a filled field was empty again right after the fill (detail `value_reset`), the submit control stayed disabled (`button_disabled`), the click hit a show-password toggle (`wrong_control`), or the browser found the form invalid (`form_invalid`), so nothing was sent (v1.1.1) | no | closed | `not_accepted` |
+| `not_accepted` | the form did not take the values: a filled field was empty again right after the fill, or a password field held a value of another length, also after one refill (detail `value_reset`), the submit control stayed disabled (`button_disabled`), the click hit a show-password toggle (`wrong_control`), or the browser found the form invalid (`form_invalid`), so nothing was sent (v1.1.1); or (a login, v1.4 EF6) the send drew no answer: no navigation, no request the page function's observers counted, the filled fields as it left them, no error (`no_effect`) | no | closed | `not_accepted` |
 | `wrong_site` | a page or frame origin is not in the record's origins (`tab_origin`, `page_origin`, `arm`, `page`), the form would go to another origin (`form_action`), or only the login went out and the next step is on an origin the record does not name (`next_step_origin`) | no, or the login only | closed | `wrong_site` |
 | `no_login_form` | no usable fields (`no_fields`; `no_textbox`, no text box in Paseo's snapshot, is sent only by a `vaultd` before v1.1.5), or no way to send the form (`detail` `no_submit`), or a form that would send by GET (`form_method`; also when the URL of the tab to be handed over carries the password, §9.6 step 9: the tab is closed); the login opener (§9.6 step 2, v1.1.4) found no login control (`no_trigger`), several (`many_triggers`), or clicked one and no login field showed within 6 s (`trigger_no_form`) | no, or by the page's own GET | closed | `no_login_form` |
 | `target_gone` | the tab or agent does not exist, or the agent did not make the target with `vault_target` in the last 30 minutes (`unbound`) | no | closed | `target_gone` |
 | `backend_unavailable` | Paseo (or the browser module) did not answer, refused `vaultd` (`paseo_auth`, §9.6: its agent endpoint turned off or moved), found no owner socket or one that failed its checks (`paseo_socket`, §9.6), could not open `vaultd`'s tab (`new_tab`), or a page builtin that no pristine one can stand in for is not native (`page_builtins`, §9.6 step 4) | no | closed | `failed` |
-| `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved), or the page function outlived its round's deadline and stopped before sending (`page_late`, v1.4 EF4; `page_result`: a login's page function that never said what came of the round); for a sign-up only when nothing was sent (`drop_unread`, `deadline` before the upload, `page_late`) | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
+| `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved), or the page function outlived its round's deadline and stopped before sending (`page_late`, v1.4 EF4; `page_result`: a login's page function that never said what came of the round), or (v1.4, EF6) after a password round the site's login step again after a request (`login_step`) or a page that offers a log-in and shows no log-out control (`logged_out`): the watch cannot tell what the site did with the password; for a sign-up only when nothing was sent (`drop_unread`, `deadline` before the upload, `page_late`) | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (detail `mode`: a mode the backend does not know, a sign-up's context without the phone's mint mark or a marked envelope for a login, or a mode other than the key's; `target`: a target other than the key's, §9.5) | no | closed | `failed` |
 | `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code), or the site answered with the new account's page (v1.4, EF3, detail `account`: a password change form beside a log-out control) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
-| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error` (since v1.4 EF3 also a field of the agent's part marked invalid beside the form), `asked_again`, `form_stays`, `captcha` (v1.4: a challenge shows, never `signed_up`), `login_page` (v1.4, EF2: only the site's login form asks for a password), `next_step` (v1.4, EF2: a further sign-up step asks for more), `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
+| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error` (since v1.4 EF3 also a field of the agent's part marked invalid beside the form), `asked_again`, `form_stays`, `captcha` (v1.4: a challenge shows, never `signed_up`), `login_page` (v1.4, EF2: only the site's login form asks for a password), `next_step` (v1.4, EF2: a further sign-up step asks for more), `form_reset` (v1.4, EF6: the form again, every field empty, no error), `no_effect` (v1.4, EF6: nothing answered the send), `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
 | `no_signup_form` | v1.4: no sign-up form the fill may take (`no_password`, `many_passwords`, `current_password`, `password_filled`, `change_password`, `form_action`, `login_form`, `no_evidence`, `many_forms`, `no_fields`, `no_submit`, `form_method`, `page_error`) | no | the agent's, stays | the record is deleted |
 | `login_mismatch` | v1.4: the sign-up form's login field holds another login than the request's | no | the agent's, stays | the record is deleted |
 | `password_rules` | v1.4: the password does not fit a password field's `minlength`, `maxlength` or `pattern` (`min_length`, `max_length`, `pattern`); nothing was filled | no | the agent's, stays | the record is deleted |

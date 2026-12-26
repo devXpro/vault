@@ -22,7 +22,8 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
 - **The sign-up's record**: marked `unconfirmed` until the site took the password, then `new` for a day; its page says
   who created it through which receiver (`Created`) and, while the site did not show that it took it, what to check.
   A new attempt for the same site and login gets its own alias (`example.com-2`) and replaces an unconfirmed one only
-  once the site took it. A sign-up never moves `recent`. The activity has the new words. An approval on another
+  once a login with it went through (its first `done`; SR-C L2: a `signed_up` reading no longer does, since a site that
+  took the earlier attempt may answer a later one with a page that reads so). A sign-up never moves `recent`. The activity has the new words. An approval on another
   iPhone than the one the receiver was paired with ends `device_changed` before anything is saved; a receiver's
   `timeout` (nothing filled) deletes the record; an unconfirmed record makes an older login of the site need a short
   name only when it could stand in for it (the same site text). The page's `pattern` never goes to the phone (the
@@ -99,6 +100,53 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   `requestSubmit()`, which sent it natively to an address that only leads home (`done` for a right and a wrong
   password alike); a sign-up's second step that says no sign-up but keeps its submit control disabled until a username
   is given is `signup_unclear`, detail `next_step`, no longer `signed_up`.
+- **The fill engine after R1's comparison with v1.4.0 and the campaign's next findings** (EF5): logins v1.4.0 filled
+  and the engine since EF1/EF4 refused fill again. The pristine frame is proven without calling a function of the page
+  (its window is the one new child of the form window at an index, never the page's `contentWindow` getter), and the
+  page's builtins it is made through only need to be native, as in v1.4.0: a `Proxy` or a bound function there (an
+  anti-fraud kit's `getOwnPropertyDescriptor`, `Reflect.apply`, `createElement`...) beside an ordinary timer
+  wrapper no longer refuses the page `page_builtins`, and when the page's `Reflect.apply` or
+  `getOwnPropertyDescriptor` is such a hook, the frame's serve every later call, so the hook never gets a value (until
+  now, without a frame, a `Proxy` of `Reflect.apply` was called with every value, as in v1.4.0); a page whose consent
+  manager wraps every way to add a node it knows of, the parser's too, gets its frame by a range that surrounds it; a
+  login's password step in round 2 that sets `new-password` beside a "Next" button, nothing on it reading as a log-in,
+  is filled (it was refused `no_login_form`, detail `signup`; a one-field registration form is still refused in round
+  1, and in round 2 when a heading, control or path reads as a sign-up); a page with no frame and a replaced
+  `Date.now` counts its round's deadline by its native `performance.now`, no longer refused. Sign-ups: a one-page
+  sign-up whose only password field says `current-password` takes the new password when the form is plainly a
+  sign-up (its control, the page's path or title; no log-in heading or forgotten-password link), no longer
+  `no_signup_form`, detail `current_password`.
+- **A challenge that refused the send** (EF5, bench F24): a sign-up answered with the form again and the site's
+  message that its challenge refused it ("There was an error validating recaptcha", "verify that you are not a robot":
+  an error message without links or controls that names a captcha) ends `signup_unclear`, detail `captcha`, no
+  longer `asked_again`; a login step answered so ends `captcha`, detail `login_step`. The words count as whole words
+  only (SR-C L4): a Ukrainian or Polish maintenance banner ("технічні роботи", "roboty serwisowe") is no challenge.
+- **After the security review SR-C**: a page with an element named "1" and no frame (a numbered step) gets its
+  pristine realm again (the proof read past the window's children into its prototype chain, and such a page was
+  refused `page_builtins` beside an ordinary timer wrapper); a page that removes the pristine frame (an iframe
+  blocker) ends `backend_unavailable`, detail `page_builtins`, nothing sent, instead of stalling until `vaultd` kept
+  the sign-up's record as if the form had gone out; the paste imitation's event dictionaries have no prototype, so a
+  getter a page put on `Object.prototype` never runs with a value; a sign-up's `drop_unread` is judged after the
+  cancel mark, by one more read of the slot.
+- **Outcomes that claim no more than the receiver saw** (EF6, the bench's F25, F27, F28 and F20's class): a send that
+  nothing answered (no navigation, no request of the page, every filled field as it was, no error) ends a sign-up
+  `signup_unclear`, detail `no_effect` (the record kept), and a login `not_accepted`, detail `no_effect`, no longer as
+  if the site had answered (`form_stays`, `rejected`); a field a framework emptied right after the fill gets its value
+  once more before the send, and a password field the page cut to another length is `not_accepted`, detail
+  `value_reset`, nothing sent; a login whose password round ends on the site's login step drawn anew is
+  `login_rejected`, detail `login_step`, when nothing followed the send, else `timeout`, detail `login_step`, never
+  `rejected` ("password refused") or `done`, and after the login step alone `login_rejected`, no longer `login_sent`; a
+  login whose password round ends on a page that offers a log-in and shows no log-out control is `timeout`, detail
+  `logged_out`, never `done`; a password field shown again without its mark in the same document (a page that patched
+  its form, a document waiting for the next one) is no longer `rejected`, detail `asked_again`, before the page moved;
+  a sign-up whose form comes back with every field empty, the e-mail too, and no word is `signup_unclear`, detail
+  `form_reset`, no longer `form_stays`. `vault_wait` tells the assistant those two sign-up details apart: after
+  `form_reset` to look for a confirmation e-mail or try `vault_login`, after `no_effect` that the site may not have the
+  form.
+- **Two send controls the bench met** (EF6, F27): a sign-up step whose form holds no control of its own is sent by
+  the one control beside it ("Next" beside "Back") when none around reads as a sign-up, no longer by
+  `requestSubmit`, which such a page ignores; a typeless "More..." button inside a consent box's label is no longer
+  pressed as the form's send control when the form has its own.
 - **Paseo plugin 1.5.0:** `vaultd`'s sign-up pre-check and mode, the fill engine above.
 
 ## [1.4.0] - 2026-12-25

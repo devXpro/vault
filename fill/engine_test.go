@@ -528,11 +528,11 @@ func TestWordsFile(t *testing.T) {
 // A sign-up's watch never ends with a login's outcome, whatever the probe reads (EF2, the bench's F11): every
 // reading, early or at the end, is signed_up, signup_unclear or "keep watching" (early only).
 func TestSignupWatchOutcomes(t *testing.T) {
-	const flags = 13
+	const flags = 16
 	for bits := range 1 << flags {
 		b := func(i int) bool { return bits&(1<<i) != 0 }
 		r := reading{O: b(0), Pw: b(1), Otp: b(2), Lg: b(3), Err: b(4), Kept: b(5), Rs: b(6), Mv: b(7), Cap: b(8),
-			Li: b(9), Nx: b(10), Fe: b(11), Ac: b(12)}
+			Li: b(9), Nx: b(10), Fe: b(11), Ac: b(12), Nq: b(13), St: b(14), Rz: b(15)}
 		for _, same := range []int{1, 2, sameDocDone} {
 			for _, early := range []bool{true, false} {
 				res, ok := decideSignup(r, same, early)
@@ -558,6 +558,55 @@ func TestSignupWatchOutcomes(t *testing.T) {
 				case r.O && r.Pw && r.Ac && !r.Cap && !r.Err && res != result(SignedUp, "account"):
 					// F14: the account page with a password change form is signed_up.
 					t.Fatalf("%+v: %+v, want signed_up/account", r, res)
+				case res.Detail == "form_reset" && (!r.Rz || !r.Pw):
+					// EF6 (F28): form_reset only for a form shown again with every field empty.
+					t.Fatalf("%+v: form_reset", r)
+				case res.Detail == "no_effect" && (early || !r.unanswered() || !r.Pw):
+					// EF6 (F27): no_effect only at the end, and only when nothing answered the send.
+					t.Fatalf("%+v (early %v): no_effect", r, early)
+				case res.Outcome == SignupUnclear && res.Detail == "form_stays" && r.Rz:
+					t.Fatalf("%+v: form_stays for a reset form", r)
+				}
+			}
+		}
+	}
+}
+
+// EF6: a login's watch never claims more than it saw, whatever the probe reads: rejected only when the password went
+// out and a field still asks for it or one is marked invalid (never for the site's login step again, never when nothing
+// answered the send), done never for a page that offers a log-in without a session or shows the login step again,
+// login_sent never for the login step drawn anew.
+func TestLoginWatchHonest(t *testing.T) {
+	const flags = 15
+	for bits := range 1 << flags {
+		b := func(i int) bool { return bits&(1<<i) != 0 }
+		r := reading{O: b(0), Pw: b(1), Otp: b(2), Lg: b(3), Err: b(4), Kept: b(5), Rs: b(6), Mv: b(7), Cap: b(8),
+			Fe: b(9), Nq: b(10), St: b(11), Ls: b(12), Lo: b(13)}
+		afterPassword := b(14)
+		for _, same := range []int{1, 2, sameDocDone} {
+			for _, early := range []bool{true, false} {
+				res, next, ok := decide(r, afterPassword, same, early)
+				switch {
+				case !ok && early:
+				case !ok:
+					t.Fatalf("%+v at the end: no decision", r)
+				case next:
+				case !detailCode.MatchString(res.Detail) && res.Detail != "":
+					t.Fatalf("%+v: detail %q", r, res.Detail)
+				case !afterPassword && (res.Outcome == Rejected || res.Outcome == Done):
+					t.Fatalf("%+v: %s after a login-only round", r, res.Outcome)
+				case res.Outcome == Rejected && r.Ls && !r.Pw && !r.Err:
+					t.Fatalf("%+v (early %v): rejected for the login step again", r, early)
+				case res.Outcome == Rejected && r.unanswered() && !r.Err && !early:
+					t.Fatalf("%+v: rejected though nothing answered the send", r)
+				case res.Outcome == Rejected && res.Detail == "asked_again" && !r.Mv:
+					t.Fatalf("%+v: asked_again on the same document", r)
+				case res.Outcome == Done && r.O && (r.Lo || r.Ls):
+					t.Fatalf("%+v (early %v): done for a page that offers a log-in or the login step", r, early)
+				case res.Outcome == LoginSent && r.Ls:
+					t.Fatalf("%+v: login_sent for the login step drawn anew", r)
+				case res.Detail == "no_effect" && (early || !r.unanswered()):
+					t.Fatalf("%+v (early %v): no_effect", r, early)
 				}
 			}
 		}

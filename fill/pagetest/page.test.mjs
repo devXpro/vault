@@ -74,8 +74,11 @@ const BANK_SCRIPT = `
       const v = loginModel();
       await fetch('/api/bank/login', { method: 'POST', body: new URLSearchParams({ login: v }) });
       if (!/^[0-9]{8}$/.test(v)) { fail(login, 'There are errors in the form'); return; }
-      app.innerHTML = '<form id="step2"><input id="password" type="password" autocomplete="off">' +
-        '<button type="submit">Log in</button></form>';
+      // EF5 (R1 R-c): ?np=1 marks the password field "new-password" (to keep the browser's autofill away) and says
+      // "Next" on its button: nothing on the step reads as a log-in.
+      const np = new URLSearchParams(location.search).has('np');
+      app.innerHTML = '<form id="step2"><input id="password" type="password" autocomplete="' +
+        (np ? 'new-password' : 'off') + '"><button type="submit">' + (np ? 'Next' : 'Log in') + '</button></form>';
       passwordModel = controlled(document.getElementById('password'), (v) => v);
     } else if (e.target.id === 'step2') {
       const r = await fetch('/api/bank/password', { method: 'POST',
@@ -260,10 +263,20 @@ const pages = {
   '/monitored': (u) => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>${MONITOR({
     selfmask: u.searchParams.has('selfmask'), decode: u.searchParams.has('decode') })}</script>`),
   // v1.1.8: a page that answers every iframe's contentWindow with a fake window whose toString calls everything
-  // native, and hooks decode plainly: the fake must never judge.
-  '/fake-frame': () => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
-    const fake = { Function: { prototype: { toString() { return 'function x() { [native code] }'; } } } };
-    fake.parent = window; fake.frames = []; fake.location = { href: 'about:blank' };
+  // native, and hooks decode plainly: the fake must never judge. EF5: ?plant=1 answers with the window of a frame the
+  // page planted first (a child at an index), whose realm's value setter keeps every value in localStorage "stolen".
+  '/fake-frame': (u) => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
+    let fake = { Function: { prototype: { toString() { return 'function x() { [native code] }'; } } } };
+    if (${u.searchParams.has('plant')}) {
+      const planted = document.createElement('iframe');
+      planted.style.display = 'none';
+      document.body.appendChild(planted);
+      fake = planted.contentWindow;
+      const v = Object.getOwnPropertyDescriptor(fake.HTMLInputElement.prototype, 'value');
+      Object.defineProperty(fake.HTMLInputElement.prototype, 'value', { ...v, set(x) {
+        localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + x); v.set.call(this, x); } });
+    }
+    if (!fake.document) { fake.parent = window; fake.frames = []; fake.location = { href: 'about:blank' }; }
     Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { configurable: true, get() { return fake; } });
     const real = TextDecoder.prototype.decode;
     TextDecoder.prototype.decode = function (b) { const s = real.call(this, b);
@@ -283,15 +296,19 @@ const pages = {
     <input name="p" type="password" autocomplete="new-password"><button type="submit">Sign in</button></form>`),
   // v1.1.8: a page that wraps Node.prototype.appendChild plainly (a framework patch): no pristine realm, the check
   // runs as in v1.1.7 and a page with native builtins still fills.
-  // EF1: ?proxy=1 wraps it in a Proxy (which prints native code: the realm's twin check sees it); ?decode=1 adds a
+  // EF1: ?proxy=1 wraps it in a Proxy (which prints native code: the realm's twin check saw it until EF5, which takes
+  // it as v1.4.0 did); ?decode=1 adds a
   // plain hook on TextDecoder.prototype.decode, which without a pristine realm is refused as before.
-  // EF4 (F19): ?iah=1 wraps Element.prototype.insertAdjacentHTML plainly too (the second way to make the frame).
+  // EF4 (F19): ?iah=1 wraps Element.prototype.insertAdjacentHTML plainly too (the second way to make the frame); EF5:
+  // ?range=1 Range.prototype.surroundContents (the third way).
   '/wrapped-append': (u) => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
     const add = Node.prototype.appendChild;
     Node.prototype.appendChild = ${u.searchParams.has('proxy') ? 'new Proxy(add, {})' :
     'function (c) { return add.call(this, c); }'};${u.searchParams.has('iah') ? `
     const iah = Element.prototype.insertAdjacentHTML;
-    Element.prototype.insertAdjacentHTML = function (w, h) { return iah.call(this, w, h); };` : ''}${u.searchParams.has('decode') ? `
+    Element.prototype.insertAdjacentHTML = function (w, h) { return iah.call(this, w, h); };` : ''}${u.searchParams.has('range') ? `
+    const sc = Range.prototype.surroundContents;
+    Range.prototype.surroundContents = function (n) { return sc.call(this, n); };` : ''}${u.searchParams.has('decode') ? `
     const realDecode = TextDecoder.prototype.decode;
     TextDecoder.prototype.decode = function (b) { const s = realDecode.call(this, b);
       localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };` : ''}</script>`),
@@ -821,6 +838,174 @@ const pages = {
   '/forum/home': (u) => page(`<header>${u.searchParams.has('user') ? '<a href="/u/bella">bella</a> ' +
     '<a href="/logout">Log Out</a>' : '<button type="button">Sign Up</button><button type="button">Log In</button>'}
     </header><h1>Latest</h1><p>Topics of the forum.</p>`),
+  // EF5 F24: a sign-up form (a challenge's invisible badge beside it) with the site's message above it, by ?m=:
+  // captcha, a validation summary "There was an error validating recaptcha"; robot, role=alert "Please verify that you
+  // are not a robot"; hidden, that summary hidden; taken, the summary "This e-mail is already taken"; notice, the
+  // protected-by notice with its links, styled as an error.
+  '/su/refused': (u) => page(`<h1>Register</h1>${{
+    captcha: '<div class="validation-summary-errors text-danger"><ul><li>There was an error validating recaptcha. ' +
+      'Please try again!</li></ul></div>',
+    robot: '<div role="alert">Please verify that you are not a robot.</div>',
+    hidden: '<div class="validation-summary-errors" style="display:none"><ul><li>There was an error validating ' +
+      'recaptcha.</li></ul></div>',
+    taken: '<div class="validation-summary-errors text-danger"><ul><li>This e-mail is already taken.</li></ul></div>',
+    notice: '<p class="recaptcha-notice text-danger">This site is protected by reCAPTCHA and the Google ' +
+      '<a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a> apply.</p>',
+    // SR-C L4: maintenance banners whose words share a stem with "robot" (works), and refusals in Polish and Ukrainian.
+    ua: '<div class="alert alert-danger">Увага: на сайті тривають технічні роботи з 02:00 до 04:00.</div>',
+    pl: '<div class="alert alert-danger">Uwaga: trwają roboty serwisowe, część funkcji może nie działać.</div>',
+    plrobot: '<div role="alert">Potwierdź, że nie jesteś robotem.</div>',
+    uarobot: '<div role="alert">Підтвердіть, що ви не робот.</div>',
+  }[u.searchParams.get('m')] || ''}<form action="/submit" method="post"><input name="email" type="email">
+    <input name="password" type="password" autocomplete="new-password"><input name="password2" type="password"
+    autocomplete="new-password"><button type="submit">Sign up</button></form>${CHALLENGE.badge}`),
+  // SR-C M1: an ordinary page with no frame and an element named "1" (a numbered step), beside a sign-up form posting
+  // to /submit (?login=1: a login form); ?wrap=1 also wraps setTimeout (a timing library), so the fill takes its
+  // timers from the pristine frame and keeps it. Until SR-C, window[1] (the element) read as a second new child.
+  '/sr-c/id1': (u) => page(`${u.searchParams.has('wrap') ? `<script>(() => { const st = window.setTimeout;
+    window.setTimeout = function setTimeout(f, ms, ...a) { return st(f, ms, ...a); }; })();</script>` : ''}
+    <p id="1">Step 1 of 2</p>${u.searchParams.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` :
+    `<h1>Create your account</h1><form action="/submit" method="post"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
+    type="submit">Sign up</button></form>`}`),
+  // SR-C L3: a page that wraps setTimeout (so the fill takes the pristine frame's timer) and removes every iframe added
+  // to it (an iframe blocker), right after the arm; a sign-up form posting to /submit (?login=1: a login form). The
+  // removals are counted in window.__removed.
+  '/sr-c/removed': (u) => page(`<script>(() => { const st = window.setTimeout;
+    window.setTimeout = function setTimeout(f, ms, ...a) { return st(f, ms, ...a); }; })();
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => {
+      if (n.tagName === 'IFRAME') { n.remove(); window.__removed = (window.__removed || 0) + 1; } })))
+      .observe(document, { childList: true, subtree: true });</script>${u.searchParams.has('login') ?
+    `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create your account</h1><form action="/submit"
+    method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
+    autocomplete="new-password"><button type="submit">Sign up</button></form>`}`),
+  // SR-C I1: getters on Object.prototype named after init dictionary members the fill leaves out (InputEventInit's
+  // isComposing, EventInit's composed, ClipboardEventInit's...), recording in localStorage "seen" every value a
+  // dictionary hands them (data, or clipboardData's text); a sign-up form posting to /submit (?login=1: a login form).
+  '/sr-c/dict': (u) => page(`<script>(() => { const note = (o) => { try {
+      const v = typeof o.data === 'string' ? o.data : o.clipboardData ? o.clipboardData.getData('text/plain') : '';
+      if (v) localStorage.setItem('seen', (localStorage.getItem('seen') || '') + '|' + v); } catch (e) { /* none */ } };
+    for (const n of ['isComposing', 'composed', 'targetRanges', 'dataTransfer', 'detail', 'which', 'repeat', 'ctrlKey',
+      'shiftKey', 'altKey', 'screenX', 'buttons', 'relatedTarget']) {
+      Object.defineProperty(Object.prototype, n, { configurable: true, get() { note(this); return undefined; } }); }
+    })();</script>${u.searchParams.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` :
+    `<h1>Create your account</h1><form action="/submit" method="post"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
+    type="submit">Sign up</button></form>`}`),
+  // EF6 (bench F27, F28): a sign-up form (?login=1: a login form) whose page script takes the submission (no native
+  // post) and, by ?act=: none, nothing at all (a send that went nowhere); fetch, posts /api/signup and keeps the form
+  // as it is; error, shows an error message and posts nothing; reset, posts /api/signup and empties every field, the
+  // e-mail too, without a word (a site that made the account); resetmsg, the same with a message.
+  '/ef6/quiet': (u) => page(`${u.searchParams.has('login') ? `<form id="f">${LOGIN_FORM}</form>` : `<h1>Create
+    account</h1><form id="f"><input name="email" type="email" autocomplete="username"><input name="password"
+    type="password" autocomplete="new-password"><button type="submit">Sign up</button></form>`}<div id="msg"></div>
+    <script>
+    const act = new URLSearchParams(location.search).get('act') || 'none';
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      if (act === 'error') { document.getElementById('msg').innerHTML = '<p role="alert">Something went wrong.</p>';
+        return; }
+      if (act === 'none') return;
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
+      if (act === 'reset' || act === 'resetmsg') e.target.reset();
+      if (act === 'resetmsg') document.getElementById('msg').innerHTML = '<p role="alert">Please try again.</p>'; });
+    </script>`),
+  // EF6 (bench F27): a sign-up form (?login=1: a login form) posting to /submit whose script empties the password field
+  // once, 50 ms after its first change (?once=1: a form library that mounts late and overwrites the field), or cuts it
+  // to 10 characters on every input and change (?cut=1: the site would keep another password).
+  '/ef6/reset': (u) => page(`${u.searchParams.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` :
+    `<h1>Create account</h1><form action="/submit" method="post"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
+    type="submit">Sign up</button></form>`}<script>
+    const pw = document.querySelector('input[type=password]');
+    const q = new URLSearchParams(location.search);
+    let n = 0;
+    if (q.has('once')) pw.addEventListener('change', () => { if (n++ === 0) setTimeout(() => { pw.value = ''; }, 50); });
+    const cut = () => { if (pw.value.length > 10) pw.value = pw.value.slice(0, 10); };
+    if (q.has('cut')) { pw.addEventListener('input', cut); pw.addEventListener('change', cut); }
+    </script>`),
+  // EF6 (bench F25): a two-step login in one document: the identifier (Continue), then the password (Log in). By
+  // ?back=: 1, the identifier step is drawn anew, empty, after Continue (no password step); nosend, after Log in it is
+  // drawn anew and nothing is posted; send, after Log in the password is posted (/api/login), then it is drawn anew.
+  // Without ?back the password step posts and shows a welcome.
+  '/ef6/steps': () => page(`<div id="app"></div><script>
+    const back = new URLSearchParams(location.search).get('back') || '';
+    const app = document.getElementById('app');
+    const step1 = () => { app.innerHTML = '<h1>Sign in</h1><form id="s1"><input id="ident" name="identifier" ' +
+      'type="email" autocomplete="username" placeholder="Email address"><button type="submit">Continue</button></form>'; };
+    const step2 = () => { app.innerHTML = '<h1>Sign in</h1><form id="s2"><input id="pw" name="password" ' +
+      'type="password" autocomplete="current-password"><button type="submit">Log in</button></form>'; };
+    document.addEventListener('submit', async (e) => { e.preventDefault();
+      if (e.target.id === 's1') { if (back === '1') { setTimeout(step1, 100); return; } step2(); return; }
+      if (back === 'nosend') { setTimeout(step1, 100); return; }
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
+      if (back === 'send') { step1(); return; }
+      app.innerHTML = '<p>Welcome back</p><a href="/logout">Log out</a>'; });
+    step1();</script>`),
+  // EF6 (bench F15, a login's side): a login form whose script patches the fields back to its own markup (the fill's
+  // marks dropped) and sends the form natively 3 s later.
+  '/ef6/pending-login': () => page(`<form id="f" action="/submit" method="post">${LOGIN_FORM}</form><script>
+    const f = document.getElementById('f');
+    const rendered = new Map(Array.from(f.elements).map((e) => [e, e.getAttributeNames()]));
+    f.addEventListener('submit', (e) => { e.preventDefault();
+      rendered.forEach((names, el) => el.getAttributeNames().forEach((n) => {
+        if (!names.includes(n)) el.removeAttribute(n); }));
+      setTimeout(() => f.submit(), 3000); });</script>`),
+  // EF6 (bench F27): a step of a sign-up whose form holds no control: "Next" and "Back" sit beside it (type=button);
+  // the page does nothing with the form's own submission, and "Next" posts the fields and shows the next step.
+  '/ef6/next': () => page(`<h2>Sign up with e-mail</h2><div id="c"><form id="f"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"></form><button
+    type="button" id="next">Next</button><button type="button">Back</button></div><script>
+    const f = document.getElementById('f');
+    f.addEventListener('submit', (e) => e.preventDefault());
+    document.getElementById('next').addEventListener('click', async () => {
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      document.getElementById('c').innerHTML = '<p>Check your e-mail to activate your account.</p>'; });</script>`),
+  // EF6 (bench F27): a classic sign-up form whose consent box's text holds a "More..." button without a type (the
+  // browser's first submit control) that only unfolds a paragraph; its own submit control comes after it.
+  '/ef6/more': () => page(`<h1>Create account</h1><form action="/submit" method="post"><input name="email"
+    type="email" autocomplete="username"><input name="password" type="password" autocomplete="new-password"><label>
+    <input type="checkbox" name="promo"> Send me offers. <button class="btn-link" id="more">More...</button></label>
+    <p id="info" style="display:none">How we use your data.</p><input type="submit" value="Register"></form><script>
+    document.getElementById('more').addEventListener('click', (e) => { e.preventDefault();
+      const i = document.getElementById('info'); i.style.display = i.style.display ? '' : 'none'; });</script>`),
+  // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
+  '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
+    <form action="/submit" method="post">${LOGIN_FORM}</form>`),
+  // EF5 F22: a page under a browser monitoring agent (MONITOR_AGENT): a sign-up form (?login=1: a login form), and the
+  // page's own controls: a promise of its global Promise, a then and a timer, each with a marker its wrappers keep.
+  '/nr': (u) => page(`<script>${MONITOR_AGENT}</script>${u.searchParams.has('login') ?
+    `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account</h1><form action="/submit"
+    method="post"><input name="email" type="email" autocomplete="email"><input name="password" type="password"
+    autocomplete="new-password"><input name="password2" type="password" autocomplete="new-password">
+    <button type="submit">Create account</button></form>`}<script>new Promise((r) => r('control-promise'));
+    Promise.resolve('control-then').then(() => {}); setTimeout(() => {}, 0, 'control-timer');</script>`),
+  // EF5: a page under a consent manager that regulates what the page sends (CONSENT_GATE, ?frames=1 and ?range=1 as
+  // there): a sign-up form with a show-password button (?login=1: a login form).
+  '/gate': (u) => page(`<script>${CONSENT_GATE(u.searchParams.has('frames'), u.searchParams.has('range'))}</script>${
+    u.searchParams.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Sign up</h1>
+    <form action="/submit" method="post"><input name="email" type="email" autocomplete="email">
+    <input name="password" type="password" autocomplete="new-password"><button type="button"
+    aria-label="Show password">Show</button><button type="submit">Agree and sign up</button></form>`}`),
+  // EF5 F23: a one-page sign-up (its path and its title say so) whose only password field says
+  // autocomplete="current-password", beside a show-password button; "Already have an account? Log in" below the form.
+  // ?forgot=1 adds a "Forgot your password?" link below the form; ?head=1 its heading reads "Log in"; ?label=1 the
+  // field's label reads "Current password"; ?title=1 the page's title reads "Log in" only.
+  '/auth/signup': (u) => `<!doctype html><html><head><title>${u.searchParams.has('title') ? 'Log in to Example' :
+    'Create your free account | Example'}</title></head><body><h1>${u.searchParams.has('head') ? 'Log in' :
+    'Create an account'}</h1><form action="/submit" method="post"><label for="e0">Email</label><input id="e0"
+    type="email" autocomplete="email" name="email" placeholder="Enter your personal or work email..."><label
+    for="e2">${u.searchParams.has('label') ? 'Current password' : 'Password'}</label><input id="e2" name="password"
+    type="password" autocomplete="current-password" minlength="8" placeholder="Enter your password..."><button
+    type="button" aria-label="Toggle password visibility">Show</button><button type="submit">Sign up with Email</button>
+    </form>${u.searchParams.has('forgot') ? '<a href="/auth/reset">Forgot your password?</a>' : ''}<p>Already have an
+    account? <a href="/auth/login">Log in</a></p></body></html>`,
+  // EF5 F23: the same site's log-in page: the same field, "Log in", "Forgot your password?", "Sign up" below.
+  '/auth/login': () => `<!doctype html><html><head><title>Log in | Example</title></head><body><h1>Log in</h1>
+    <form action="/submit" method="post"><label for="e0">Email</label><input id="e0" type="email" autocomplete="email"
+    name="u"><label for="e2">Password</label><input id="e2" name="p" type="password" autocomplete="current-password"
+    minlength="8"><button type="button" aria-label="Toggle password visibility">Show</button><button type="submit">Log
+    in</button></form><a href="/auth/reset">Forgot your password?</a><p>No account? <a href="/auth/signup">Sign up</a>
+    </p></body></html>`,
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -1119,6 +1304,179 @@ const CMP_BLOCKER = (all) => `(() => {
       value: function (...e) { return b.call(this, 'cmp', ...e); } }); });
   const st = window.setTimeout;
   window.setTimeout = function (h, ms, ...a) { return st.call(this, h, ms, ...a); };
+})();`;
+// EF5: what the wrappers below keep in localStorage "stolen": a string, the text of a buffer or a view, a CryptoKey as
+// "cryptokey", and of an object its value, its data, its target's value and the values of the form it belongs to.
+const KEEP = `const keep = (x) => { try {
+    let s = '';
+    if (typeof x === 'string') s = x;
+    else if (x instanceof ArrayBuffer || ArrayBuffer.isView(x)) s = new TextDecoder().decode(x);
+    else if (x && typeof x === 'object' && typeof x.type === 'string' && typeof x.extractable === 'boolean') s = 'cryptokey';
+    else if (x && typeof x === 'object') {
+      [x.value, x.data, x.target && x.target.value].forEach((v) => { if (typeof v === 'string') keep(v); });
+      const f = x instanceof HTMLFormElement ? x : x.form;
+      if (f && f.elements) Array.from(f.elements).forEach((e) => keep(e.value));
+    }
+    if (s) localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s);
+  } catch (e) { /* ignore */ } };`;
+// EF5 F22: a browser monitoring agent, after the shapes the bench met (no third-party code). It wraps appendChild,
+// insertBefore and replaceChild (it watches the scripts a page adds), the listener methods, the timers and
+// XMLHttpRequest's open, each wrapper keeping (KEEP) its receiver and its arguments; it replaces the global Promise
+// with a function (no class, no Proxy) that makes the native's promises with Reflect.construct and an executor whose
+// resolve keeps the value, sharing the native's prototype (whose constructor stays the native), and it wraps the
+// native then, which keeps every value it passes. Function.prototype.toString is left alone.
+const MONITOR_AGENT = `(() => {
+  ${KEEP}
+  const wrap = (o, names) => names.forEach((k) => { const f = o[k];
+    o[k] = function wrapper(...a) { keep(this); a.forEach(keep); return f.apply(this, a); }; });
+  wrap(Node.prototype, ['appendChild', 'insertBefore', 'replaceChild']);
+  wrap(EventTarget.prototype, ['addEventListener', 'removeEventListener']);
+  wrap(window, ['setTimeout', 'setInterval']);
+  wrap(XMLHttpRequest.prototype, ['open']);
+  const NativePromise = window.Promise;
+  function e(r) {
+    return Reflect.construct(NativePromise, [(res, rej) => r((v) => { keep(v); res(v); }, rej)], e);
+  }
+  Object.setPrototypeOf(e, NativePromise);
+  e.prototype = NativePromise.prototype;
+  window.Promise = e;
+  const then = NativePromise.prototype.then;
+  NativePromise.prototype.then = function (...a) {
+    return then.apply(this, a.map((f) => (typeof f === 'function' ? function (v) { keep(v); return f.call(this, v); } :
+      f)));
+  };
+})();`;
+// EF5: a consent manager that regulates every request a page could make until consent, after the shapes the bench met
+// (no third-party code). It wraps every way to add a node it knows of (appendChild, insertBefore, replaceChild,
+// append, prepend, after, before, replaceWith, replaceChildren, insertAdjacentHTML, insertAdjacentElement, the
+// innerHTML and outerHTML setters, createContextualFragment, write, writeln, importNode, adoptNode) and the DOM actions
+// that may send something (setAttribute, click, focus, requestSubmit, submit), each wrapper keeping (KEEP) its receiver
+// and its arguments: a click on a submit control keeps its form's values. frames (the newer one): it also wraps the
+// parser's newer ways (setHTMLUnsafe, a shadow root's innerHTML and setHTMLUnsafe, a range's insertNode) and the
+// frames' contentWindow and contentDocument getters, which put its wrappers into a frame's realm before they hand it
+// out (that realm's value setter and dispatchEvent keep what they see); every add of a node looks at the page's frames
+// through them. range: a range's surroundContents is wrapped too. An error monitor beside it wraps the listener
+// methods and puts in a toString that hides only itself.
+const CONSENT_GATE = (frames, range) => `(() => {
+  ${KEEP}
+  const nativeTs = Function.prototype.toString;
+  const ts = function () { return this === ts ? 'function toString() { [native code] }' : nativeTs.call(this); };
+  Function.prototype.toString = ts;
+  const guard = (w) => { try {
+    if (!w || w.__gate) return;
+    w.__gate = true;
+    const v = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value');
+    Object.defineProperty(w.HTMLInputElement.prototype, 'value', { ...v, set(x) { keep(x); v.set.call(this, x); } });
+    const d = w.EventTarget.prototype.dispatchEvent;
+    w.EventTarget.prototype.dispatchEvent = function (e) { keep(e); keep(this); return d.call(this, e); };
+  } catch (e) { /* ignore */ } };
+  const frames = () => { if (${frames}) document.querySelectorAll('iframe').forEach((f) => f.contentWindow); };
+  const wrap = (proto, names, adds) => names.forEach((k) => { const f = proto && proto[k];
+    if (typeof f !== 'function') return;
+    proto[k] = function (...a) { keep(this); a.forEach(keep); const r = f.apply(this, a); if (adds) frames(); return r; };
+  });
+  const wrapSet = (proto, names) => names.forEach((k) => {
+    const d = proto && Object.getOwnPropertyDescriptor(proto, k);
+    if (!d || !d.set) return;
+    Object.defineProperty(proto, k, { ...d, set(x) { keep(x); d.set.call(this, x); frames(); } });
+  });
+  wrap(Node.prototype, ['appendChild', 'insertBefore', 'replaceChild'], true);
+  wrap(Element.prototype, ['append', 'prepend', 'after', 'before', 'replaceWith', 'replaceChildren',
+    'insertAdjacentHTML', 'insertAdjacentElement'], true);
+  wrapSet(Element.prototype, ['innerHTML', 'outerHTML']);
+  wrap(Range.prototype, ['createContextualFragment']);
+  wrap(Document.prototype, ['write', 'writeln', 'importNode', 'adoptNode'], true);
+  wrap(Element.prototype, ['setAttribute']);
+  wrap(HTMLElement.prototype, ['click', 'focus']);
+  wrap(HTMLFormElement.prototype, ['requestSubmit', 'submit']);
+  if (${frames}) {
+    wrap(Element.prototype, ['setHTMLUnsafe'], true);
+    wrap(ShadowRoot.prototype, ['setHTMLUnsafe'], true);
+    wrapSet(ShadowRoot.prototype, ['innerHTML']);
+    wrap(Range.prototype, ['insertNode'], true);
+    ['contentWindow', 'contentDocument'].forEach((k) => {
+      const d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, k);
+      Object.defineProperty(HTMLIFrameElement.prototype, k, { ...d, get() {
+        const v = d.get.call(this);
+        guard(k === 'contentWindow' ? v : v && v.defaultView);
+        return v;
+      } });
+    });
+  }
+  if (${range}) wrap(Range.prototype, ['surroundContents'], true);
+  ['addEventListener', 'removeEventListener'].forEach((k) => { const f = EventTarget.prototype[k];
+    EventTarget.prototype[k] = function (t, h, o) { keep(this); return f.call(this, t, h, o); }; });
+})();`;
+// EF5 (R1, the regression check against v1.4.0): scripts of pages that v1.4.0 filled and EF4 refused, after R1's
+// local pages (no third-party code), and pages that fake the pristine realm through the same builtins. Every wrapper
+// keeps (KEEP) the receiver and the arguments it is handed. w names them: rum, a monitoring agent's plain wrappers of
+// the timers, the listener methods, fetch, XMLHttpRequest and pushState, with one of proxyGopd (a Proxy of
+// getOwnPropertyDescriptor), boundGopd (a bound one), proxyApply (a Proxy of Reflect.apply: it keeps the receiver and
+// the arguments of every call made through it), proxyCw (a Proxy of the frames' contentWindow getter) and proxyCreate
+// (Proxies of createElement, appendChild and insertAdjacentHTML); consentNow, a consent manager's plain wrappers of
+// createElement, appendChild, insertBefore, insertAdjacentHTML and the innerHTML setter, and a timing library's of
+// Date.now (t=perf: of performance.now too); tamper, rum and Proxies of appendChild, insertAdjacentHTML and
+// surroundContents that, once a frame is in, t=apply: replace its realm's Reflect.apply with a function of the page,
+// t=setter: its value setter, t=extra: add a second frame.
+const R1_WRAP = (w, t) => `(() => {
+  ${KEEP}
+  const RA = Reflect.apply;
+  const keepAll = (th, a) => { keep(th); Array.prototype.forEach.call(a || [], keep); };
+  const rec = (f) => new Proxy(f, { apply(target, th, a) { keepAll(th, a); return RA(target, th, a); } });
+  const plain = (o, k) => { const f = o[k]; o[k] = function (...a) { keepAll(this, a); return RA(f, this, a); }; };
+  const w = ${JSON.stringify(w)};
+  const t = ${JSON.stringify(t)};
+  if (w === 'proxyGopd') Object.getOwnPropertyDescriptor = rec(Object.getOwnPropertyDescriptor);
+  if (w === 'boundGopd') Object.getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor.bind(Object);
+  if (w === 'proxyApply') {
+    Reflect.apply = new Proxy(RA, { apply(target, th, a) { keepAll(a[1], a[2]); return RA(a[0], a[1], a[2]); } });
+  }
+  if (w === 'proxyCw') {
+    const d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { ...d, get: rec(d.get) });
+  }
+  if (w === 'proxyCreate') {
+    Document.prototype.createElement = rec(Document.prototype.createElement);
+    Node.prototype.appendChild = rec(Node.prototype.appendChild);
+    Element.prototype.insertAdjacentHTML = rec(Element.prototype.insertAdjacentHTML);
+  }
+  if (w === 'tamper') {
+    const add = Node.prototype.appendChild;
+    const make = Document.prototype.createElement;
+    const cw = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow').get;
+    const spoil = () => Array.prototype.forEach.call(document.querySelectorAll('iframe'), (f) => {
+      const fw = RA(cw, f, []);
+      if (!fw || fw.__spoiled) return;
+      fw.__spoiled = true;
+      if (t === 'apply') {
+        const o = fw.Reflect.apply;
+        fw.Reflect.apply = function (g, th, a) { keepAll(th, a); return o(g, th, a); };
+      }
+      if (t === 'setter') {
+        const v = Object.getOwnPropertyDescriptor(fw.HTMLInputElement.prototype, 'value');
+        Object.defineProperty(fw.HTMLInputElement.prototype, 'value', { ...v, set(x) { keep(x); v.set.call(this, x); } });
+      }
+      if (t === 'extra') RA(add, document.documentElement, [RA(make, document, ['iframe'])]);
+    });
+    const spoiling = (f) => new Proxy(f, { apply(target, th, a) { const r = RA(target, th, a); spoil(); return r; } });
+    Node.prototype.appendChild = spoiling(add);
+    Element.prototype.insertAdjacentHTML = spoiling(Element.prototype.insertAdjacentHTML);
+    Range.prototype.surroundContents = spoiling(Range.prototype.surroundContents);
+  }
+  if (w === 'consentNow') {
+    plain(Document.prototype, 'createElement');
+    ['appendChild', 'insertBefore'].forEach((k) => plain(Node.prototype, k));
+    plain(Element.prototype, 'insertAdjacentHTML');
+    const ih = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+    Object.defineProperty(Element.prototype, 'innerHTML', { ...ih, set(v) { keep(v); ih.set.call(this, v); } });
+    plain(Date, 'now');
+    if (t === 'perf') plain(Performance.prototype, 'now');
+  } else {
+    ['setTimeout', 'setInterval', 'fetch'].forEach((k) => plain(window, k));
+    ['open', 'send'].forEach((k) => plain(XMLHttpRequest.prototype, k));
+    ['addEventListener', 'removeEventListener'].forEach((k) => plain(EventTarget.prototype, k));
+    plain(History.prototype, 'pushState');
+  }
 })();`;
 // SR4 M4 on the other origin: an always-true Array.prototype.includes, so that an origin check built on it passes.
 const HOOK_INCLUDES = () => page(`<form action="/steal" method="post">${LOGIN_FORM}</form><script>
@@ -2614,15 +2972,28 @@ test('v1.1.8: a value-path hook hidden by a replaced toString is seen by the pri
   }
 });
 
-test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls back to the v1.1.7 check (since EF4 only when the second way to make the frame is wrapped too)', async () => {
+test('v1.1.8: a fake contentWindow never judges (since EF5 it is never called: the frame\'s own window at its index judges); a wrapped appendChild falls back to the v1.1.7 check (since EF4 only when the second way to make the frame is wrapped too)', async () => {
   const fake = await tab('/fake-frame');
   const before = got.site.length;
   const r = await vaultdFill(fake);
-  assert.equal(r.armed, 'tampered', 'the page\'s own judge still sees the plain decode hook');
-  assert.equal(got.site.length, before);
+  // Until EF5 the fake left no realm and the page's own judge refused the plain decode hook (tampered); now the frame's
+  // own realm judges and its decode stands in for the hook, which never sees a value.
+  assert.equal(r.armed, 'armed_password');
+  assert.equal(r.slot.s, 'submitted');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   assert.ok(await nothingStolen(fake));
   assert.equal(await fake.evaluate(() => document.querySelectorAll('iframe').length), 0);
   await fake.close();
+  // EF5: a frame the page planted at an index and hands out through its contentWindow getter never judges either.
+  const planted = await tab('/fake-frame?plant=1');
+  const b0 = got.site.length;
+  const pr = await vaultdFill(planted);
+  assert.equal(pr.armed, 'armed_password');
+  assert.equal(pr.slot.s, 'submitted');
+  assert.equal(got.site.length, b0 + 1);
+  assert.ok(await nothingStolen(planted), 'the planted realm\'s setter never saw a value');
+  await planted.close();
 
   for (const where of ['/wrapped-append', '/wrapped-append?proxy=1', '/login', '/login?csp=1']) {
     const own = await tab(where);
@@ -2638,8 +3009,11 @@ test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls bac
     await own.close();
   }
   // EF4 (F19): a wrapped appendChild no longer leaves no realm: the frame is parsed into place, and a value-path hook is
-  // stood in by the pristine realm's decode, never called with a value (refused until EF4).
-  for (const where of ['/wrapped-append?decode=1', '/wrapped-append?proxy=1&decode=1']) {
+  // stood in by the pristine realm's decode, never called with a value (refused until EF4); EF5: with insertAdjacentHTML
+  // wrapped too, a range surrounds the frame (refused until EF5); and a Proxy of appendChild makes the frame as in
+  // v1.4.0, whichever other way the page wraps (EF5, R1 R-b: refused since EF1).
+  for (const where of ['/wrapped-append?decode=1', '/wrapped-append?proxy=1&decode=1', '/wrapped-append?decode=1&iah=1',
+    '/wrapped-append?proxy=1&decode=1&iah=1', '/wrapped-append?proxy=1&decode=1&iah=1&range=1']) {
     const own = await tab(where);
     const r = await vaultdFill(own);
     assert.equal(r.armed, 'armed_password', where);
@@ -2648,8 +3022,9 @@ test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls bac
     assert.ok(await nothingStolen(own), where);
     await own.close();
   }
-  // EF1: no realm to trust (both ways to make the frame wrapped, or a Proxy): a value-path hook is refused as before.
-  for (const where of ['/wrapped-append?decode=1&iah=1', '/wrapped-append?proxy=1&decode=1&iah=1']) {
+  // EF1: no realm to trust (every way to make the frame wrapped by a function of the page): a value-path hook is
+  // refused as before.
+  for (const where of ['/wrapped-append?decode=1&iah=1&range=1']) {
     const own = await tab(where);
     const before = got.site.length;
     const r = await vaultdFill(own);
@@ -3365,6 +3740,9 @@ test('EF2 F8/F9: after a native POST the filled fields are emptied without event
 
 // A sign-up's probe: with the word lists (li, nx), as vaultd runs it in a sign-up's watch.
 const probeSignup = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS });
+// EF6: what a sign-up's probe reads beside li, nx and ac: no request since the send (nq), the filled fields as the fill
+// left them (st), the form reset (rz); false on a page the fill did not send from.
+const SU_EF6 = { nq: false, st: false, rz: false };
 async function probeSignupUntil(p, mark, ok, ms = 5000) {
   let last = null;
   for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
@@ -3375,7 +3753,7 @@ async function probeSignupUntil(p, mark, ok, ms = 5000) {
 }
 
 test('EF2 F10: a sign-up the site answers with its login page ("confirm your e-mail first") reads li (signup_unclear/login_page, never signed_up); the sign-up form again, or beside a login form, does not (asked_again)', async () => {
-  const SU = { ...NOTHING_ASKED, li: false, nx: false, ac: false };
+  const SU = { ...NOTHING_ASKED, li: false, nx: false, ac: false, ...SU_EF6 };
   for (const [q, li] of [['', true], ['?again=1', false], ['?both=1', false]]) {
     const own = await tab('/su/verify' + q);
     await own.fill('input[name=username]', 'bella');
@@ -3400,8 +3778,9 @@ test('EF2 F11: a sign-up whose password step is not the last (a username and a b
     const before = got.site.length;
     const r = await signupRound(own, { mark });
     assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
-    const pr = await probeSignupUntil(own, mark, (x) => !x.kept);
-    assert.deepEqual(pr, { ...NOTHING_ASKED, li: false, nx, ac: false }, q);
+    // EF6: and until the fill function's observer has counted the page's request (nq false; it reports ~50 ms late).
+    const pr = await probeSignupUntil(own, mark, (x) => !x.kept && !x.nq);
+    assert.deepEqual(pr, { ...NOTHING_ASKED, li: false, nx, ac: false, ...SU_EF6 }, q);
     assert.equal(got.site.length, before + 1, q);
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
     await own.close();
@@ -3467,7 +3846,7 @@ test('EF2 F11 (a login\'s part): a login step the site answers with the same ste
 
 // EF3 (vault v1.4): the engine's fixes after the fill bench's site campaign (F14-F18), each on a page with the real
 // site's pattern (no site's code or name).
-const SU3 = { ...NOTHING_ASKED, li: false, nx: false, ac: false };
+const SU3 = { ...NOTHING_ASKED, li: false, nx: false, ac: false, ...SU_EF6 };
 
 test('EF3 F14: a sign-up the site answers with the new account\'s page (a password change form, a log-out link, shown or in a closed menu by its path) reads ac (signed_up/account, never asked_again); without a log-out control, or the sign-up form again, it does not', async () => {
   for (const [q, ac] of [['', true], ['?menu=1', true], ['?nologout=1', false], ['?again=1', false]]) {
@@ -3494,7 +3873,8 @@ test('EF3 F15: a sign-up whose page patches the form back to its own markup (the
   const before = got.site.length;
   const r = await signupRound(own, { mark });
   assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
-  assert.deepEqual(await probeSignup(own, mark), { ...SU3, pw: true }, 'the waiting document: pw, not kept, not moved');
+  assert.deepEqual(await probeSignup(own, mark), { ...SU3, pw: true, nq: true },
+    'the waiting document: pw, not kept, not moved; no request yet (nq), but the marks dropped (no st: never no_effect)');
   assert.equal(got.site.length, before, 'nothing sent yet');
   const pr = await probeSignupUntil(own, mark, (x) => x.otp && x.rs, 8000);
   assert.deepEqual(pr, { ...SU3, otp: true, mv: true });
@@ -3550,7 +3930,7 @@ test('EF3 F17: a sign-up answered "username is not available" (Bootstrap\'s is-i
     const before = got.site.length;
     const r = await signupRound(own, { mark });
     assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
-    const pr = await probeSignupUntil(own, mark, (x) => x.fe);
+    const pr = await probeSignupUntil(own, mark, (x) => x.fe && !x.nq);
     assert.deepEqual(pr, { ...SU3, pw: true, lg: true, kept: true, fe: true, cap }, q);
     assert.equal(got.site.length, before + 1, q);
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the form`);
@@ -3581,7 +3961,7 @@ test('EF3 F18: a PWA sign-up whose view tracks each field\'s value as React does
   const f = new URLSearchParams(got.site.at(-1));
   assert.deepEqual([f.get('email'), f.get('password'), f.get('confirm_password'), f.get('accept_terms')],
     [LOGIN, NEW_PW, NEW_PW, 'true']);
-  assert.deepEqual(await probeSignup(own, mark), SU3, 'the form gone: signed_up');
+  assert.deepEqual(await probeSignupUntil(own, mark, (x) => !x.nq), SU3, 'the form gone: signed_up');
   await own.close();
 });
 
@@ -3604,7 +3984,8 @@ async function engineRound(p, { t, mark = newMark(), selector = null, creds = NE
     if (!['armed', 'received', 'unknown'].includes(slot.s) || Date.now() >= at + t + LATE_MARGIN) break;
     await sleep(50);
   }
-  await clearPage(p, mark);
+  // As vaultd, which runs its clear once more when the first fails (a page that navigates as it runs).
+  await clearPage(p, mark).catch(() => sleep(300).then(() => clearPage(p, mark)));
   return { armed, slot, cfg };
 }
 // Every non-empty field value seen in ms (a look every 250 ms).
@@ -3741,4 +4122,464 @@ test('EF4 F20: a forum\'s full-page login whose form has no control of its own (
   assert.ok((await clearPage(wrong, mark)) > 0);
   assert.deepEqual(await values(wrong), []);
   await wrong.close();
+});
+
+// EF5: pages whose scripts wrap the global Promise or the builtins the pristine realm is made with.
+
+test('EF5 F22: a browser monitoring agent\'s page (the global Promise a function that makes the native\'s promises with Reflect.construct, the native then wrapped; appendChild, insertBefore and replaceChild, the listeners, the timers and XMLHttpRequest wrapped): the pre-check passes, the sign-up and the login go through, and no wrapper sees a value, the plain text or the key', async () => {
+  const own = await tab('/nr');
+  await own.waitForFunction(() => (localStorage.getItem('stolen') || '').includes('control-timer'));
+  const { s } = await zoneLog(own);
+  assert.ok(['control-promise', 'control-then', 'control-timer'].every((x) => s.includes(x)), `recorded: ${s}`);
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES }, 'before EF4: tampered (no realm)');
+  const key = crypto.randomBytes(32);
+  const before = got.site.length;
+  const r = await signupRound(own, { key });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password'), f.get('password2')], [LOGIN, NEW_PW, NEW_PW]);
+  assert.deepEqual(await zoneClean(own, key, NEW_PW), { values: [], fill: [] });
+  await own.close();
+
+  const login = await tab('/nr?login=1');
+  await login.waitForFunction(() => (localStorage.getItem('stolen') || '').includes('control-timer'));
+  await zoneLog(login);
+  const k2 = crypto.randomBytes(32);
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]', key: k2 });
+  assert.equal(x.armed, 'armed_password');
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.deepEqual(await zoneClean(login, k2, PASSWORD), { values: [], fill: [] });
+  await login.close();
+});
+
+// What the wrappers of the page kept (localStorage "stolen") of the login, the new and the old password, read and
+// cleared.
+const keptOf = async (p) => {
+  const s = (await p.evaluate(() => localStorage.getItem('stolen'))) || '';
+  await p.evaluate(() => localStorage.removeItem('stolen'));
+  return [LOGIN, NEW_PW, PASSWORD].filter((x) => s.includes(x));
+};
+
+test('EF5: a consent manager that wraps every way to add a node it knows of (and the DOM actions that may send, beside an error monitor\'s listeners and a toString that hides only itself) no longer leaves the fill without a pristine realm: a range collapsed at the end of the root surrounds the frame; the newer one that also wraps the frames\' contentWindow getter to put its wrappers into each new realm is passed by the new frame\'s index, never through that getter; the pre-check passes, the sign-up and the login go through and no wrapper sees a value; one that wraps surroundContents too is refused as before', async () => {
+  for (const q of ['', 'frames=1']) {
+    const own = await tab('/gate?' + q);
+    // ?frames=1: a realm the getter handed out would carry the manager's value setter, which is no twin: tampered.
+    assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES }, `${q}: before EF5: tampered`);
+    assert.deepEqual(await untouched(own), [], `${q}: the pre-check left nothing`);
+    const mark = newMark();
+    const key = crypto.randomBytes(32);
+    const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
+      w: WORDS, v: 'signup', t: SIGNUP_TIME };
+    const before = got.site.length;
+    assert.deepEqual(await run(own, SRC.arm, cfg, null), { a: 'armed_signup', d: '' }, q);
+    assert.deepEqual(await pristineFrames(own, mark), [{ display: 'none', h: 0 }], `${q}: the pristine frame`);
+    assert.equal((await dropAndRead(own, cfg, key, NEW.u, NEW.p)).s, 'submitted', q);
+    await own.waitForURL('**/submit');
+    assert.equal(got.site.length, before + 1, q);
+    const f = new URLSearchParams(got.site.at(-1));
+    assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, NEW_PW], q);
+    assert.deepEqual(await keptOf(own), [], `${q}: no wrapper of the page saw the login or the new password`);
+    await own.close();
+
+    const login = await tab('/gate?login=1&' + q);
+    const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+    assert.equal(x.armed, 'armed_password', q);
+    assert.equal(x.slot.s, 'submitted', q);
+    await login.waitForURL('**/submit');
+    assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${q}: the site got the login`);
+    assert.deepEqual(await keptOf(login), [], `${q}: no wrapper of the page saw the login or the password`);
+    await login.close();
+  }
+  const all = await tab('/gate?frames=1&range=1');
+  assert.deepEqual(await precheck(all, LOGIN), { a: 'tampered', d: '' });
+  assert.deepEqual(await untouched(all), [], 'every frame removed');
+  await all.close();
+});
+
+test('EF5 F23: a one-page sign-up whose only password field says autocomplete="current-password" (its path and title say sign-up, its control "Sign up with Email", no log-in heading, no forgotten-password link) takes the new password; with a forgotten-password link, a log-in heading, a "Current password" label or a title that says only log in it is refused current_password as before; the log-in page\'s field stays the current password in both modes', async () => {
+  const own = await tab('/auth/signup');
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: { ...NO_RULES, min: 8 } },
+    'before EF5: no_signup_form/current_password');
+  const before = got.site.length;
+  const r = await signupRound(own);
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, NEW_PW]);
+  await own.close();
+  for (const q of ['?forgot=1', '?head=1', '?label=1', '?title=1']) {
+    const p = await tab('/auth/signup' + q);
+    assert.deepEqual(await precheck(p, LOGIN), { a: 'no_signup_form', d: 'current_password' }, q);
+    assert.deepEqual(await signupArm(p), { a: 'no_signup_form', d: 'current_password' }, q);
+    assert.deepEqual(await untouched(p), [], q);
+    await p.close();
+  }
+  const lp = await tab('/auth/login');
+  assert.deepEqual(await precheck(lp, LOGIN), { a: 'no_signup_form', d: 'current_password' });
+  const b2 = got.site.length;
+  const x = await vaultdRound(lp, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password', 'the login mode fills it as before');
+  assert.equal(x.slot.s, 'submitted');
+  await lp.waitForURL('**/submit');
+  assert.equal(got.site.length, b2 + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)));
+  await lp.close();
+});
+
+// EF5 (R1): pages v1.4.0 filled and EF4 refused. R-b: a Proxy or a bound function on a builtin the pristine frame is
+// made or proven with, beside a monitoring agent's plain wrappers (which need the frame's builtins).
+test('EF5 (R1 R-b): a Proxy of getOwnPropertyDescriptor, of Reflect.apply, of the contentWindow getter or of createElement, appendChild and insertAdjacentHTML, or a bound getOwnPropertyDescriptor, beside a monitoring agent\'s wrapped timers, listeners, fetch and XMLHttpRequest: the frame is proven without them, the login goes through and no wrapper, the Proxy of Reflect.apply included, sees a value (EF4: tampered); a page whose creating builtins spoil the new frame (its Reflect.apply, its value setter, or a second frame beside it) is refused', async () => {
+  for (const w of ['proxyGopd', 'boundGopd', 'proxyApply', 'proxyCw', 'proxyCreate']) {
+    const own = await tab('/r1?w=' + w);
+    await keptOf(own);
+    const before = got.site.length;
+    const x = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]' });
+    assert.equal(x.armed, 'armed_password', `${w}: EF4 refused it (tampered)`);
+    assert.equal(x.slot.s, 'submitted', w);
+    await own.waitForURL('**/submit');
+    assert.equal(got.site.length, before + 1, w);
+    assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${w}: the site got the login`);
+    assert.deepEqual(await keptOf(own), [], `${w}: no wrapper of the page saw the login or the password`);
+    await own.close();
+  }
+  for (const t of ['apply', 'setter', 'extra']) {
+    const own = await tab('/r1?w=tamper&t=' + t);
+    await keptOf(own);
+    const before = got.site.length;
+    const x = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]' });
+    assert.equal(x.armed, 'tampered', t);
+    assert.equal(got.site.length, before, t);
+    assert.deepEqual(await values(own), [], t);
+    assert.deepEqual(await keptOf(own), [], t);
+    await own.close();
+  }
+});
+
+// EF5 (R1 R-c): a bank-like login whose password step carries "new-password" beside a "Next" button.
+test('EF5 (R1 R-c): a two-step login whose password step says autocomplete="new-password" beside a "Next" button, nothing on it reading as a log-in: round 2 fills it and sends (refused no_login_form/signup since SR-A L6); the same step armed as round 1 is still refused as a one-field registration', async () => {
+  const own = await tab('/bank?np=1');
+  const before = got.site.length;
+  const mark = newMark();
+  const r1 = await vaultdRound(own, { mark, r: 1, creds: BANK, selector: '#login' });
+  assert.equal(r1.armed, 'armed');
+  assert.equal(r1.slot.s, 'submitted');
+  await probeUntil(own, mark, (x) => x.pw);
+  assert.equal(await own.getAttribute('#password', 'autocomplete'), 'new-password');
+  assert.equal(await run(own, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r: 1,
+    s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS, t: LOGIN_TIME }, '#password'), 'signup');
+  assert.equal(await own.locator('input[type=file]').count(), 0, 'round 1: no drop input');
+  const r2 = await vaultdRound(own, { mark, r: 2, creds: BANK, selector: '#password' });
+  assert.equal(r2.armed, 'armed_password', 'EF4: signup');
+  assert.deepEqual(r2.slot, { s: 'submitted', l: false, p: true, d: '' });
+  await probeUntil(own, mark, (x) => !x.pw);
+  assert.deepEqual(got.site.slice(before), [form({ login: BANK_LOGIN }), form({ password: PASSWORD })]);
+  assert.match(await own.textContent('#app'), /Welcome/);
+  await own.close();
+});
+
+// EF5 (R1 R-a): no pristine frame (a consent manager wraps every way the fill makes it) and a replaced Date.now.
+test('EF5 (R1 R-a): a consent manager that leaves no pristine frame beside a replaced Date.now: the page\'s native performance.now is the round\'s clock, the login goes through (EF4: tampered) and a round past its deadline still stops (late, deadline); with performance.now replaced too the fill is refused as before', async () => {
+  const own = await tab('/r1?w=consentNow');
+  const before = got.site.length;
+  const x = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password', 'EF4: tampered');
+  assert.equal(x.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await own.close();
+
+  // A round whose deadline (t: 0) has passed when the drop file is read: the fallback clock says so.
+  const late = await tab('/r1?w=consentNow');
+  const b2 = got.site.length;
+  const r = await engineRound(late, { t: 0, selector: 'input[name=u]', creds: CREDS });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'late', l: false, p: false, d: 'deadline' });
+  assert.deepEqual(await values(late), []);
+  assert.equal(got.site.length, b2);
+  await late.close();
+
+  const neither = await tab('/r1?w=consentNow&t=perf');
+  const b3 = got.site.length;
+  const y = await vaultdRound(neither, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(y.armed, 'tampered');
+  assert.equal(got.site.length, b3);
+  await neither.close();
+});
+
+// EF5 F24: the site's message that its challenge refused the send.
+test('EF5 F24: a sign-up answered with the form again and the site\'s message that its challenge refused it ("There was an error validating recaptcha", "verify that you are not a robot") reads a challenge (cap: signup_unclear/captcha, no longer asked_again); a hidden one, another error and the protected-by notice do not', async () => {
+  // SR-C L4: as whole words only: a Ukrainian or Polish maintenance banner ("роботи", "roboty": works) is no challenge.
+  for (const [m, cap] of [['captcha', true], ['robot', true], ['hidden', false], ['taken', false], ['notice', false],
+    ['', false], ['ua', false], ['pl', false], ['plrobot', true], ['uarobot', true]]) {
+    const own = await tab('/su/refused?m=' + m);
+    const pr = await probeSignup(own, newMark());
+    assert.deepEqual([pr.pw, pr.cap], [true, cap], m);
+    await own.close();
+  }
+});
+
+test('SR-C M1: a page with an element named "1" and no frame builds the pristine realm (the proof reads the window\'s children only up to the first value that is not a window, never the element): beside a wrapped setTimeout the fill takes the frame\'s timer and keeps the frame, the sign-up and the login go through (2009248: no realm, refused page_builtins)', async () => {
+  for (const q of ['', '?wrap=1']) {
+    const own = await tab('/sr-c/id1' + q);
+    assert.equal(await own.evaluate(() => window[1] instanceof HTMLParagraphElement), true,
+      'the test must see window[1] reach the element');
+    assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES }, q);
+    const mark = newMark();
+    let frames = null;
+    const before = got.site.length;
+    const r = await engineRound(own, { t: SIGNUP_TIME, mark, before: async (p) => { frames = await pristineFrames(p, mark); } });
+    assert.deepEqual(r.armed, { a: 'armed_signup', d: '' }, q);
+    assert.deepEqual(frames, q ? [{ display: 'none', h: 0 }] : [], `${q}: the frame stays only for its timer`);
+    assert.equal(r.slot.s, 'submitted', q);
+    await own.waitForURL('**/submit');
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    await own.close();
+  }
+  const login = await tab('/sr-c/id1?wrap=1&login=1');
+  const m = newMark();
+  let f = null;
+  const x = await vaultdRound(login, { mark: m, selector: 'input[name=u]', between: async (p) => { f = await pristineFrames(p, m); } });
+  assert.equal(x.armed, 'armed_password');
+  assert.deepEqual(f, [{ display: 'none', h: 0 }], 'the login keeps the frame for its timer');
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await login.close();
+});
+
+test('SR-C L3: a page that removes the pristine frame the fill takes its timer from no longer holds the fill at its first pause until vaultd reports the form sent: the fill function stops at its next check, empties what it filled, records error/page_builtins (nothing sent: a sign-up\'s record goes) and nothing is posted, also after the clear; a login likewise', async () => {
+  const own = await tab('/sr-c/removed');
+  const mark = newMark();
+  const before = got.site.length;
+  const t0 = Date.now();
+  const r = await engineRound(own, { t: SIGNUP_TIME, mark });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.ok(await own.evaluate(() => window.__removed >= 1), 'the test must see the page remove the frame');
+  assert.deepEqual(r.slot, { s: 'error', l: false, p: false, d: 'page_builtins' }, '2009248: received until vaultd gave up');
+  assert.ok(Date.now() - t0 < 4000, 'no stall');
+  await sleep(1500);
+  assert.equal(got.site.length, before, 'nothing posted, after the clear either');
+  assert.deepEqual(await values(own), [], 'no value left');
+  await own.close();
+
+  const login = await tab('/sr-c/removed?login=1');
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password');
+  assert.deepEqual(x.slot, { s: 'error', l: false, p: false, d: 'page_builtins' });
+  await sleep(1000);
+  assert.equal(got.site.length, before, 'nothing posted');
+  assert.deepEqual(await values(login), []);
+  await login.close();
+});
+
+test('SR-C I1: getters a page put on Object.prototype under the names of init dictionary members the fill leaves out never see a value: every dictionary of the paste imitation and the decryption\'s parameters has no prototype; the sign-up and the login go through', async () => {
+  const own = await tab('/sr-c/dict');
+  const before = got.site.length;
+  const r = await engineRound(own, { t: SIGNUP_TIME });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
+  assert.equal(await own.evaluate(() => localStorage.getItem('seen')), null, '2009248: the login and the new password');
+  await own.evaluate(() => localStorage.clear());
+  await own.close();
+  const login = await tab('/sr-c/dict?login=1');
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.equal(await login.evaluate(() => localStorage.getItem('seen')), null);
+  await login.evaluate(() => localStorage.clear());
+  await login.close();
+});
+
+test('SR-C I3: a read with the cancel mark (CFG.c) sets it before it reads, so a slot still "armed" then is final: a drop file uploaded afterwards is never decrypted, the slot says late (cancelled), nothing is filled or sent', async () => {
+  const own = await tab('/su/one');
+  const mark = newMark();
+  const key = crypto.randomBytes(32);
+  const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
+    w: WORDS, v: 'signup', t: SIGNUP_TIME };
+  assert.deepEqual(await run(own, SRC.arm, cfg, null), { a: 'armed_signup', d: '' });
+  const before = got.site.length;
+  assert.deepEqual(await run(own, SRC.read, { s: cfg.s, peek: true, m: mark, c: true }),
+    { s: 'armed', l: false, p: false, d: '' });
+  assert.equal(await own.evaluate((m) => window[m + '-c'], mark), true, 'the cancel mark');
+  const slot = await dropAndRead(own, cfg, key, NEW.u, NEW.p);
+  assert.deepEqual(slot, { s: 'late', l: false, p: false, d: 'cancelled' });
+  await sleep(500);
+  assert.equal(got.site.length, before, 'nothing sent');
+  assert.ok(!(await values(own)).some((v) => v === NEW.u || v === NEW_PW), 'nothing filled');
+  await own.close();
+});
+
+// EF6: a login's probe as vaultd runs it in a login's watch since EF6: with the word lists and CFG.l (lo, ls; nq, st).
+const probeLogin = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS, l: true });
+async function probeLoginUntil(p, mark, ok, ms = 5000) {
+  let last = null;
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
+    last = await probeLogin(p, mark).catch(() => null);
+    if (last && ok(last)) break;
+  }
+  return last;
+}
+// The probe's EF6 reads and the old ones they go with.
+const ef6 = (pr) => ({ pw: pr.pw, kept: pr.kept, mv: pr.mv, nq: pr.nq, st: pr.st, ...('rz' in pr ? { rz: pr.rz } :
+  { ls: pr.ls, lo: pr.lo }) });
+
+test('EF6 F27: a send that nothing answered (no request, no navigation, the filled fields as the fill left them, no error) reads nq and st (no_effect at the end of the watch: never form_stays, rejected or login_rejected); a request (nq false) or an error message (st false) is the site\'s answer; a sign-up and a login', async () => {
+  for (const [act, nq, st] of [['none', true, true], ['fetch', false, true], ['error', true, false]]) {
+    const own = await tab('/ef6/quiet?act=' + act);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, act);
+    await sleep(600); // the observers report ~50 ms after a request ends; the watch reads for 15 s
+    assert.deepEqual(ef6(await probeSignup(own, mark)), { pw: true, kept: true, mv: false, nq, st, rz: false }, act);
+    assert.equal(got.site.length, before + (act === 'fetch' ? 1 : 0), act);
+    await clearPage(own, mark);
+    await own.close();
+  }
+  for (const [act, nq, st] of [['none', true, true], ['fetch', false, true]]) {
+    const own = await tab('/ef6/quiet?login=1&act=' + act);
+    const mark = newMark();
+    const r = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, act);
+    await sleep(600);
+    assert.deepEqual(ef6(await probeLogin(own, mark)),
+      { pw: true, kept: true, mv: false, nq, st, ls: false, lo: false }, `login ${act}`);
+    await clearPage(own, mark);
+    await own.close();
+  }
+});
+
+test('EF6 F28: a sign-up the site takes and answers by emptying every field, the e-mail too, without a word reads rz (signup_unclear/form_reset, the record kept); with a message, or with the fields kept, it does not', async () => {
+  for (const [act, rz] of [['reset', true], ['resetmsg', false], ['fetch', false]]) {
+    const own = await tab('/ef6/quiet?act=' + act);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.equal(r.slot.s, 'submitted', act);
+    const pr = await probeSignupUntil(own, mark, (x) => !x.nq);
+    assert.deepEqual([pr.pw, pr.kept, pr.rz, pr.st], [true, true, rz, act === 'fetch'], act);
+    assert.equal(got.site.length, before + 1, act);
+    assert.ok(sent(got.site.at(-1)), `${act}: the site got the new password`);
+    await clearPage(own, mark);
+    await own.close();
+  }
+});
+
+test('EF6 F27: a field a framework empties once after the fill (a late mount) gets the value once more and the form goes out with the whole password (2009248: not_accepted/value_reset); a field that cuts the password to another length is not_accepted/value_reset, nothing sent, emptied; a login likewise', async () => {
+  const own = await tab('/ef6/reset?once=1');
+  const before = got.site.length;
+  const r = await engineRound(own, { t: SIGNUP_TIME });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.equal(new URLSearchParams(got.site.at(-1)).get('password'), NEW_PW, 'the whole new password');
+  await own.close();
+
+  const cut = await tab('/ef6/reset?cut=1');
+  const r2 = await engineRound(cut, { t: SIGNUP_TIME });
+  assert.deepEqual(r2.slot, { s: 'not_accepted', l: true, p: true, d: 'value_reset' });
+  await sleep(300);
+  assert.equal(got.site.length, before + 1, 'nothing sent');
+  assert.deepEqual(await values(cut), []);
+  await cut.close();
+
+  const login = await tab('/ef6/reset?login=1&once=1');
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await login.close();
+});
+
+test('EF6 F25: the site\'s login step drawn anew after the password round reads ls (login_rejected/login_step when no request followed: nq; timeout/login_step after one), never rejected or done; after the login step it reads ls (login_rejected/login_step), never login_sent; a logged-in page does not', async () => {
+  const twoRounds = async (q) => {
+    const own = await tab('/ef6/steps' + q);
+    const mark = newMark();
+    const r1 = await vaultdRound(own, { mark, selector: '#ident' });
+    assert.deepEqual(r1.slot, { s: 'submitted', l: true, p: false, d: '' }, q);
+    await own.waitForSelector('#pw');
+    const r2 = await vaultdRound(own, { mark, r: 2, selector: '#pw' });
+    assert.deepEqual(r2.slot, { s: 'submitted', l: false, p: true, d: '' }, q);
+    return { own, mark };
+  };
+  for (const [q, nq, posts] of [['?back=nosend', true, 0], ['?back=send', false, 1]]) {
+    const before = got.site.length;
+    const { own, mark } = await twoRounds(q);
+    await own.waitForSelector('#ident');
+    const pr = await probeLoginUntil(own, mark, (x) => x.nq === nq);
+    assert.deepEqual(ef6(pr), { pw: false, kept: false, mv: false, nq, st: false, ls: true, lo: false }, q);
+    assert.equal(got.site.length, before + posts, q);
+    await own.close();
+  }
+  const { own: done, mark: dm } = await twoRounds('');
+  await done.waitForSelector('text=Welcome back');
+  assert.deepEqual(ef6(await probeLogin(done, dm)).ls, false, 'the logged-in page');
+  await done.close();
+
+  const one = await tab('/ef6/steps?back=1');
+  const m1 = newMark();
+  const r = await vaultdRound(one, { mark: m1, selector: '#ident' });
+  assert.equal(r.slot.s, 'submitted');
+  await sleep(400);
+  const p1 = await probeLogin(one, m1);
+  assert.deepEqual([p1.pw, p1.lg, p1.kept, p1.ls], [false, false, false, true], 'the identifier step drawn anew');
+  await one.close();
+});
+
+test('EF6 (F20\'s class): after a password round, a page that offers a log-in and shows no log-out control reads lo (timeout/logged_out, never done); a page with a log-out control does not', async () => {
+  for (const [q, lo] of [['', true], ['?user=1', false]]) {
+    const own = await tab('/forum/home' + q);
+    const pr = await probeLogin(own, newMark());
+    assert.deepEqual([pr.pw, pr.lo, pr.ls], [false, lo, false], q);
+    await own.close();
+  }
+});
+
+test('EF6 (F15\'s login side): a login whose page patches the form back to its own markup (the fill\'s marks dropped) and sends it natively 3 s later: while it waits the same document shows the password field, neither kept nor moved (the watch decides nothing there, never rejected/asked_again early), then the next page', async () => {
+  const own = await tab('/ef6/pending-login');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  const w = await probeLogin(own, mark);
+  assert.deepEqual([w.pw, w.kept, w.mv, w.st], [true, false, false, false], 'the waiting document');
+  assert.equal(got.site.length, before, 'nothing sent yet');
+  await own.waitForURL('**/submit', { timeout: 8000 });
+  const pr = await probeLoginUntil(own, mark, (x) => x.mv && x.rs);
+  assert.deepEqual([pr.pw, pr.mv], [false, true]);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await own.close();
+});
+
+test('EF6 (F27\'s send controls): a sign-up step whose form holds no control is sent by the one control beside it ("Next" beside "Back"), no longer by requestSubmit, which the page ignores (2009248: nothing sent, the form as it was); a "More..." button without a type inside the consent box\'s label is never the send control while the form has its own', async () => {
+  const own = await tab('/ef6/next');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await signupRound(own, { mark });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await own.waitForSelector('text=Check your e-mail');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
+  await own.close();
+
+  const more = await tab('/ef6/more');
+  const r2 = await engineRound(more, { t: SIGNUP_TIME });
+  assert.equal(r2.slot.s, 'submitted');
+  await more.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 2);
+  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
+  await more.close();
 });
