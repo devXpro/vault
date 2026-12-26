@@ -322,6 +322,9 @@ func (s *Service) signupReport(st *State, r *Request, p wire.Report, now time.Ti
 		case wire.OutcomeSignedUp, wire.OutcomeSignupUnclear, wire.OutcomeWrongSite, wire.OutcomeNoSignupForm,
 			wire.OutcomeLoginMismatch, wire.OutcomePasswordRules, wire.OutcomeTargetGone, wire.OutcomeNotAccepted:
 			s.end(st, r, p.Outcome, "", t)
+			if _, ok := waitSignupDetail[p.Detail]; ok && p.Outcome == wire.OutcomeSignupUnclear {
+				r.Detail = p.Detail // EF6: vault_wait tells the assistant what to do about it (form_reset, no_effect)
+			}
 		case wire.OutcomeEnvelopeInvalid, wire.OutcomeBackendUnavailable, wire.OutcomeTimeout:
 			s.end(st, r, statusFailed, p.Outcome, t)
 		default:

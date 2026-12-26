@@ -157,7 +157,7 @@ type Request struct {
 	Record   string `json:"record,omitempty"` // the record, once known
 	State    string `json:"state"`
 	Fail     string `json:"fail,omitempty"`   // the code of a failed request
-	Detail   string `json:"detail,omitempty"` // the receiver's detail of a done fill the screen names ("left_origin")
+	Detail   string `json:"detail,omitempty"` // a detail the screen or vault_wait names ("left_origin", "form_reset")
 	Round    int    `json:"round"`
 	// KeyNA is the not_after vault asks for in the current round's key_needed.
 	KeyNA int64 `json:"key_na,omitempty"`

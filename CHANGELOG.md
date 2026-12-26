@@ -137,7 +137,9 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   `logged_out`, never `done`; a password field shown again without its mark in the same document (a page that patched
   its form, a document waiting for the next one) is no longer `rejected`, detail `asked_again`, before the page moved;
   a sign-up whose form comes back with every field empty, the e-mail too, and no word is `signup_unclear`, detail
-  `form_reset`, no longer `form_stays`.
+  `form_reset`, no longer `form_stays`. `vault_wait` tells the assistant those two sign-up details apart: after
+  `form_reset` to look for a confirmation e-mail or try `vault_login`, after `no_effect` that the site may not have the
+  form.
 
 ## [1.3.1] - 2026-12-24
 

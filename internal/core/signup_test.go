@@ -502,6 +502,31 @@ func TestSignupTimeouts(t *testing.T) {
 	}
 }
 
+// TestSignupUnclearDetails (EF6): vault_wait tells the assistant two of the receiver's signup_unclear details apart
+// (form_reset: check the mail or log in; no_effect: the site may not have the form); any other detail keeps the
+// signup_unclear sentence. The record stays unclear either way.
+func TestSignupUnclearDetails(t *testing.T) {
+	for _, c := range []struct{ detail, text string }{
+		{"form_reset", waitSignupDetail["form_reset"]},
+		{"no_effect", waitSignupDetail["no_effect"]},
+		{"form_stays", waitSignupText[statusSignupUnclear]},
+		{"", waitSignupText[statusSignupUnclear]},
+	} {
+		e, r := signupEnv(t)
+		a := e.alice
+		id, recID := e.approved(r, signupIn(target))
+		e.filling(r, id)
+		r.reportDetail(id, wire.OutcomeSignupUnclear, c.detail)
+		st := e.state(a)
+		if req := st.request(id); req.State != statusSignupUnclear || st.record(recID).Signup.State != signupUnclear {
+			t.Fatalf("%s: %+v", c.detail, req)
+		}
+		if w := e.wait(a, id); w["message"] != fmt.Sprintf(c.text, "example.com") || w["alias"] != "example.com" {
+			t.Fatalf("%s: wait %+v", c.detail, w)
+		}
+	}
+}
+
 // TestSignupRecordTable: what becomes of the record the approval wrote, for every way the request ends (PROTOCOL
 // §7.4).
 func TestSignupRecordTable(t *testing.T) {

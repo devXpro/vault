@@ -517,6 +517,9 @@ func waitSignup(st *State, r *Request) ToolResult {
 		if name == "" {
 			name = r.NewAlias // the person deleted the login meanwhile
 		}
+		if d, ok := waitSignupDetail[r.Detail]; ok && status == statusSignupUnclear {
+			text = d // EF6: a reading the assistant acts on differently
+		}
 		text = fmt.Sprintf(text, name)
 	case !ok:
 		text = waitText[status] // denied, expired: as for a login
