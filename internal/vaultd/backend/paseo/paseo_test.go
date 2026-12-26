@@ -485,6 +485,12 @@ func r(marks ...string) paseotest.Reading {
 			rd.Lo = true
 		case "rz":
 			rd.Rz = true
+		case "ck":
+			rd.Ck = true
+		case "bd":
+			rd.Bd = true
+		case "em":
+			rd.Em = true
 		}
 	}
 	return rd
@@ -582,7 +588,21 @@ func TestWatch(t *testing.T) {
 			backend.NotAccepted, "no_effect", -10, 1, false},
 		{"a request answered the password", nil, [][]paseotest.Reading{{r("pw", "kept", "st")}},
 			backend.Rejected, "", -10, 1, false},
-		{"the form changed after the password", nil, [][]paseotest.Reading{{r("pw", "kept", "nq")}},
+		// EF7 (SR-D I2): the form changed but no request followed the send: never rejected.
+		{"the form changed after the password, no request", nil, [][]paseotest.Reading{{r("pw", "kept", "nq")}},
+			backend.Timeout, "no_request", -10, 1, false},
+		{"a field marked invalid, no request", nil, [][]paseotest.Reading{{r("pw", "kept", "err", "nq")}},
+			backend.Timeout, "no_request", -10, 1, false},
+		{"a field marked invalid, then the request seen", nil,
+			[][]paseotest.Reading{{r("pw", "kept", "err", "nq"), r("pw", "kept", "err")}},
+			backend.Rejected, "password_error", 3, 1, false},
+		// EF7 (the bench's F34): a challenge that came up after the send beside the form still shown held the send:
+		// captcha/password_form (the tab handed over), never rejected; one that was there before stays rejected.
+		{"a challenge came up after the send", nil, [][]paseotest.Reading{{r("pw", "kept", "cap", "ck")}},
+			backend.Captcha, "password_form", -10, 1, true},
+		// SR-D L1: the site's error message ("Incorrect password") with a challenge drawn only after it: the site
+		// refused the password, rejected as before EF7.
+		{"the site's error, then a challenge", nil, [][]paseotest.Reading{{r("pw", "kept", "cap", "ck", "em")}},
 			backend.Rejected, "", -10, 1, false},
 		{"nothing answered the login step", loginStep, [][]paseotest.Reading{{r("lg", "kept", "nq", "st")}},
 			backend.NotAccepted, "no_effect", -10, 1, false},

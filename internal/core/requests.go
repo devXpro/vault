@@ -470,7 +470,10 @@ func waitResult(st *State, r *Request) ToolResult {
 		if t, ok := waitBrowserText[status]; ok && targetPrefix(r.Target) == wire.BackendBrowser {
 			text = t // the browser module's own sentence (waitBrowserText)
 		}
-		if t, ok := waitLoginDetail[status+"/"+r.Detail]; ok {
+		key := status + "/" + r.Detail
+		if t, ok := waitBrowserDetail[key]; ok && targetPrefix(r.Target) == wire.BackendBrowser {
+			text = t // the browser module's own sentence for that detail (EF7)
+		} else if t, ok := waitLoginDetail[key]; ok {
 			text = t // a detail whose meaning differs from the status's sentence (SR-D I1)
 		}
 	}
@@ -478,6 +481,9 @@ func waitResult(st *State, r *Request) ToolResult {
 		status == statusCaptcha)
 	if withTab {
 		text = fmt.Sprintf(waitTabText[status], r.Tab)
+		if t, ok := waitTabDetail[status+"/"+r.Detail]; ok {
+			text = fmt.Sprintf(t, r.Tab) // EF7: captcha/password_form
+		}
 	}
 	data := map[string]string{"request_id": r.ID, "status": status, "message": text}
 	if withTab {
@@ -843,6 +849,9 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 		// nothing tells that the site took the password, so the record (Known, Used, a sign-up's mark) stays as it was.
 		s.end(st, r, outcome, "", t)
 		r.Tab = p.Tab // already checked against wire.TabSyntax by the API
+		if _, ok := waitLoginDetail[outcome+"/"+p.Detail]; ok {
+			r.Detail = p.Detail // vault_wait's own sentences for it (EF7: captcha/password_form)
+		}
 	case wire.OutcomeRejected, wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite,
 		wire.OutcomeNoLoginForm, wire.OutcomeTargetGone:
 		s.end(st, r, outcome, "", t)

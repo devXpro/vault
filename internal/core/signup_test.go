@@ -509,6 +509,7 @@ func TestSignupUnclearDetails(t *testing.T) {
 	for _, c := range []struct{ detail, text string }{
 		{"form_reset", waitSignupDetail["form_reset"]},
 		{"no_effect", waitSignupDetail["no_effect"]},
+		{"raw_answer", waitSignupDetail["raw_answer"]},
 		{"form_stays", waitSignupText[statusSignupUnclear]},
 		{"", waitSignupText[statusSignupUnclear]},
 	} {

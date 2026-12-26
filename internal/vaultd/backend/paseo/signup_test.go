@@ -192,6 +192,9 @@ func TestSignupWatch(t *testing.T) {
 			backend.SignupUnclear, "form_stays"},
 		{"nothing answered, then the next page", append(times(4, r("pw", "kept", "nq", "st")), r("mv")),
 			paseotest.After{}, backend.SignedUp, ""},
+		// EF7 (the bench's F36): the send led to a bare answer, a JSON or text document, not a page: never signed_up.
+		{"a bare answer after the send", []paseotest.Reading{r("bd", "mv")}, paseotest.After{},
+			backend.SignupUnclear, "raw_answer"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -203,7 +206,14 @@ func TestSignupWatch(t *testing.T) {
 			f.After = c.after
 			res := signup(t, newBackend(t, f), f.Target())
 			check(t, res, c.want, c.detail)
-			stayed(t, f, res)
+			if c.detail == "raw_answer" {
+				// EF7 (SR-D I3): a bare answer document may echo the posted fields: the agent's tab is closed.
+				if f.AgentCloses != 1 || f.AgentTabOpen() || res.Tab != "" {
+					t.Fatalf("raw_answer: agent closes %d, open %v", f.AgentCloses, f.AgentTabOpen())
+				}
+			} else {
+				stayed(t, f, res)
+			}
 			if len(f.Got) != 1 || f.Cleared != 1 {
 				t.Fatalf("rounds %d, cleared %d", len(f.Got), f.Cleared)
 			}

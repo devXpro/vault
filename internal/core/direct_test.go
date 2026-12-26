@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -247,6 +248,9 @@ func TestLoginDetailTexts(t *testing.T) {
 		{wire.OutcomeLoginRejected, "login_stays", statusLoginRejected, waitText[statusLoginRejected]},
 		{wire.OutcomeNotAccepted, "no_effect", statusNotAccepted, waitLoginDetail["not_accepted/no_effect"]},
 		{wire.OutcomeNotAccepted, "value_reset", statusNotAccepted, waitText[statusNotAccepted]},
+		// EF7 (bench F34): a challenge that came up after the send beside the form: it may not have taken the password,
+		// and no "do not log in again".
+		{wire.OutcomeCaptcha, "password_form", statusCaptcha, waitLoginDetail["captcha/password_form"]},
 	} {
 		id, err := fillAndReportDetail(e, mac, LoginIn{Alias: "example.com"}, tc.outcome, tc.detail, "")
 		if err != nil {
@@ -255,6 +259,15 @@ func TestLoginDetailTexts(t *testing.T) {
 		if w := e.wait(a, id); w["status"] != tc.status || w["message"] != tc.message || tc.message == "" {
 			t.Fatalf("%s/%s: %+v", tc.outcome, tc.detail, w)
 		}
+	}
+	// With a handed-over tab.
+	id, err := fillAndReportDetail(e, mac, LoginIn{Alias: "example.com"}, wire.OutcomeCaptcha, "password_form", "bid_70")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := e.wait(a, id); w["message"] != fmt.Sprintf(waitTabDetail["captcha/password_form"], "bid_70") ||
+		w["tab"] != "bid_70" {
+		t.Fatalf("captcha/password_form with a tab: %+v", w)
 	}
 }
 

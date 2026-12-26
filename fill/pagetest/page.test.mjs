@@ -1023,6 +1023,36 @@ const pages = {
       fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
       if (wizard) { const pw = document.getElementById('pw'); pw.type = 'text'; pw.value = '';
         pw.placeholder = 'Pick a nickname'; } });</script>`),
+  // EF7 (bench F34): a login form whose script takes the send. By ?mode=: challenge, it puts a challenge provider's frame
+  // up (an image challenge, visible) and posts nothing; before, the provider's checkbox frame shows from the start, the
+  // script posts the password (/api/bank/password) and answers "Wrong password" beside the form; empty, it posts
+  // nothing, empties the password field and says "Something went wrong"; wrongpw (SR-D L1), it posts the password,
+  // shows the site's error "Incorrect e-mail or password." and only then a challenge provider's checkbox frame.
+  '/ef7/login': (u) => page(`${u.searchParams.get('mode') === 'before' ? '<iframe title="reCAPTCHA" ' +
+    'src="https://www.google.com/recaptcha/api2/anchor?k=x&size=normal" style="width:304px;height:78px"></iframe>' : ''}
+    <form id="f">${LOGIN_FORM}</form><div id="msg"></div><script>
+    const mode = new URLSearchParams(location.search).get('mode');
+    const f = document.getElementById('f');
+    f.addEventListener('submit', async (e) => { e.preventDefault();
+      if (mode === 'challenge') {
+        f.insertAdjacentHTML('afterend', '<iframe title="recaptcha challenge" ' +
+          'src="https://www.google.com/recaptcha/api2/bframe?k=x" style="width:400px;height:580px"></iframe>');
+        return; }
+      if (mode === 'empty') { f.p.value = ''; document.getElementById('msg').textContent = 'Something went wrong.';
+        return; }
+      if (mode === 'wrongpw') {
+        await fetch('/api/bank/password', { method: 'POST', body: new URLSearchParams({ password: f.p.value }) });
+        document.getElementById('msg').innerHTML = '<div class="alert alert-danger" role="alert">Incorrect e-mail ' +
+          'or password.</div><iframe title="reCAPTCHA" src="https://www.google.com/recaptcha/api2/anchor?k=x&' +
+          'size=normal" style="width:304px;height:78px"></iframe>';
+        return; }
+      await fetch('/api/bank/password', { method: 'POST', body: new URLSearchParams({ password: f.p.value }) });
+      document.getElementById('msg').textContent = 'Wrong password.'; });</script>`),
+  // EF7 (bench F36): a sign-up form posting natively to an address that answers 403 with a bare JSON body (?ct=json) or
+  // a bare text (?ct=text), or a welcome page (?ct=html).
+  '/ef7/su': (u) => page(`<h1>Create account</h1><form action="/ef7/answer?ct=${u.searchParams.get('ct') || 'json'}"
+    method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
+    autocomplete="new-password"><button type="submit">Sign up</button></form>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -1559,6 +1589,26 @@ const site = http.createServer(async (req, res) => {
     got.site.push(u.search + (await body(req)));
     res.setHeader('Content-Type', 'text/html');
     res.end(page('<p>Welcome</p>'));
+    return;
+  }
+  if (u.pathname === '/ef7/answer' && req.method === 'POST') {
+    got.site.push(await body(req));
+    const ct = u.searchParams.get('ct');
+    if (ct === 'html') {
+      res.setHeader('Content-Type', 'text/html');
+      res.end(page('<h1>Welcome</h1><p>Check your e-mail to activate your account.</p>'));
+      return;
+    }
+    if (ct === 'echo') {
+      // SR-D I3: a debug dump of the posted fields, a text/html body of one pre.
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<!doctype html><html><body><pre>' + JSON.stringify(Object.fromEntries(new URLSearchParams(got.site.at(-1)))) +
+        '</pre></body></html>');
+      return;
+    }
+    res.statusCode = 403;
+    res.setHeader('Content-Type', ct === 'text' ? 'text/plain' : 'application/json');
+    res.end(ct === 'text' ? 'Forbidden' : '{"data":[],"flashMessage":"Forbidden","success":false}');
     return;
   }
   if (u.pathname === '/sr-d/post' && req.method === 'POST') {
@@ -3801,8 +3851,8 @@ test('EF2 F8/F9: after a native POST the filled fields are emptied without event
 // A sign-up's probe: with the word lists (li, nx), as vaultd runs it in a sign-up's watch.
 const probeSignup = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS });
 // EF6: what a sign-up's probe reads beside li, nx and ac: no request since the send (nq), the filled fields as the fill
-// left them (st), the form reset (rz); false on a page the fill did not send from.
-const SU_EF6 = { nq: false, st: false, rz: false };
+// left them (st), the form reset (rz), a bare answer document (bd, EF7); false on a page the fill did not send from.
+const SU_EF6 = { nq: false, st: false, rz: false, bd: false };
 async function probeSignupUntil(p, mark, ok, ms = 5000) {
   let last = null;
   for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
@@ -4708,6 +4758,44 @@ test('SR-D L3: in a sign-up, once the control was clicked and the page\'s own ha
     assert.equal(got.site.length, before + 1, q);
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
     assert.ok(!own.url().includes(encodeURIComponent(NEW_PW)) && !own.url().includes(NEW_PW), `${q}: the URL clean`);
+    await own.close();
+  }
+});
+
+test('EF7 F34: a login whose send a challenge held (a challenge provider\'s frame came up after the send, the form still shown, the login never posted, no error of the site) reads cap and ck without em (captcha/password_form, never rejected); a checkbox that was there before the send, beside a wrong password the site answered, reads no ck (rejected as before); a form the page emptied with no request after the send reads nq without st (timeout/no_request, never rejected); SR-D L1: the site\'s error "Incorrect e-mail or password." with a challenge drawn only after it reads em (rejected, as on eb9432f)', async () => {
+  const cases = [['challenge', { cap: true, ck: true, nq: false, em: false }, 0],
+    ['before', { cap: true, ck: false, nq: false }, 1], ['empty', { cap: false, ck: false, nq: true, st: false }, 0],
+    ['wrongpw', { cap: true, ck: true, nq: false, em: true }, 1]];
+  for (const [mode, want, posts] of cases) {
+    const own = await tab('/ef7/login?mode=' + mode);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, mode);
+    const pr = await probeLoginUntil(own, mark, (x) => (want.nq ? true : !x.nq) && x.cap === want.cap, 4000);
+    await sleep(300);
+    const p2 = await probeLogin(own, mark);
+    const pick = Object.fromEntries(Object.keys(want).map((k) => [k, p2[k]]));
+    assert.deepEqual([p2.pw, pick], [true, want], `${mode}: ${JSON.stringify(pr)}`);
+    assert.equal(got.site.length, before + posts, mode);
+    await clearPage(own, mark);
+    await own.close();
+  }
+});
+
+test('EF7 F36: a sign-up whose send leads to a bare answer, not a page (a 403 JSON body {"success":false}, a bare "Forbidden" text: the browser shows them as such), reads bd (signup_unclear/raw_answer, never signed_up, the record kept); a welcome page does not', async () => {
+  for (const [ct, bd] of [['json', true], ['text', true], ['echo', true], ['html', false]]) {
+    const own = await tab('/ef7/su?ct=' + ct);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, ct);
+    await own.waitForURL('**/ef7/answer**');
+    await own.waitForLoadState('load');
+    const pr = await probeSignupUntil(own, mark, (x) => x.mv && x.rs);
+    assert.deepEqual([pr.pw, pr.mv, pr.bd], [false, true, bd], ct);
+    assert.equal(got.site.length, before + 1, ct);
+    assert.ok(sent(got.site.at(-1)), `${ct}: the site got the new password`);
     await own.close();
   }
 });

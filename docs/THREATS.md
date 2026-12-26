@@ -287,7 +287,9 @@ read files in its workspace.
     the same class as SR2 H2 (4.19), the agent is the one the person approved the login for and holds the site's
     session from then on anyway; the password is worth more than the session (it outlives a logout and could end up
     in the agent's transcript), which is why goal 1 says so (§1). Sites that keep the session in one tab (a bank) are
-    the reason the tab is handed over rather than replaced.
+    the reason the tab is handed over rather than replaced. After `captcha`, detail `password_form` (v1.4, EF7), the
+    tab goes to the agent before any session exists, while the page's scripts may still hold the values for the post
+    they make once the challenge is solved (SR-D I2): the same residual, without the session that made it moot.
   - **History.** After a classic form login, going back would bring the login document back from the browser's
     back-forward cache with the values in its inputs. `vaultd`'s page function empties the fields it filled on
     `pagehide`, so a cached login page holds no value (VAULTD.md; covered by `pagetest`). The browser's form-state
@@ -1044,7 +1046,18 @@ round ends on a page that offers a log-in (a shown link or control that reads so
 `timeout`, detail `logged_out`, never `done` (the bench's F20 generalised: a wrong password that led to a home page
 read `done`); a logged-in page that draws its log-out control only on demand and shows a log-in control anyway (a
 consent page in front of the account, another account's "Log in") reads so too, and the agent is told the login could
-not be completed rather than that it went through.
+not be completed rather than that it went through. A password round that no request followed (EF7, SR-D I2) never
+reads `rejected`, also when the page emptied its fields or showed a message: `timeout`, detail `no_request`; and one
+whose form stays beside a challenge that came up after the send (a challenge provider's request or a new frame of one:
+the bench's F34, where the challenge held the send) and no error message of the site is `captcha`, detail
+`password_form`; with the site's error message ("Incorrect password", a challenge drawn only after it) it reads
+`rejected` as before (SR-D L1). A site that asks for a challenge after a wrong password without any message still
+reads `password_form`, whose sentence asks the owner to check the stored password first and the agent not to log in
+again before that. A sign-up whose send leads to a bare
+answer document, not a page (a JSON or text body: the bench's F36, a 403 `{"success":false}` that read `signed_up`
+because no form was left), is `signup_unclear`, detail `raw_answer`, the record kept: a site that answers a sign-up it
+made with a bare `{"success":true}` stays unconfirmed until a login proves it. The agent's tab is closed on
+`raw_answer` (SR-D I3): such a document may echo the posted fields, the new password included.
 
 ### 4.21 Export to 1Password (v1.4)
 
