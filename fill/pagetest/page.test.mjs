@@ -74,8 +74,11 @@ const BANK_SCRIPT = `
       const v = loginModel();
       await fetch('/api/bank/login', { method: 'POST', body: new URLSearchParams({ login: v }) });
       if (!/^[0-9]{8}$/.test(v)) { fail(login, 'There are errors in the form'); return; }
-      app.innerHTML = '<form id="step2"><input id="password" type="password" autocomplete="off">' +
-        '<button type="submit">Log in</button></form>';
+      // EF5 (R1 R-c): ?np=1 marks the password field "new-password" (to keep the browser's autofill away) and says
+      // "Next" on its button: nothing on the step reads as a log-in.
+      const np = new URLSearchParams(location.search).has('np');
+      app.innerHTML = '<form id="step2"><input id="password" type="password" autocomplete="' +
+        (np ? 'new-password' : 'off') + '"><button type="submit">' + (np ? 'Next' : 'Log in') + '</button></form>';
       passwordModel = controlled(document.getElementById('password'), (v) => v);
     } else if (e.target.id === 'step2') {
       const r = await fetch('/api/bank/password', { method: 'POST',
@@ -4121,4 +4124,26 @@ test('EF5 (R1 R-b): a Proxy of getOwnPropertyDescriptor, of Reflect.apply, of th
     assert.deepEqual(await keptOf(own), [], t);
     await own.close();
   }
+});
+
+// EF5 (R1 R-c): a bank-like login whose password step carries "new-password" beside a "Next" button.
+test('EF5 (R1 R-c): a two-step login whose password step says autocomplete="new-password" beside a "Next" button, nothing on it reading as a log-in: round 2 fills it and sends (refused no_login_form/signup since SR-A L6); the same step armed as round 1 is still refused as a one-field registration', async () => {
+  const own = await tab('/bank?np=1');
+  const before = got.site.length;
+  const mark = newMark();
+  const r1 = await vaultdRound(own, { mark, r: 1, creds: BANK, selector: '#login' });
+  assert.equal(r1.armed, 'armed');
+  assert.equal(r1.slot.s, 'submitted');
+  await probeUntil(own, mark, (x) => x.pw);
+  assert.equal(await own.getAttribute('#password', 'autocomplete'), 'new-password');
+  assert.equal(await run(own, SRC.arm, { o: [SITE], k: crypto.randomBytes(32).toString('base64'), r: 1,
+    s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: newMark(), w: WORDS, t: LOGIN_TIME }, '#password'), 'signup');
+  assert.equal(await own.locator('input[type=file]').count(), 0, 'round 1: no drop input');
+  const r2 = await vaultdRound(own, { mark, r: 2, creds: BANK, selector: '#password' });
+  assert.equal(r2.armed, 'armed_password', 'EF4: signup');
+  assert.deepEqual(r2.slot, { s: 'submitted', l: false, p: true, d: '' });
+  await probeUntil(own, mark, (x) => !x.pw);
+  assert.deepEqual(got.site.slice(before), [form({ login: BANK_LOGIN }), form({ password: PASSWORD })]);
+  assert.match(await own.textContent('#app'), /Welcome/);
+  await own.close();
 });

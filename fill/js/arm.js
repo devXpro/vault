@@ -795,7 +795,9 @@
   // What a group's controls, headings and path say: 'login' when every submit control (without one, every control)
   // reads as a log-in and none as a sign-up; 'signup' when the submit control reads as a sign-up and no control reads
   // as a log-in, or a heading or the page's path reads as a sign-up, or a password field is "new-password" (forLogin:
-  // without loginSigns); else 'login' when a control reads as a log-in, '' when nothing does.
+  // without loginSigns, and only in a login's first round: EF5, R1 R-c, a password step that follows a login step the
+  // site took, a bank's "new-password" field beside a "Next" button, is no sign-up for that alone); else 'login'
+  // when a control reads as a log-in, '' when nothing does.
   const evidence = (scope, pws, sub, heads, forLogin) => {
     const ctls = qsa(scope, CTLS).filter((b) => shown(b) && !adornment(b, pws));
     const subs = qsa(scope, SUBMITS).filter((b) => shown(b) && !adornment(b, pws));
@@ -806,7 +808,9 @@
     const anyLogin = ctls.some(loginLike);
     if (sub.button && reads(RX.signup, ctlWords(sub.button)) && !anyLogin) return 'signup';
     if (reads(RX.signup, heads) || signupPath()) return 'signup';
-    if (pws.some((p) => tokens(p).includes('new-password')) && !(forLogin && loginSigns(scope, heads))) return 'signup';
+    if (pws.some((p) => tokens(p).includes('new-password')) && !(forLogin && (CFG.r > 1 || loginSigns(scope, heads)))) {
+      return 'signup';
+    }
     return anyLogin ? 'login' : '';
   };
   // The words a person reads for a field: its labels, aria-label and placeholder; not its id or name, which only the
@@ -1020,9 +1024,10 @@
   // carry it to keep the browser's autofill away. An unknown login sent in round 1 can bring such a form up.
   // v1.4 (SR-A L6): nor the group of the password field the login would fill when the sign-up rule takes it on
   // positive evidence (a sign-up submit control and no log-in control, or, unless every submit control reads as a
-  // log-in, a sign-up heading or path, or "new-password" with no log-in heading and no forgotten-password link
-  // beside it): a one-field registration form. A login form that carries "new-password" and a log-in button, heading
-  // or forgotten-password link still fills.
+  // log-in, a sign-up heading or path, or, in round 1 only, "new-password" with no log-in heading and no
+  // forgotten-password link beside it): a one-field registration form. A login form that carries "new-password" and a
+  // log-in button, heading or forgotten-password link still fills, and so does a password step in round 2 that has
+  // nothing but "new-password" (EF5, R1 R-c).
   const signup = () => {
     const pwsShown = Array.from(doc.querySelectorAll('input[type="password"]')).filter(visible);
     if (pwsShown.some((p) => {
