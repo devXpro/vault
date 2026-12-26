@@ -118,7 +118,8 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   message that its challenge refused it ("There was an error validating recaptcha", "verify that you are not a robot":
   an error message without links or controls that names a captcha) ends `signup_unclear`, detail `captcha`, no
   longer `asked_again`; a login step answered so ends `captcha`, detail `login_step`. The words count as whole words
-  only (SR-C L4): a Ukrainian or Polish maintenance banner ("технічні роботи", "roboty serwisowe") is no challenge.
+  only (SR-C L4): a Ukrainian or Polish maintenance banner ("технічні роботи", "roboty serwisowe") is no challenge;
+  German "kein Roboter" still is (SR-D I3).
 - **After the security review SR-C**: a page with an element named "1" and no frame (a numbered step) gets its
   pristine realm again (the proof read past the window's children into its prototype chain, and such a page was
   refused `page_builtins` beside an ordinary timer wrapper); a page that removes the pristine frame (an iframe
