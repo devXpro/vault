@@ -798,10 +798,10 @@ type reading struct {
 	// more frames of one than at the send: bench F34). Em (SR-D L1): the site's error message shows, one that names no
 	// challenge ("Incorrect password").
 	Ck, Em bool
-	// Es (EF8, every watch): the top document came with an HTTP error status (its navigation's responseStatus is 400 or
-	// more): an interim answer, never the site's word on the login or the sign-up (bench F33: a 429 rate limit's
-	// challenge page that posts the form again). So (EF8, a login's watch): a log-out control is in the page.
-	Es, So bool
+	// Es (EF8, every watch): a new document since the send that came with an HTTP error status (its navigation's
+	// responseStatus is 400 or more): an interim answer, never the site's word on the login or the sign-up (bench F33:
+	// a 429 rate limit's challenge page that posts the form again). The fill's own document never counts (SR-D L1).
+	Es bool
 	// Bd (EF7), a sign-up's watch only: the top document is a bare answer, not a page (a JSON or text document, or a
 	// body of nothing but that raw text: bench F36).
 	Bd bool
@@ -855,7 +855,6 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Ck   bool  `json:"ck"`
 		Em   bool  `json:"em"`
 		Es   bool  `json:"es"`
-		So   bool  `json:"so"`
 		Bd   bool  `json:"bd"`
 		Rz   bool  `json:"rz"`
 	}
@@ -865,7 +864,7 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
 		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St, Ls: p.Ls, Lo: p.Lo,
-		Rz: p.Rz, Ck: p.Ck, Em: p.Em, Bd: p.Bd, Es: p.Es, So: p.So}, true
+		Rz: p.Rz, Ck: p.Ck, Em: p.Em, Bd: p.Bd, Es: p.Es}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
@@ -942,10 +941,9 @@ const sameDocDone = 10
 // send (Cap and Ck: a send the challenge held) and no error message of the site (Em, SR-D L1) is captcha/password_form,
 // not rejected.
 //
-// EF8 (bench F33): an interim answer is never done. A page that came with an HTTP error status (Es: a 429 rate limit's
-// challenge page, which posts the form again once it passes) keeps the watch going; still there at the end it is
-// timeout/error_status. A page still loading at the end is done only beside a session sign (So: a log-out control),
-// else timeout/loading.
+// EF8 (bench F33): an interim answer is never done. A new document that came with an HTTP error status (Es: a 429
+// rate limit's challenge page, which posts the form again once it passes) keeps the watch going; still there at the
+// end it is timeout/error_status.
 func decide(r reading, afterPassword bool, same int, early bool) (res Result, next, ok bool) {
 	if !afterPassword {
 		switch {
@@ -1041,14 +1039,8 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 		return result(Done, ""), false, true
 	case early:
 		return Result{}, false, false
-	case r.Rs:
+	case r.Rs || r.Mv:
 		return result(Done, ""), false, true
-	case r.Mv && r.So:
-		// EF8: the next page is still loading at the end, but it shows a session sign.
-		return result(Done, ""), false, true
-	case r.Mv:
-		// EF8: the next page never finished loading and shows no session sign: never done.
-		return result(Timeout, "loading"), false, true
 	default:
 		// The page never settled and never moved: the watch could not tell whether the site took the password.
 		return result(Timeout, "watch"), false, true

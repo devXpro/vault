@@ -1014,11 +1014,12 @@ the bench's F34, where the challenge held the send) and no error message of the 
 reads `password_form`, whose sentence asks the owner to check the stored password first and the agent not to log in
 again before that. An interim answer is never `done` or `signed_up` (EF8, the bench's F33: a wrong password whose
 first post met a 429 rate limit's challenge page read `done` on that page; the challenge then posted the form again,
-and the site's answer was the form with its error): a page that came with an HTTP error status (its navigation's
-`responseStatus`, 400 or more, which Chromium and Firefox expose) keeps the watch going and is `timeout`, detail
-`error_status` (a sign-up's `signup_unclear`), when nothing else came by the end; a next page that never finished
-loading is `done` only beside a log-out control, else `timeout`, detail `loading` (a logged-in page that never fires
-its load event and shows no log-out control is no longer handed over). A sign-up whose send leads to a bare
+and the site's answer was the form with its error): a new document since the send that came with an HTTP error status
+(its navigation's `responseStatus`, 400 or more, which Chromium and Firefox expose) keeps the watch going and is
+`timeout`, detail `error_status` (a sign-up's `signup_unclear`), when nothing else came by
+the end. The fill's own document never counts
+(SR-D L1: its status predates the send; a single-page app served with a 404 logs in on it), and a next page that never
+finishes loading still reads `done` (SR-D L1: a real login must never lose its tab, a bank's least of all). A sign-up whose send leads to a bare
 answer document, not a page (a JSON or text body: the bench's F36, a 403 `{"success":false}` that read `signed_up`
 because no form was left), is `signup_unclear`, detail `raw_answer`, the record kept: a site that answers a sign-up it
 made with a bare `{"success":true}` stays unconfirmed until a login proves it. The agent's tab is closed on

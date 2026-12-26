@@ -493,8 +493,6 @@ func r(marks ...string) paseotest.Reading {
 			rd.Em = true
 		case "es":
 			rd.Es = true
-		case "so":
-			rd.So = true
 		}
 	}
 	return rd
@@ -668,14 +666,11 @@ func TestWatch(t *testing.T) {
 		// At the end, nothing asked: done only when the last reading is loaded or moved, else the watch could not tell.
 		{"never loaded: timeout at the end", nil, [][]paseotest.Reading{{r("loading")}},
 			backend.Timeout, "watch", -10, 1, false},
-		// EF8 (the bench's F33): a next page that never finished loading is done at the end only beside a session sign
-		// (a log-out control); else timeout/loading. An HTTP error status (a 429 interim page that posts the form again)
+		{"still loading the next page at the end", nil, [][]paseotest.Reading{{r("loading", "mv")}},
+			backend.Done, "", -10, 1, true},
+		// EF8 (the bench's F33): a new document with an HTTP error status (a 429 interim page that posts the form again)
 		// keeps the watch going and is never done: the site's answer after it decides; still there at the end it is
 		// timeout/error_status. A slow page that finishes loading, or the page after a redirect, is done as before.
-		{"still loading the next page at the end, a session sign", nil,
-			[][]paseotest.Reading{{r("loading", "mv", "so")}}, backend.Done, "", -10, 1, true},
-		{"still loading the next page at the end, no session sign", nil,
-			[][]paseotest.Reading{{r("loading", "mv")}}, backend.Timeout, "loading", -10, 1, false},
 		{"a 429 interim page, then the form again", nil,
 			[][]paseotest.Reading{append(times(6, r("mv", "es")), r("pw", "mv"))}, backend.Rejected, "asked_again", 8, 1,
 			false},

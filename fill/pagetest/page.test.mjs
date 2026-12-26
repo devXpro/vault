@@ -32,6 +32,8 @@ const BANK = { u: BANK_LOGIN, p: PASSWORD };
 
 // EF8: the first body each /ef8/post run got, which its interim page posts again.
 const EF8_BODIES = new Map();
+// SR-D (EF8 L1): the never-answering image requests of /sr-d/home, ended when the tests end.
+const SRD_HELD = [];
 // What each origin received in request bodies and query strings.
 const got = { site: [], attacker: [] };
 const page = (inner) => `<!doctype html><html><head><title>Example login</title></head><body>${inner}</body></html>`;
@@ -1060,6 +1062,10 @@ const pages = {
   // the same form again 1.5 s later (the server kept the body, as such a challenge does); the second answers 200 with
   // the form again and "Incorrect e-mail or password." beside it. With ok=1 the post answers 302 to a slow (1.5 s) home
   // page with a log-out link.
+  // SR-D (EF8 L1): a real login whose next page never finishes loading (/sr-d/hanging: a form POST → 303 → a home page
+  // with an image that never answers and no log-out control yet), and a single-page app served with HTTP 404 (a static
+  // host's fallback, see the handler: /sr-d/soft404) that logs in with fetch and routes with pushState.
+  '/sr-d/hanging': () => page(`<form action="/sr-d/session" method="post">${LOGIN_FORM}</form>`),
   '/ef8/login': (u) => page(`<form action="/ef8/post?run=${u.searchParams.get('run')}${u.searchParams.has('ok') ? '&ok=1' :
     ''}" method="post">${LOGIN_FORM}</form>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
@@ -1623,6 +1629,33 @@ const site = http.createServer(async (req, res) => {
       ${LOGIN_FORM}</form>`));
     return;
   }
+  if (u.pathname === '/sr-d/session' && req.method === 'POST') {
+    got.site.push(await body(req));
+    res.statusCode = 303;
+    res.setHeader('Location', '/sr-d/home');
+    res.end();
+    return;
+  }
+  if (u.pathname === '/sr-d/home') {
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page('<h1>Welcome back</h1><button aria-haspopup="menu">Alice</button><img src="/sr-d/never.png" alt="">'));
+    return;
+  }
+  if (u.pathname === '/sr-d/never.png') {
+    SRD_HELD.push(res); // never answers (closed when the server closes)
+    return;
+  }
+  if (u.pathname === '/sr-d/soft404') {
+    res.statusCode = 404;
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(`<div id="app"><form id="f">${LOGIN_FORM}</form></div><script>
+      const f = document.getElementById('f');
+      f.addEventListener('submit', async (e) => { e.preventDefault();
+        await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+        history.pushState({}, '', '/sr-d/app-home');
+        document.getElementById('app').innerHTML = '<h1>Welcome back</h1><p>Your projects</p>'; });</script>`));
+    return;
+  }
   if (u.pathname === '/ef8/home') {
     await sleep(1500);
     res.setHeader('Content-Type', 'text/html');
@@ -1832,6 +1865,7 @@ before(async () => {
 });
 
 after(async () => {
+  SRD_HELD.forEach((r) => { try { r.destroy(); } catch (e) { /* gone */ } });
   await browser?.close();
   await bfBrowser?.close();
   site.close();
@@ -4861,6 +4895,27 @@ test('EF8 F33: a login answered by an interim page with an HTTP error status (42
   assert.equal(x.slot.s, 'submitted');
   await ok.waitForURL('**/ef8/home');
   const home = await probeLoginUntil(ok, m2, (p) => p.rs && p.mv, 6000);
-  assert.deepEqual([home.pw, home.es, home.so, home.rs, home.lo], [false, false, true, true, false], 'the home page');
+  assert.deepEqual([home.pw, home.es, home.rs, home.lo], [false, false, true, false], 'the home page');
   await ok.close();
+});
+
+test('EF8 SR-D L1: real logins keep done: a next page that never finishes loading reads mv without es (done at the end, as before EF8: the loading rule is gone), and a single-page app served with HTTP 404 that logs in with fetch reads no es (its own document, stamped by the fill, predates the send: es counts only a new document)', async () => {
+  const hang = await tab('/sr-d/hanging');
+  const m1 = newMark();
+  const a = await vaultdRound(hang, { mark: m1, selector: 'input[name=u]' });
+  assert.equal(a.slot.s, 'submitted');
+  await hang.waitForURL('**/sr-d/home', { waitUntil: 'commit' });
+  await sleep(800);
+  const h = await probeLogin(hang, m1);
+  assert.deepEqual([h.pw, h.mv, h.es, h.lo, h.rs], [false, true, false, false, false], 'loading, never done before EF8');
+  await hang.close();
+
+  const spa = await tab('/sr-d/soft404');
+  const m2 = newMark();
+  const b = await vaultdRound(spa, { mark: m2, selector: 'input[name=u]' });
+  assert.equal(b.slot.s, 'submitted');
+  await spa.waitForSelector('text=Welcome back');
+  const s = await probeLogin(spa, m2);
+  assert.deepEqual([s.pw, s.mv, s.es, s.rs], [false, true, false, true], 'b7f206f: es on its own 404 document');
+  await spa.close();
 });

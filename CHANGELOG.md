@@ -161,11 +161,11 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
 - **A bare answer is not a sign-up** (EF7, bench F36): a sign-up whose send leads to a JSON or text document (a 403
   `{"success":false}`, "Forbidden") ends `signup_unclear`, detail `raw_answer` (the record kept, a sentence of its
   own, the agent's tab closed: such a page may echo the posted fields), no longer `signed_up`.
-- **An interim answer is never a login** (EF8, bench F33): a page that came with an HTTP error status (a 429 rate
-  limit's challenge page, which posts the form again once it passes) keeps the watch going; the site's answer after
-  it decides (a wrong password: `rejected`), and one still there at the end is `timeout`, detail `error_status` (a
-  sign-up's `signup_unclear`), never `done` or `signed_up`; a next page that never finished loading is `done` only
-  beside a log-out control, else `timeout`, detail `loading`.
+- **An interim answer is never a login** (EF8, bench F33): a new document after the send that came with an HTTP error
+  status (a 429 rate limit's challenge page, which posts the form again once it passes) keeps the watch going; the
+  site's answer after it decides (a wrong password: `rejected`), and one still there at the end is `timeout`, detail
+  `error_status` (a sign-up's `signup_unclear`), never `done` or `signed_up`. The fill's own document never counts (SR-D: a
+  single-page app served with a 404), and a next page that never finishes loading still reads `done`.
 
 ## [1.3.1] - 2026-12-24
 
