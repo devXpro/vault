@@ -87,32 +87,32 @@ type Fake struct {
 	// Socket is the owner socket the fake serves on, the only file in its directory SocketDir.
 	Socket, SocketDir string
 
-	mu            sync.Mutex
-	Agent         string
-	Browser       string // the agent's tab
-	Cwd           string
-	WorkspaceID   string
-	URL           string // the agent tab's URL
-	Forms         []Form
-	After         After
-	ArmAnswer     string            // overrides the arm function's answer ("wrong_site", "tampered")
-	Refuse        string            // the page function refuses at sending: the state it records ("not_accepted")
-	RefuseCode    string            // and its detail ("form_action", "value_reset")
-	LandOn        string            // vaultd's tab lands on this URL instead of the one asked for (a redirect)
-	NewTabID      string            // the id browser_new_tab answers (default: a fresh one)
-	ToolErr       map[string]string // tool -> Paseo browser error code
-	Down          bool              // answer 503
-	SSE           bool              // answer as an event stream
-	Delay         time.Duration     // before every answer
-	NoRead        bool              // the page never reads the uploaded file
+	mu          sync.Mutex
+	Agent       string
+	Browser     string // the agent's tab
+	Cwd         string
+	WorkspaceID string
+	URL         string // the agent tab's URL
+	Forms       []Form
+	After       After
+	ArmAnswer   string            // overrides the arm function's answer ("wrong_site", "tampered")
+	Refuse      string            // the page function refuses at sending: the state it records ("not_accepted")
+	RefuseCode  string            // and its detail ("form_action", "value_reset")
+	LandOn      string            // vaultd's tab lands on this URL instead of the one asked for (a redirect)
+	NewTabID    string            // the id browser_new_tab answers (default: a fresh one)
+	ToolErr     map[string]string // tool -> Paseo browser error code
+	Down        bool              // answer 503
+	SSE         bool              // answer as an event stream
+	Delay       time.Duration     // before every answer
+	NoRead      bool              // the page never reads the uploaded file
 	// AfterCancel is the slot a read with the cancel mark (SR-C I3) finds, when set: a page function that read the drop
 	// file right before the mark. CancelReads records the mark each such read carried.
-	AfterCancel map[string]any
-	CancelReads []string
-	ClearFails    bool              // the clear function cannot run (a tool error)
-	ClearFailOnce bool              // only its first run fails
-	AgentCloseErr string            // browser_close_tab of the agent's own tab answers this Paseo error code
-	SlotGone      bool              // the result slot is gone once the page sent (it left the origin's session)
+	AfterCancel   map[string]any
+	CancelReads   []string
+	ClearFails    bool   // the clear function cannot run (a tool error)
+	ClearFailOnce bool   // only its first run fails
+	AgentCloseErr string // browser_close_tab of the agent's own tab answers this Paseo error code
+	SlotGone      bool   // the result slot is gone once the page sent (it left the origin's session)
 	// Before scripts the probe's readings before the first round, in order (the last repeats); nil: the page as
 	// Forms shows it, loaded.
 	Before []Reading
