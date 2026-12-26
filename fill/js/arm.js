@@ -738,14 +738,15 @@
   // login form and a registration form without a password field shows, EF2 F13; several: many_forms). A group is
   // refused for 3 or more password fields (many_passwords), a current-password one (autocomplete, or its words:
   // current_password; a field marked "new-password" only by the words a person reads, never its id or name, EF1 F5; one
-  // marked "current-password" whose id or name reads as a sign-up likewise, EF2 F12), one that already holds a value
-  // (password_filled), change-password words on a heading or the submit control (change_password), a form whose action
-  // leaves the allowed origins (form_action). It passes as a new/repeat pair (two password fields); it is refused as a
-  // login form (login_form) when every submit control of the group reads as a log-in; it passes when its submit control
-  // reads as a sign-up and no control of the group reads as a log-in; else when a heading reads as a sign-up, or the
-  // page's path does, or a password field is "new-password" (for the login mode's check, not beside a log-in heading or
-  // a forgotten-password link: loginSigns); else no_evidence. The method is checked only when the browser sends the
-  // form (a single-page app's form is GET by default and its script sends it).
+  // marked "current-password" whose id or name reads as a sign-up likewise, EF2 F12; a lone one marked so by its
+  // autocomplete only on a form that is plainly a sign-up is not, in sign-up mode, EF5 F23), one that already holds a
+  // value (password_filled), change-password words on a heading or the submit control (change_password), a form whose
+  // action leaves the allowed origins (form_action). It passes as a new/repeat pair (two password fields); it is refused
+  // as a login form (login_form) when every submit control of the group reads as a log-in; it passes when its submit
+  // control reads as a sign-up and no control of the group reads as a log-in; else when a heading reads as a sign-up,
+  // or the page's path does, or a password field is "new-password" (for the login mode's check, not beside a log-in
+  // heading or a forgotten-password link: loginSigns); else no_evidence. The method is checked only when the browser
+  // sends the form (a single-page app's form is GET by default and its script sends it).
   const CTLS = 'button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]';
   const container = (f) => {
     let n = f.parentElement;
@@ -817,12 +818,37 @@
     return reads(RX.currentPassword, t.includes('new-password') || t.includes('current-password') ? readWords(p) :
       labelWords(p));
   };
+  // The top page's title (the form may be in a frame, as for its path), in words; '' when unreadable.
+  const titleWords = () => {
+    try { return words(win.top.document.title); } catch (e) { return ''; }
+  };
+  // A lone password field of a sign-up mode's group that is "current-password" by its autocomplete only (no word of it,
+  // its id and name included, reads as a current password) on a form that is plainly a sign-up (EF5, bench F23: a site
+  // that marks its sign-up's only password field so): the control a person would press to send it reads as a sign-up
+  // and no control of the group as a log-in; the top page's path or title reads as a sign-up and its title not only as
+  // a log-in; no heading of the group reads as a log-in and no link or control of the page as a forgotten password.
+  // The login mode's check never asks: there such a field stays the current password.
+  const plainSignup = (scope, pws) => {
+    const p = pws[0];
+    if (pws.length !== 1 || !tokens(p).includes('current-password') || reads(RX.currentPassword, labelWords(p))) {
+      return false;
+    }
+    const sub = submitter(p, pws, true);
+    if (!sub.button || !reads(RX.signup, ctlWords(sub.button))) return false;
+    if (qsa(scope, CTLS).some((b) => shown(b) && !adornment(b, pws) && loginLike(b))) return false;
+    const title = titleWords();
+    if (!signupPath() && !reads(RX.signup, [title])) return false;
+    if (reads(RX.triggerText, [title]) && !reads(RX.signup, [title])) return false;
+    if (reads(RX.triggerText, headings(scope))) return false;
+    return !Array.from(doc.querySelectorAll('a, ' + CTLS)).some((b) => shown(b) &&
+      reads(RX.forgotPassword, ctlWords(b)));
+  };
   // ev: the group passed on positive evidence, not only as a new/repeat pair (the login mode refuses it, SR-A L6);
   // forLogin: the login mode's check asks.
   const judge = (scope, pws, forLogin) => {
     const no = (d) => ({ a: 'no_signup_form', d });
     if (pws.length >= 3) return no('many_passwords');
-    if (pws.some(currentField)) return no('current_password');
+    if (pws.some(currentField) && (forLogin || !plainSignup(scope, pws))) return no('current_password');
     if (pws.some((p) => getV(p) !== '')) return no('password_filled');
     const sub = submitter(pws[0], pws, true);
     const heads = headings(scope);

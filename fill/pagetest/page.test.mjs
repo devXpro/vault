@@ -839,6 +839,26 @@ const pages = {
     <form action="/submit" method="post"><input name="email" type="email" autocomplete="email">
     <input name="password" type="password" autocomplete="new-password"><button type="button"
     aria-label="Show password">Show</button><button type="submit">Agree and sign up</button></form>`}`),
+  // EF5 F23: a one-page sign-up (its path and its title say so) whose only password field says
+  // autocomplete="current-password", beside a show-password button; "Already have an account? Log in" below the form.
+  // ?forgot=1 adds a "Forgot your password?" link below the form; ?head=1 its heading reads "Log in"; ?label=1 the
+  // field's label reads "Current password"; ?title=1 the page's title reads "Log in" only.
+  '/auth/signup': (u) => `<!doctype html><html><head><title>${u.searchParams.has('title') ? 'Log in to Example' :
+    'Create your free account | Example'}</title></head><body><h1>${u.searchParams.has('head') ? 'Log in' :
+    'Create an account'}</h1><form action="/submit" method="post"><label for="e0">Email</label><input id="e0"
+    type="email" autocomplete="email" name="email" placeholder="Enter your personal or work email..."><label
+    for="e2">${u.searchParams.has('label') ? 'Current password' : 'Password'}</label><input id="e2" name="password"
+    type="password" autocomplete="current-password" minlength="8" placeholder="Enter your password..."><button
+    type="button" aria-label="Toggle password visibility">Show</button><button type="submit">Sign up with Email</button>
+    </form>${u.searchParams.has('forgot') ? '<a href="/auth/reset">Forgot your password?</a>' : ''}<p>Already have an
+    account? <a href="/auth/login">Log in</a></p></body></html>`,
+  // EF5 F23: the same site's log-in page: the same field, "Log in", "Forgot your password?", "Sign up" below.
+  '/auth/login': () => `<!doctype html><html><head><title>Log in | Example</title></head><body><h1>Log in</h1>
+    <form action="/submit" method="post"><label for="e0">Email</label><input id="e0" type="email" autocomplete="email"
+    name="u"><label for="e2">Password</label><input id="e2" name="p" type="password" autocomplete="current-password"
+    minlength="8"><button type="button" aria-label="Toggle password visibility">Show</button><button type="submit">Log
+    in</button></form><a href="/auth/reset">Forgot your password?</a><p>No account? <a href="/auth/signup">Sign up</a>
+    </p></body></html>`,
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -3945,4 +3965,36 @@ test('EF5: a consent manager that wraps every way to add a node it knows of (and
   assert.deepEqual(await precheck(all, LOGIN), { a: 'tampered', d: '' });
   assert.deepEqual(await untouched(all), [], 'every frame removed');
   await all.close();
+});
+
+test('EF5 F23: a one-page sign-up whose only password field says autocomplete="current-password" (its path and title say sign-up, its control "Sign up with Email", no log-in heading, no forgotten-password link) takes the new password; with a forgotten-password link, a log-in heading, a "Current password" label or a title that says only log in it is refused current_password as before; the log-in page\'s field stays the current password in both modes', async () => {
+  const own = await tab('/auth/signup');
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: { ...NO_RULES, min: 8 } },
+    'before EF5: no_signup_form/current_password');
+  const before = got.site.length;
+  const r = await signupRound(own);
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, NEW_PW]);
+  await own.close();
+  for (const q of ['?forgot=1', '?head=1', '?label=1', '?title=1']) {
+    const p = await tab('/auth/signup' + q);
+    assert.deepEqual(await precheck(p, LOGIN), { a: 'no_signup_form', d: 'current_password' }, q);
+    assert.deepEqual(await signupArm(p), { a: 'no_signup_form', d: 'current_password' }, q);
+    assert.deepEqual(await untouched(p), [], q);
+    await p.close();
+  }
+  const lp = await tab('/auth/login');
+  assert.deepEqual(await precheck(lp, LOGIN), { a: 'no_signup_form', d: 'current_password' });
+  const b2 = got.site.length;
+  const x = await vaultdRound(lp, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password', 'the login mode fills it as before');
+  assert.equal(x.slot.s, 'submitted');
+  await lp.waitForURL('**/submit');
+  assert.equal(got.site.length, b2 + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)));
+  await lp.close();
 });
