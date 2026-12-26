@@ -923,6 +923,24 @@ const pages = {
     const cut = () => { if (pw.value.length > 10) pw.value = pw.value.slice(0, 10); };
     if (q.has('cut')) { pw.addEventListener('input', cut); pw.addEventListener('change', cut); }
     </script>`),
+  // EF6 (bench F25): a two-step login in one document: the identifier (Continue), then the password (Log in). By
+  // ?back=: 1, the identifier step is drawn anew, empty, after Continue (no password step); nosend, after Log in it is
+  // drawn anew and nothing is posted; send, after Log in the password is posted (/api/login), then it is drawn anew.
+  // Without ?back the password step posts and shows a welcome.
+  '/ef6/steps': () => page(`<div id="app"></div><script>
+    const back = new URLSearchParams(location.search).get('back') || '';
+    const app = document.getElementById('app');
+    const step1 = () => { app.innerHTML = '<h1>Sign in</h1><form id="s1"><input id="ident" name="identifier" ' +
+      'type="email" autocomplete="username" placeholder="Email address"><button type="submit">Continue</button></form>'; };
+    const step2 = () => { app.innerHTML = '<h1>Sign in</h1><form id="s2"><input id="pw" name="password" ' +
+      'type="password" autocomplete="current-password"><button type="submit">Log in</button></form>'; };
+    document.addEventListener('submit', async (e) => { e.preventDefault();
+      if (e.target.id === 's1') { if (back === '1') { setTimeout(step1, 100); return; } step2(); return; }
+      if (back === 'nosend') { setTimeout(step1, 100); return; }
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
+      if (back === 'send') { step1(); return; }
+      app.innerHTML = '<p>Welcome back</p><a href="/logout">Log out</a>'; });
+    step1();</script>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4377,7 +4395,7 @@ test('SR-C I3: a read with the cancel mark (CFG.c) sets it before it reads, so a
   await own.close();
 });
 
-// EF6: a login's probe as vaultd runs it in a login's watch since EF6: with the word lists and CFG.l (nq, st).
+// EF6: a login's probe as vaultd runs it in a login's watch since EF6: with the word lists and CFG.l (ls; nq, st).
 const probeLogin = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS, l: true });
 async function probeLoginUntil(p, mark, ok, ms = 5000) {
   let last = null;
@@ -4388,7 +4406,8 @@ async function probeLoginUntil(p, mark, ok, ms = 5000) {
   return last;
 }
 // The probe's EF6 reads and the old ones they go with.
-const ef6 = (pr) => ({ pw: pr.pw, kept: pr.kept, mv: pr.mv, nq: pr.nq, st: pr.st, ...('rz' in pr ? { rz: pr.rz } : {}) });
+const ef6 = (pr) => ({ pw: pr.pw, kept: pr.kept, mv: pr.mv, nq: pr.nq, st: pr.st, ...('rz' in pr ? { rz: pr.rz } :
+  { ls: pr.ls }) });
 
 test('EF6 F27: a send that nothing answered (no request, no navigation, the filled fields as the fill left them, no error) reads nq and st (no_effect at the end of the watch: never form_stays, rejected or login_rejected); a request (nq false) or an error message (st false) is the site\'s answer; a sign-up and a login', async () => {
   for (const [act, nq, st] of [['none', true, true], ['fetch', false, true], ['error', true, false]]) {
@@ -4410,7 +4429,7 @@ test('EF6 F27: a send that nothing answered (no request, no navigation, the fill
     assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, act);
     await sleep(600);
     assert.deepEqual(ef6(await probeLogin(own, mark)),
-      { pw: true, kept: true, mv: false, nq, st }, `login ${act}`);
+      { pw: true, kept: true, mv: false, nq, st, ls: false }, `login ${act}`);
     await clearPage(own, mark);
     await own.close();
   }
@@ -4456,4 +4475,39 @@ test('EF6 F27: a field a framework empties once after the fill (a late mount) ge
   await login.waitForURL('**/submit');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   await login.close();
+});
+
+test('EF6 F25: the site\'s login step drawn anew after the password round reads ls (login_rejected/login_step when no request followed: nq; timeout/login_step after one), never rejected or done; after the login step it reads ls (login_rejected/login_step), never login_sent; a logged-in page does not', async () => {
+  const twoRounds = async (q) => {
+    const own = await tab('/ef6/steps' + q);
+    const mark = newMark();
+    const r1 = await vaultdRound(own, { mark, selector: '#ident' });
+    assert.deepEqual(r1.slot, { s: 'submitted', l: true, p: false, d: '' }, q);
+    await own.waitForSelector('#pw');
+    const r2 = await vaultdRound(own, { mark, r: 2, selector: '#pw' });
+    assert.deepEqual(r2.slot, { s: 'submitted', l: false, p: true, d: '' }, q);
+    return { own, mark };
+  };
+  for (const [q, nq, posts] of [['?back=nosend', true, 0], ['?back=send', false, 1]]) {
+    const before = got.site.length;
+    const { own, mark } = await twoRounds(q);
+    await own.waitForSelector('#ident');
+    const pr = await probeLoginUntil(own, mark, (x) => x.nq === nq);
+    assert.deepEqual(ef6(pr), { pw: false, kept: false, mv: false, nq, st: false, ls: true }, q);
+    assert.equal(got.site.length, before + posts, q);
+    await own.close();
+  }
+  const { own: done, mark: dm } = await twoRounds('');
+  await done.waitForSelector('text=Welcome back');
+  assert.deepEqual(ef6(await probeLogin(done, dm)).ls, false, 'the logged-in page');
+  await done.close();
+
+  const one = await tab('/ef6/steps?back=1');
+  const m1 = newMark();
+  const r = await vaultdRound(one, { mark: m1, selector: '#ident' });
+  assert.equal(r.slot.s, 'submitted');
+  await sleep(400);
+  const p1 = await probeLogin(one, m1);
+  assert.deepEqual([p1.pw, p1.lg, p1.kept, p1.ls], [false, false, false, true], 'the identifier step drawn anew');
+  await one.close();
 });

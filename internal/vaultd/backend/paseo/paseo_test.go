@@ -481,6 +481,8 @@ func r(marks ...string) paseotest.Reading {
 			rd.St = true
 		case "rz":
 			rd.Rz = true
+		case "ls":
+			rd.Ls = true
 		}
 	}
 	return rd
@@ -575,6 +577,16 @@ func TestWatch(t *testing.T) {
 			backend.Rejected, "", -10, 1, false},
 		{"nothing answered the login step", loginStep, [][]paseotest.Reading{{r("lg", "kept", "nq", "st")}},
 			backend.NotAccepted, "no_effect", -10, 1, false},
+		// EF6 (the bench's F25): the site's login step again after the password round is never rejected or done:
+		// login_rejected/login_step when no request followed (the password never left), else timeout/login_step; after
+		// a login-only round it is login_rejected/login_step, never login_sent.
+		{"password round, the login step again, nothing sent", twoSteps,
+			[][]paseotest.Reading{{r("pw")}, {r("ls", "mv", "nq")}}, backend.LoginRejected, "login_step", -10, 2, false},
+		{"password round, the login step again after a request", twoSteps,
+			[][]paseotest.Reading{{r("pw")}, {r("ls", "lg", "kept", "mv")}}, backend.Timeout, "login_step", -10, 2,
+			false},
+		{"login step drawn anew", loginStep, [][]paseotest.Reading{{r("ls", "mv")}}, backend.LoginRejected,
+			"login_step", -10, 1, false},
 		{"password error", nil, [][]paseotest.Reading{{r("pw", "kept"), r("pw", "err", "kept")}},
 			backend.Rejected, "password_error", 3, 1, false},
 		// SR4 M1: a toggle turned the filled password field into text (lg) and nothing was sent: never done.

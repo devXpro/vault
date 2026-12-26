@@ -40,7 +40,11 @@
   //        enabled, holding a value and not marked invalid; no field the fill did not fill is marked invalid (fe), no
   //        challenge shows (cap), and no error message shows (a shown element marked as one, as cap's message rule
   //        reads them, with a text of at most 300 characters);
-  // and in a sign-up's watch (without CFG.l, which marks a login's) four more:
+  // in a login's watch (CFG.l, EF6) one more:
+  //   ls   the site's login step again: no password field is visible, no log-out control is in the page, and a
+  //        visible, writable, empty text-like field is the login field the fill filled (its mark, or the same id, name,
+  //        type and autocomplete it stored, when they name it by more than its type: a step drawn anew; bench F25);
+  // and in a sign-up's watch (without CFG.l) four more:
   //   rz   the form reset (EF6, bench F28): a password field is visible, every visible one is empty, none of them in
   //        a login form or a password change form (as li and ac read them), and so is every visible, enabled text-like
   //        field (text, e-mail, tel, no type) of their groups (at least one), the e-mail the agent typed too; nothing
@@ -70,7 +74,9 @@
   if (W) {
     out.nq = false;
     out.st = false;
-    if (!LOGIN) {
+    if (LOGIN) {
+      out.ls = false;
+    } else {
       out.li = false;
       out.nx = false;
       out.ac = false;
@@ -277,15 +283,20 @@
   };
   const textLike = (f) => ['text', 'email', 'tel', ''].includes((f.getAttribute('type') || 'text').toLowerCase());
   const empty = (f) => f.value === '';
+  // The filled login field's id, name, type and autocomplete (ls); only one that names the field by more than its type.
+  const sig = ((v) => (typeof v === 'string' && v.split('\n').some((x, i) => i !== 2 && x !== '') ? v : null))(
+    CFG.m ? stored('-f') : undefined);
+  const sigOf = (f) => ['id', 'name', 'type', 'autocomplete'].map((a) => f.getAttribute(a) || '').join('\n');
   let passwords = 0; // visible password fields (li, ac)
   let logins = 0; // of them, those not the fill's in a login form
   let changes = 0; // of them, those not the fill's in a password change form
-  let logout = false; // a log-out control in a document (ac)
+  let logout = false; // a log-out control in a document (ac, ls)
   let said = false; // an error message shows (st, rz)
   let filled = 0; // fields the fill filled, in the documents (st)
   let intact = 0; // of them, those shown, enabled, holding a value and not marked invalid (st)
   let reset = true; // every visible password field and text-like field of their groups is empty (rz)
   let resetText = 0; // the text-like fields rz saw
+  let loginAgain = false; // ls before the password check
   const scan = (w, depth) => {
     let doc;
     try { doc = w.document; } catch (e) { return; }
@@ -333,7 +344,11 @@
     }
     if (W) {
       if (!said && message(w, doc)) said = true;
-      if (!LOGIN) {
+      if (!logout && logoutIn(doc)) logout = true;
+      if (LOGIN) {
+        if (!loginAgain && inputs.some((f) => textLike(f) && !f.readOnly && empty(f) &&
+          ((CFG.m && f.hasAttribute(CFG.m)) || (sig !== null && sigOf(f) === sig)))) loginAgain = true;
+      } else {
         inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password').forEach((p) => {
           passwords++;
           if (!empty(p)) reset = false;
@@ -346,7 +361,6 @@
           if (changeForm(w, doc, p)) changes++;
         });
         if (!out.pw && !out.nx && signupStep(w, doc)) out.nx = true;
-        if (!logout && logoutIn(doc)) logout = true;
       }
     }
     if (depth < 3) {
@@ -358,7 +372,9 @@
     const n = CFG.m ? stored('-n') : undefined;
     out.nq = CFG.m ? stored('-q') === false : false;
     out.st = typeof n === 'number' && n > 0 && filled === n && intact === n && !out.fe && !out.cap && !said;
-    if (!LOGIN) {
+    if (LOGIN) {
+      out.ls = loginAgain && !out.pw && !logout;
+    } else {
       out.li = passwords > 0 && logins === passwords;
       out.nx = out.nx && !out.pw;
       out.ac = passwords > 0 && changes === passwords && logout;

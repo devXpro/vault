@@ -534,18 +534,23 @@
   // Right before it submits: the address of the top page, as a property of the top window named by the mark. The
   // probe reports "mv" when it is missing (a new document) or differs (a navigation, an SPA route change).
   //
-  // EF6 (bench F27): with it, what the probe needs to tell a send that drew no answer from one the site answered, in two
-  // more properties of the top window, page structure only (never a value): <mark>-n, how many fields this round
-  // filled; <mark>-q, false until a request of the page completes after the send, then true. The requests are counted
+  // EF6 (bench F27, F25): with it, what the probe needs to tell a send that drew no answer from one the site answered,
+  // and the site's login step shown again, in three more properties of the top window, page structure only (never a
+  // value): <mark>-n, how many fields this round filled; <mark>-f, the filled login field's id, name, type and
+  // autocomplete (kept from the round that filled it); <mark>-q, false until a request of the page completes after the
+  // send, then true. The requests are counted
   // by a PerformanceObserver of the form window and of the top window (resource entries, which a full timeline buffer
   // does not hold back): any entry that arrives counts, also one of a request that began before the send. When the
   // page's PerformanceObserver is not native, or observing fails, <mark>-q is true at once: no observer means "a
   // request may have gone out", never "none". A native submission sets it too.
   const seen = () => { try { win.top[CFG.m + '-q'] = true; } catch (e) { /* ignore */ } };
-  const stamp = (n) => {
+  const stamp = (n, login) => {
     try { win.top[CFG.m] = win.top.location.href; } catch (e) { /* ignore */ }
     try {
       win.top[CFG.m + '-n'] = n;
+      if (login) {
+        win.top[CFG.m + '-f'] = ['id', 'name', 'type', 'autocomplete'].map((a) => getA(login, a) || '').join('\n');
+      }
       win.top[CFG.m + '-q'] = false;
     } catch (e) { return; }
     const wins = win === win.top ? [win] : [win, win.top];
@@ -1304,14 +1309,14 @@
           put(now.ok ? 'no_submit' : 'wrong_site', { d: now.ok ? 'form_method' : 'form_action', l, p });
         };
         A(B.listen, win, ['submit', last]);
-        stamp(set.length);
+        stamp(set.length, l ? login : null);
         put('submitted', { l, p });
         clicked = true;
         if (sub.button) { mouse(sub.button, ['mousedown', 'mouseup']); A(B.click, sub.button, []); }
         else A(B.requestSubmit, sub.form, []);
       } else if (sub.button) {
         // No form to check: the page's own script decides where the values go.
-        stamp(set.length);
+        stamp(set.length, l ? login : null);
         put('submitted', { l, p });
         clicked = true;
         mouse(sub.button, ['mousedown', 'mouseup']);

@@ -790,6 +790,9 @@ type reading struct {
 	// changed nothing the probe sees: every field the fill filled still shown with a value, nothing marked invalid, no
 	// challenge, no error message. With !Mv the three say that nothing answered the send (bench F27).
 	Nq, St bool
+	// Ls (EF6), a login's watch only: the site's login step again (no password field; the login field the fill filled,
+	// or one with its id, name, type and autocomplete, shown and empty; no log-out control: bench F25).
+	Ls bool
 	// Rz (EF6), a sign-up's watch only: the form reset (every shown password field empty, and every shown text-like
 	// field of their groups, the agent's e-mail too; no error of any kind: bench F28).
 	Rz bool
@@ -809,7 +812,7 @@ func (r reading) page() reading {
 
 // probe runs probe.js; false when it gave no reading.
 func (j *job) probe(ctx context.Context) (reading, bool) {
-	// The word lists in both watches (EF6): li, nx, ac and rz in a sign-up's, nq and st in both; CFG.l marks a login's.
+	// The word lists in both watches (EF6): li, nx, ac and rz in a sign-up's, ls in a login's (l), nq and st in both.
 	cfg := map[string]any{"o": j.origins, "m": j.mark, "w": words}
 	if !j.signup {
 		cfg["l"] = true
@@ -834,6 +837,7 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Ac   bool  `json:"ac"`
 		Nq   bool  `json:"nq"`
 		St   bool  `json:"st"`
+		Ls   bool  `json:"ls"`
 		Rz   bool  `json:"rz"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
@@ -841,7 +845,7 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 	}
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
-		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St, Rz: p.Rz}, true
+		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St, Ls: p.Ls, Rz: p.Rz}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
@@ -902,8 +906,12 @@ const sameDocDone = 10
 // reading decides (ok false: keep watching); else it is the last reading at the end of the watch, which always
 // decides.
 //
-// EF6 (bench F27): nothing answered the send (unanswered: no navigation, no request, the filled fields as the fill left
-// them, no error) is not_accepted/no_effect at the end, never rejected or login_rejected: the site never got the step.
+// EF6: an outcome never claims more than the watch saw. Nothing answered the send (unanswered: no navigation, no
+// request, the filled fields as the fill left them, no error) is not_accepted/no_effect at the end, never rejected or
+// login_rejected: the site never got the step (bench F27). The site's login step again after a password round (Ls) is
+// never rejected or done: login_rejected/login_step when no request followed the send (the password never left the
+// page), else timeout/login_step (the watch cannot tell what the site did with it; bench F25); after a login-only round
+// it is login_rejected/login_step, never login_sent.
 func decide(r reading, afterPassword bool, same int, early bool) (res Result, next, ok bool) {
 	if !afterPassword {
 		switch {
@@ -930,6 +938,9 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 			return result(NotAccepted, "no_effect"), false, true
 		case r.Lg:
 			return result(LoginRejected, "login_stays"), false, true
+		case r.Ls:
+			// EF6 (bench F25): the login step drawn anew, its field empty: the site asks for the login again.
+			return result(LoginRejected, "login_step"), false, true
 		default:
 			// The login field is gone and nothing is asked: an e-mail link, a confirmation in an app.
 			return result(LoginSent, ""), false, true
@@ -944,10 +955,17 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 		return result(Rejected, "password_error"), false, true
 	case r.Pw && !r.Kept && early:
 		return result(Rejected, "asked_again"), false, true // a new page asks for the password again
-	case (r.Pw || r.Lg) && early:
-		// A filled field is still on the screen (lg also counts a password field a toggle turned into text): the
-		// site may be at work.
+	case (r.Pw || r.Lg || r.Ls) && early:
+		// A filled field is still on the screen (lg also counts a password field a toggle turned into text), or the
+		// login step again: the site may be at work.
 		return Result{}, false, false
+	case r.Ls && r.Nq:
+		// EF6 (bench F25): back at the login step and no request followed the send: the password never left the page.
+		return result(LoginRejected, "login_step"), false, true
+	case r.Ls:
+		// EF6 (bench F25): back at the login step after the send: whether the site took the password is unknown (a bot
+		// check that failed, an expired step), so never rejected or done.
+		return result(Timeout, "login_step"), false, true
 	case (r.Pw || r.Lg) && r.unanswered():
 		// EF6 (bench F27): the form as the fill left it, and nothing answered the send: the password never reached the
 		// site, so never rejected.
