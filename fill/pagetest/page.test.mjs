@@ -4659,7 +4659,9 @@ test('EF6 (F27\'s send controls) and SR-D M1: a "More..." button without a type 
 
   const getnext = await tab('/sr-d/getnext');
   const g = await signupRound(getnext, { mark: newMark() });
-  assert.deepEqual(g.slot, { s: 'no_submit', l: true, p: true, d: 'form_method' }, '1fd4519: the password in the URL');
+  // The GET is refused before anything leaves, as on 2009248 (1fd4519: the password in the URL); since SR-D L3 the slot
+  // says submitted with the detail (the page's own submit handlers ran first), so vaultd keeps the record.
+  assert.deepEqual(g.slot, { s: 'submitted', l: true, p: true, d: 'form_method' }, '1fd4519: the password in the URL');
   await sleep(300);
   assert.equal(got.site.length, before + 1, 'nothing sent');
   assert.ok(!getnext.url().includes(encodeURIComponent(NEW_PW)) && !getnext.url().includes(NEW_PW), 'the URL clean');
