@@ -892,6 +892,20 @@ const pages = {
     `<h1>Create your account</h1><form action="/submit" method="post"><input name="email" type="email"
     autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
     type="submit">Sign up</button></form>`}`),
+  // EF6 (bench F27): a sign-up form (?login=1: a login form) posting to /submit whose script empties the password field
+  // once, 50 ms after its first change (?once=1: a form library that mounts late and overwrites the field), or cuts it
+  // to 10 characters on every input and change (?cut=1: the site would keep another password).
+  '/ef6/reset': (u) => page(`${u.searchParams.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` :
+    `<h1>Create account</h1><form action="/submit" method="post"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
+    type="submit">Sign up</button></form>`}<script>
+    const pw = document.querySelector('input[type=password]');
+    const q = new URLSearchParams(location.search);
+    let n = 0;
+    if (q.has('once')) pw.addEventListener('change', () => { if (n++ === 0) setTimeout(() => { pw.value = ''; }, 50); });
+    const cut = () => { if (pw.value.length > 10) pw.value = pw.value.slice(0, 10); };
+    if (q.has('cut')) { pw.addEventListener('input', cut); pw.addEventListener('change', cut); }
+    </script>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4338,4 +4352,30 @@ test('SR-C I3: a read with the cancel mark (CFG.c) sets it before it reads, so a
   assert.equal(got.site.length, before, 'nothing sent');
   assert.ok(!(await values(own)).some((v) => v === NEW.u || v === NEW_PW), 'nothing filled');
   await own.close();
+});
+
+test('EF6 F27: a field a framework empties once after the fill (a late mount) gets the value once more and the form goes out with the whole password (2009248: not_accepted/value_reset); a field that cuts the password to another length is not_accepted/value_reset, nothing sent, emptied; a login likewise', async () => {
+  const own = await tab('/ef6/reset?once=1');
+  const before = got.site.length;
+  const r = await engineRound(own, { t: SIGNUP_TIME });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.equal(new URLSearchParams(got.site.at(-1)).get('password'), NEW_PW, 'the whole new password');
+  await own.close();
+
+  const cut = await tab('/ef6/reset?cut=1');
+  const r2 = await engineRound(cut, { t: SIGNUP_TIME });
+  assert.deepEqual(r2.slot, { s: 'not_accepted', l: true, p: true, d: 'value_reset' });
+  await sleep(300);
+  assert.equal(got.site.length, before + 1, 'nothing sent');
+  assert.deepEqual(await values(cut), []);
+  await cut.close();
+
+  const login = await tab('/ef6/reset?login=1&once=1');
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await login.close();
 });

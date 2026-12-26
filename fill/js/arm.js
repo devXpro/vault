@@ -1138,6 +1138,8 @@
       let pw = null;
       let login = null;
       let pws = []; // the password fields filled
+      // What each field was filled with, for the one refill below (EF6); emptied in the finally.
+      const given = new Map();
       if (SIGNUP) {
         // The sign-up rule once more, now that the values exist: the page may have changed since the arm.
         const g = signupForm();
@@ -1154,6 +1156,7 @@
           named(lf.f, 'Login');
           await fill(lf.f, us);
           set.push(lf.f);
+          given.set(lf.f, us);
           l = true;
           login = lf.f;
         }
@@ -1165,6 +1168,7 @@
           named(f, i === 0 ? 'Password' : 'Repeat password');
           await fill(f, pvs);
           set.push(f);
+          given.set(f, pvs);
           pws.push(f);
           p = true;
         }
@@ -1177,14 +1181,18 @@
         login = findLogin(pwSeen);
         if (login && u !== null && (CFG.r === 1 || !getV(login))) {
           named(login, 'Login');
-          await fill(login, A(B.decode, dec, [b64(u)]));
+          const lv = A(B.decode, dec, [b64(u)]);
+          await fill(login, lv);
           set.push(login);
+          given.set(login, lv);
           l = true;
         }
         if (pw) {
           named(pw, 'Password');
-          await fill(pw, A(B.decode, dec, [b64(pv)]));
+          const v = A(B.decode, dec, [b64(pv)]);
+          await fill(pw, v);
           set.push(pw);
+          given.set(pw, v);
           pws = [pw];
           p = true;
         }
@@ -1201,10 +1209,30 @@
         });
         filled.length = 0;
       }, { once: true }]);
-      // The page re-renders: a field it did not take is empty again (a value it reformatted counts), or gone.
-      const took = () => set.every((f) => f.isConnected && getV(f) !== '');
+      // The page re-renders: a field it did not take is empty again (a value it reformatted counts), or gone; a
+      // password field that holds a value of another length than the one filled (a script that cut or changed it:
+      // the site would keep another password than the record) did not take it either (EF6). Lengths and emptiness
+      // only: no value is read out of a field.
+      const held = (f) => {
+        if (!f.isConnected) return false;
+        const now = getV(f);
+        return now !== '' && (!isPassword(f) || now.length === given.get(f).length);
+      };
+      const took = () => set.every(held);
+      // EF6 (bench F27): a framework that reset a field (a late mount, a re-render from its own state) gets the value
+      // once more, the same paste imitation, into each field still in the page that lost it, and the gap again. The
+      // one refill of the round: a field still empty or changed after it is not_accepted/value_reset, nothing sent.
+      let refilled = false;
+      const keep = async () => {
+        if (took()) return true;
+        if (refilled || !set.every((f) => f.isConnected && visible(f))) return false;
+        refilled = true;
+        for (let i = 0; i < set.length; i++) if (!held(set[i])) await fill(set[i], given.get(set[i]));
+        await wait(rnd(600, 900));
+        return took();
+      };
       await wait(rnd(600, 900)); // the gap the real login had before "Dalej", randomised (never fixed)
-      if (!took()) { wipe(); put('not_accepted', { d: 'value_reset', l, p }); return; }
+      if (!await keep()) { wipe(); put('not_accepted', { d: 'value_reset', l, p }); return; }
       const target = pw || login;
       let sub = submitter(target, set);
       if (sub.button) {
@@ -1216,7 +1244,9 @@
         }
         if (sub.button && !sub.button.isConnected) sub = submitter(target, set);
         if (sub.button && !enabled(sub.button)) { wipe(); put('not_accepted', { d: 'button_disabled', l, p }); return; }
-        if (!took()) { wipe(); put('not_accepted', { d: 'value_reset', l, p }); return; }
+        if (!await keep()) { wipe(); put('not_accepted', { d: 'value_reset', l, p }); return; }
+        if (sub.button && !sub.button.isConnected) sub = submitter(target, set);
+        if (sub.button && !enabled(sub.button)) { wipe(); put('not_accepted', { d: 'button_disabled', l, p }); return; }
       }
       // The last check of the deadline (EF4): from here to the click nothing awaits.
       onTime();
@@ -1291,6 +1321,7 @@
       else put('error');
     } finally {
       set.length = 0;
+      given.clear();
     }
   }, { once: true }]);
   put('armed');
