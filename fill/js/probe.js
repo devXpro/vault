@@ -50,7 +50,11 @@
   //   ck   a challenge came up after the send (EF7, bench F34): a request to a challenge provider completed since (the
   //        fill function's observers), or the documents hold more frames of a challenge provider (by their address)
   //        than at the send;
-  // and in a sign-up's watch (without CFG.l) four more:
+  // and in a sign-up's watch (without CFG.l) five more:
+  //   bd   a bare answer, not a page (EF7, bench F36): the top document is not HTML (its contentType is not text/html
+  //        or application/xhtml+xml: the browser shows a JSON or text answer as such), or its body holds nothing but
+  //        that raw text (one or more pre elements and empty ones, or a lone text that reads as JSON), no link, control,
+  //        image or frame;
   //   rz   the form reset (EF6, bench F28): a password field is visible, every visible one is empty, none of them in
   //        a login form or a password change form (as li and ac read them), and so is every visible, enabled text-like
   //        field (text, e-mail, tel, no type) of their groups (at least one), the e-mail the agent typed too; nothing
@@ -85,6 +89,7 @@
       out.lo = false;
       out.ck = false;
     } else {
+      out.bd = false;
       out.li = false;
       out.nx = false;
       out.ac = false;
@@ -294,6 +299,24 @@
   const PROVIDER = new RegExp('^https://(?:(?:www\\.google\\.com|www\\.recaptcha\\.net|recaptcha\\.google\\.com)' +
     '/recaptcha/|(?:[a-z0-9-]+\\.)?hcaptcha\\.com/|challenges\\.cloudflare\\.com/|' +
     '(?:[a-z0-9-]+\\.)?(?:arkoselabs|funcaptcha)\\.com/)', 'i');
+  // bd (EF7): the top document is a bare answer, not a page.
+  const bare = () => {
+    try {
+      const d = window.document;
+      const ct = String(d.contentType || '').toLowerCase();
+      if (ct && ct !== 'text/html' && ct !== 'application/xhtml+xml') return true;
+      const b = d.body;
+      if (!b || b.querySelector('a, button, input, select, textarea, form, img, iframe, svg, video')) return false;
+      const kids = Array.from(b.children).filter((e) => e.tagName !== 'SCRIPT' && e.tagName !== 'STYLE');
+      const t = (b.textContent || '').trim();
+      if (t === '') return false;
+      if (kids.length === 0) return t[0] === '{' || t[0] === '[';
+      return kids.some((e) => e.tagName === 'PRE') && kids.every((e) => e.tagName === 'PRE' ||
+        (e.textContent || '').trim() === '');
+    } catch (e) {
+      return false;
+    }
+  };
   const empty = (f) => f.value === '';
   // The filled login field's id, name, type and autocomplete (ls); only one that names the field by more than its type.
   const sig = ((v) => (typeof v === 'string' && v.split('\n').some((x, i) => i !== 2 && x !== '') ? v : null))(
@@ -404,6 +427,7 @@
       out.ac = passwords > 0 && changes === passwords && logout;
       out.rz = passwords > 0 && reset && resetText > 0 && changes === 0 && logins === 0 && !out.err && !out.fe &&
         !out.cap && !said;
+      out.bd = bare();
     }
   }
   return out;

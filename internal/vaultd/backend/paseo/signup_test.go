@@ -192,6 +192,9 @@ func TestSignupWatch(t *testing.T) {
 			backend.SignupUnclear, "form_stays"},
 		{"nothing answered, then the next page", append(times(4, r("pw", "kept", "nq", "st")), r("mv")),
 			paseotest.After{}, backend.SignedUp, ""},
+		// EF7 (the bench's F36): the send led to a bare answer, a JSON or text document, not a page: never signed_up.
+		{"a bare answer after the send", []paseotest.Reading{r("bd", "mv")}, paseotest.After{},
+			backend.SignupUnclear, "raw_answer"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

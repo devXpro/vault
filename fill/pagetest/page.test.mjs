@@ -1041,6 +1041,11 @@ const pages = {
         return; }
       await fetch('/api/bank/password', { method: 'POST', body: new URLSearchParams({ password: f.p.value }) });
       document.getElementById('msg').textContent = 'Wrong password.'; });</script>`),
+  // EF7 (bench F36): a sign-up form posting natively to an address that answers 403 with a bare JSON body (?ct=json) or
+  // a bare text (?ct=text), or a welcome page (?ct=html).
+  '/ef7/su': (u) => page(`<h1>Create account</h1><form action="/ef7/answer?ct=${u.searchParams.get('ct') || 'json'}"
+    method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
+    autocomplete="new-password"><button type="submit">Sign up</button></form>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -1577,6 +1582,19 @@ const site = http.createServer(async (req, res) => {
     got.site.push(u.search + (await body(req)));
     res.setHeader('Content-Type', 'text/html');
     res.end(page('<p>Welcome</p>'));
+    return;
+  }
+  if (u.pathname === '/ef7/answer' && req.method === 'POST') {
+    got.site.push(await body(req));
+    const ct = u.searchParams.get('ct');
+    if (ct === 'html') {
+      res.setHeader('Content-Type', 'text/html');
+      res.end(page('<h1>Welcome</h1><p>Check your e-mail to activate your account.</p>'));
+      return;
+    }
+    res.statusCode = 403;
+    res.setHeader('Content-Type', ct === 'text' ? 'text/plain' : 'application/json');
+    res.end(ct === 'text' ? 'Forbidden' : '{"data":[],"flashMessage":"Forbidden","success":false}');
     return;
   }
   if (u.pathname === '/sr-d/post' && req.method === 'POST') {
@@ -3819,8 +3837,8 @@ test('EF2 F8/F9: after a native POST the filled fields are emptied without event
 // A sign-up's probe: with the word lists (li, nx), as vaultd runs it in a sign-up's watch.
 const probeSignup = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS });
 // EF6: what a sign-up's probe reads beside li, nx and ac: no request since the send (nq), the filled fields as the fill
-// left them (st), the form reset (rz); false on a page the fill did not send from.
-const SU_EF6 = { nq: false, st: false, rz: false };
+// left them (st), the form reset (rz), a bare answer document (bd, EF7); false on a page the fill did not send from.
+const SU_EF6 = { nq: false, st: false, rz: false, bd: false };
 async function probeSignupUntil(p, mark, ok, ms = 5000) {
   let last = null;
   for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
@@ -4746,6 +4764,23 @@ test('EF7 F34: a login whose send a challenge held (a challenge provider\'s fram
     assert.deepEqual([p2.pw, pick], [true, want], `${mode}: ${JSON.stringify(pr)}`);
     assert.equal(got.site.length, before + posts, mode);
     await clearPage(own, mark);
+    await own.close();
+  }
+});
+
+test('EF7 F36: a sign-up whose send leads to a bare answer, not a page (a 403 JSON body {"success":false}, a bare "Forbidden" text: the browser shows them as such), reads bd (signup_unclear/raw_answer, never signed_up, the record kept); a welcome page does not', async () => {
+  for (const [ct, bd] of [['json', true], ['text', true], ['html', false]]) {
+    const own = await tab('/ef7/su?ct=' + ct);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, ct);
+    await own.waitForURL('**/ef7/answer**');
+    await own.waitForLoadState('load');
+    const pr = await probeSignupUntil(own, mark, (x) => x.mv && x.rs);
+    assert.deepEqual([pr.pw, pr.mv, pr.bd], [false, true, bd], ct);
+    assert.equal(got.site.length, before + 1, ct);
+    assert.ok(sent(got.site.at(-1)), `${ct}: the site got the new password`);
     await own.close();
   }
 });

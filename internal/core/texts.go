@@ -128,6 +128,11 @@ var waitSignupDetail = map[string]string{
 		"were emptied. The login is saved in the owner's vault as %s, marked unconfirmed. Check the page (a field " +
 		"the site still wants, another button) and tell the owner; to try again, call vault_signup with the same site " +
 		"and login. Never type a password yourself.",
+	// EF7 (bench F36): the send led to a bare answer document (JSON or text), not a page.
+	"raw_answer": "The receiver filled the new password and sent the form, and the site answered with a bare error " +
+		"document (JSON or text, no page, no form), not a page that says the account was made. The login is saved in " +
+		"the owner's vault as %s, marked unconfirmed. The site may have refused the sign-up (a block, a bot check): " +
+		"check the tab and tell the owner. Never type a password yourself.",
 }
 
 // waitLoginDetail replaces waitText's sentence of a login's status for the receiver's details whose meaning differs from

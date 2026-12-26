@@ -52,7 +52,7 @@ type Reading struct {
 	Nq, St                            bool // no request since the send; the filled fields as the fill left them (EF6)
 	Ls, Lo                            bool // the login step again; logged out (EF6, a login's watch)
 	Rz                                bool // the sign-up form reset, every field empty (EF6)
-	Ck                                bool // a challenge came up after the send (EF7)
+	Ck, Bd                            bool // a challenge came up after the send; a bare answer document (EF7)
 	Fail                              bool // the call answers a Paseo error: no reading
 }
 
@@ -539,7 +539,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 			}
 			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
 				"rs": r.Rs, "mv": r.Mv, "cap": r.Cap, "fe": r.Fe, "li": r.Li, "nx": r.Nx,
-				"ac": r.Ac, "nq": r.Nq, "st": r.St, "ls": r.Ls, "lo": r.Lo, "rz": r.Rz, "ck": r.Ck}
+				"ac": r.Ac, "nq": r.Nq, "st": r.St, "ls": r.Ls, "lo": r.Lo, "rz": r.Rz, "ck": r.Ck, "bd": r.Bd}
 		default:
 			ref, _ := args["ref"].(string)
 			res = f.evaluate(fn, ref)

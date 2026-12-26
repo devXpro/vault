@@ -797,6 +797,9 @@ type reading struct {
 	// Ck (EF7), a login's watch only: a challenge came up after the send (a request to a challenge provider since, or
 	// more frames of one than at the send: bench F34).
 	Ck bool
+	// Bd (EF7), a sign-up's watch only: the top document is a bare answer, not a page (a JSON or text document, or a
+	// body of nothing but that raw text: bench F36).
+	Bd bool
 	// Rz (EF6), a sign-up's watch only: the form reset (every shown password field empty, and every shown text-like
 	// field of their groups, the agent's e-mail too; no error of any kind: bench F28).
 	Rz bool
@@ -845,6 +848,7 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Ls   bool  `json:"ls"`
 		Lo   bool  `json:"lo"`
 		Ck   bool  `json:"ck"`
+		Bd   bool  `json:"bd"`
 		Rz   bool  `json:"rz"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
@@ -853,7 +857,7 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
 		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St, Ls: p.Ls, Lo: p.Lo,
-		Rz: p.Rz, Ck: p.Ck}, true
+		Rz: p.Rz, Ck: p.Ck, Bd: p.Bd}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when

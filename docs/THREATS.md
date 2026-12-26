@@ -1007,7 +1007,10 @@ not be completed rather than that it went through. A password round that no requ
 reads `rejected`, also when the page emptied its fields or showed a message: `timeout`, detail `no_request`; and one
 whose form stays beside a challenge that came up after the send (a challenge provider's request or a new frame of one:
 the bench's F34, where the challenge held the send) is `captcha`, detail `password_form`: a site that asks for a
-challenge after a wrong password reads so too, no longer as a refused password.
+challenge after a wrong password reads so too, no longer as a refused password. A sign-up whose send leads to a bare
+answer document, not a page (a JSON or text body: the bench's F36, a 403 `{"success":false}` that read `signed_up`
+because no form was left), is `signup_unclear`, detail `raw_answer`, the record kept: a site that answers a sign-up it
+made with a bare `{"success":true}` stays unconfirmed until a login proves it.
 
 ### 4.21 Export to 1Password (v1.4)
 
