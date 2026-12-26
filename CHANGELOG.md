@@ -66,7 +66,7 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   intrinsic's `constructor` is still refused (THREATS 4.2, "The awaits").
 - **Paseo plugin 1.5.0:** `vaultd`'s sign-up pre-check and mode, the fill engine above.
 
-## [1.4.0] - unreleased
+## [1.4.0] - 2026-12-25
 
 Needs Family Hub v1.20.0: the manifest declares `usage`, which an older hub refuses. The module changes; the Paseo
 plugin and `vaultd` do not, so updating the plugin is optional. No MCP tool is added or removed, so updating keeps
