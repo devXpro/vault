@@ -118,6 +118,13 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   an error message without links or controls that names a captcha) ends `signup_unclear`, detail `captcha`, no
   longer `asked_again`; a login step answered so ends `captcha`, detail `login_step`. The words count as whole words
   only (SR-C L4): a Ukrainian or Polish maintenance banner ("технічні роботи", "roboty serwisowe") is no challenge.
+- **After the security review SR-C**: a page with an element named "1" and no frame (a numbered step) gets its
+  pristine realm again (the proof read past the window's children into its prototype chain, and such a page was
+  refused `page_builtins` beside an ordinary timer wrapper); a page that removes the pristine frame (an iframe
+  blocker) ends `backend_unavailable`, detail `page_builtins`, nothing sent, instead of stalling until `vaultd` kept
+  the sign-up's record as if the form had gone out; the paste imitation's event dictionaries have no prototype, so a
+  getter a page put on `Object.prototype` never runs with a value; a sign-up's `drop_unread` is judged after the
+  cancel mark, by one more read of the slot.
 
 ## [1.3.1] - 2026-12-24
 
