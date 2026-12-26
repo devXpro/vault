@@ -584,10 +584,11 @@
   // The round's deadline and the cancel mark (EF4, the header). end is set when the round is armed. late() names the
   // one that has passed ("deadline", "cancelled"), "" while neither; a clock that fails or gives no number counts as
   // passed. onTime() throws LATE when one has: the change handler then empties what it filled and records "late".
-  // SR-C L3: it throws GONE when the pristine frame serves and the page removed it (an iframe blocker): the frame's
-  // realm is detached, and what of it still works there (its crypto's promises, its events) is not something to send
-  // with; the change handler then empties what it filled and records error/page_builtins, nothing sent. Its connected
-  // state is read with the frame realm's own isConnected getter (connected, above).
+  // SR-C L3: it throws GONE when the pristine frame serves and the page removed it (an iframe blocker): a stop on the
+  // safe side (SR-D I4: in Chromium a removed frame's builtins mostly still work), so that the fill never goes on with
+  // a detached realm; the change handler then empties what it filled and records error/page_builtins, nothing sent.
+  // Its connected state is read with the frame realm's own isConnected getter (connected, above): the element, not
+  // the realm (a frame removed and put back reads connected again).
   let end = Infinity;
   const LATE = { __proto__: null };
   const GONE = { __proto__: null };

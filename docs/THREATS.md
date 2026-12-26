@@ -156,8 +156,10 @@ read files in its workspace.
   passes: one on the value path (`Reflect.apply`, `TextDecoder.prototype.decode`, `JSON.parse`, the value setter,
   `setData`, or the intrinsic promise's `constructor` and `then`) is still called with the key, the plain text and
   the values, as in v1.4.0 (SR-C L1). The exposure is the record's own password to its own site's page, which gets it
-  with the form anyway. A check that the judged text names its function would close it, but it would also refuse
-  pages v1.4.0 filled, so there is none. It marks
+  with the form anyway, except where the page function refuses after the decryption (a page that turned into a
+  sign-up form in login mode; `login_mismatch` or `password_rules` in sign-up mode): there such a `Proxy` sees the
+  plain text although nothing is filled, still only its own site (SR-D I6). A check that the judged text names its
+  function would close it, but it would also refuse pages v1.4.0 filled, so there is none. It marks
   the frame with the frame's own `setAttribute` (v1.4: with the page's, which is on no value path, a shop's
   script-address rewriter kept the realm from being built and had the whole page refused, the bench's F7).
   **Why EF5's terms are as strong as EF4's.** EF4 also asked the builtins the frame is made through to print the same
@@ -192,7 +194,11 @@ read files in its workspace.
   decryption, before each field, before the send), empties what it filled and reports `page_builtins`, nothing sent
   (SR-C L3: until then the frame's timer never fired, the fill stalled at its first pause and `vaultd` kept the
   sign-up's record as if the form had gone out); every timer runs on the form window, which a removed frame's
-  `setTimeout` still serves. The optional ones (`DataTransfer`,
+  `setTimeout` still serves. The stop is conservative, not forced (SR-D I4): in Chromium a removed frame's other
+  builtins (its crypto, the value setter, its event constructors) still work, a removed frame's `importKey` promise
+  settles, and the check watches the frame element, not its realm (a frame removed and put back reads connected again,
+  with a new realm, and the fill goes on with the old one's builtins, which still work); it refuses where the fill
+  could have gone on, and nothing stalls either way. The optional ones (`DataTransfer`,
   `setData`, `ClipboardEvent`, `getRandomValues`) never refuse: without a realm to take them from, a replaced one is
   left out (no paste event, a fixed pause). **The awaits (v1.4, EF1b).** The key and the decrypted bytes each pass an
   `await`, and the fill's pauses are awaited too. Until EF1b the page's `Promise` and its promises' `then` had to be
