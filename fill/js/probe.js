@@ -33,8 +33,12 @@
   //        challenge's badge guards (a notice that the site is protected by one carries links, a cookie banner its
   //        buttons).
   // With the word lists (CFG.w, js/words.json; vaultd passes them to a sign-up's watch since v1.4 EF2, to every watch
-  // since EF6), two more (EF6, bench F27), from what the fill function stored on the top window at the send (arm.js's
-  // stamp: page structure only):
+  // since EF6), one more (EF8, bench F33):
+  //   es   the top document came with an HTTP error status (its navigation's responseStatus is 400 or more, where the
+  //        browser tells it: Chromium and Firefox do): an interim answer (a 429 rate limit's challenge page that posts
+  //        the form again once it passes), never the site's answer to the login;
+  // and two more (EF6, bench F27), from what the fill function stored on the top window at the send (arm.js's stamp:
+  // page structure only):
   //   nq   no request of the page completed since the send: the fill function's observers counted none (false when it
   //        stored nothing, could not observe, or saw one; a native submission counts as one);
   //   st   the send changed nothing the probe sees: every field the fill filled (as many as it stored) is still shown,
@@ -53,6 +57,7 @@
   //   em   the site's error message (EF7, SR-D L1): a shown element marked as one (as cap's message rule reads them),
   //        with a box of some size and a text of at most 300 characters that names no challenge ("Incorrect password"
   //        beside a challenge drawn only after it: the site refused the password);
+  //   so   a session sign (EF8): a log-out control is in the page (as ac reads one);
   // and in a sign-up's watch (without CFG.l) five more:
   //   bd   a bare answer, not a page (EF7, bench F36): the top document is not HTML (its contentType is not text/html
   //        or application/xhtml+xml: the browser shows a JSON or text answer as such), or its body holds nothing but
@@ -85,6 +90,7 @@
   const W = CFG.w && typeof CFG.w === 'object' ? CFG.w : null;
   const LOGIN = !!W && CFG.l === true; // a login's watch (EF6); with W and without it, a sign-up's
   if (W) {
+    out.es = false;
     out.nq = false;
     out.st = false;
     if (LOGIN) {
@@ -92,6 +98,7 @@
       out.lo = false;
       out.ck = false;
       out.em = false;
+      out.so = false;
     } else {
       out.bd = false;
       out.li = false;
@@ -425,6 +432,12 @@
   };
   scan(window, 0);
   if (W) {
+    try {
+      const nav = window.performance.getEntriesByType('navigation')[0];
+      out.es = !!nav && typeof nav.responseStatus === 'number' && nav.responseStatus >= 400;
+    } catch (e) {
+      out.es = false;
+    }
     const n = CFG.m ? stored('-n') : undefined;
     out.nq = CFG.m ? stored('-q') === false : false;
     out.st = typeof n === 'number' && n > 0 && filled === n && intact === n && !out.fe && !out.cap && !said;
@@ -434,6 +447,7 @@
       const j = CFG.m ? stored('-j') : undefined;
       out.ck = !!CFG.m && (stored('-k') === true || (typeof j === 'number' && providers > j));
       out.em = siteError;
+      out.so = logout;
     } else {
       out.li = passwords > 0 && logins === passwords;
       out.nx = out.nx && !out.pw;

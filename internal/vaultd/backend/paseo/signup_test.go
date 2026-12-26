@@ -195,6 +195,12 @@ func TestSignupWatch(t *testing.T) {
 		// EF7 (the bench's F36): the send led to a bare answer, a JSON or text document, not a page: never signed_up.
 		{"a bare answer after the send", []paseotest.Reading{r("bd", "mv")}, paseotest.After{},
 			backend.SignupUnclear, "raw_answer"},
+		// EF8 (the bench's F33): an HTTP error status after the send is never signed_up: the watch goes on, and the
+		// site's answer after it decides; still there at the end it is signup_unclear/error_status.
+		{"an interim error status, then the next page", append(times(6, r("mv", "es")), r("mv")), paseotest.After{},
+			backend.SignedUp, ""},
+		{"an error status to the end", []paseotest.Reading{r("mv", "es")}, paseotest.After{}, backend.SignupUnclear,
+			"error_status"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

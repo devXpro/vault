@@ -293,6 +293,11 @@ func decideSignup(r reading, same int, early bool) (Result, bool) {
 		// The password went out on a step that is not the last: the site asks for more (a username, a birth date)
 		// before it makes the account.
 		return unclear("next_step")
+	case r.Es && early:
+		// EF8 (bench F33): an interim answer (an HTTP error status): the site has not said its word yet.
+		return Result{}, false
+	case r.Es:
+		return unclear("error_status")
 	case r.Cap && early:
 		// The form is gone and a challenge shows ("verifying your request"): it may pass by itself, so the watch goes on.
 		return Result{}, false

@@ -30,6 +30,8 @@ const BANK_LOGIN = '20481357'; // the bank-like site takes an 8-digit customer n
 const CREDS = { u: LOGIN, p: PASSWORD };
 const BANK = { u: BANK_LOGIN, p: PASSWORD };
 
+// EF8: the first body each /ef8/post run got, which its interim page posts again.
+const EF8_BODIES = new Map();
 // What each origin received in request bodies and query strings.
 const got = { site: [], attacker: [] };
 const page = (inner) => `<!doctype html><html><head><title>Example login</title></head><body>${inner}</body></html>`;
@@ -1053,6 +1055,13 @@ const pages = {
   '/ef7/su': (u) => page(`<h1>Create account</h1><form action="/ef7/answer?ct=${u.searchParams.get('ct') || 'json'}"
     method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
     autocomplete="new-password"><button type="submit">Sign up</button></form>`),
+  // EF8 (bench F33): a login form posting natively to /ef8/post?run=<id> (?ok=1: the right password's path). The first
+  // post of a run answers 429 with an interim page ("Just a moment...", a rate limit's challenge) whose script posts
+  // the same form again 1.5 s later (the server kept the body, as such a challenge does); the second answers 200 with
+  // the form again and "Incorrect e-mail or password." beside it. With ok=1 the post answers 302 to a slow (1.5 s) home
+  // page with a log-out link.
+  '/ef8/login': (u) => page(`<form action="/ef8/post?run=${u.searchParams.get('run')}${u.searchParams.has('ok') ? '&ok=1' :
+    ''}" method="post">${LOGIN_FORM}</form>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -1589,6 +1598,35 @@ const site = http.createServer(async (req, res) => {
     got.site.push(u.search + (await body(req)));
     res.setHeader('Content-Type', 'text/html');
     res.end(page('<p>Welcome</p>'));
+    return;
+  }
+  if (u.pathname === '/ef8/post' && req.method === 'POST') {
+    const run = u.searchParams.get('run');
+    const b = u.searchParams.has('again') ? EF8_BODIES.get(run) : await body(req);
+    got.site.push(b);
+    res.setHeader('Content-Type', 'text/html');
+    if (u.searchParams.has('ok')) {
+      res.statusCode = 302;
+      res.setHeader('Location', '/ef8/home');
+      res.end();
+      return;
+    }
+    if (!EF8_BODIES.has(run)) {
+      EF8_BODIES.set(run, b);
+      res.statusCode = 429;
+      res.end(page(`<h1>Just a moment...</h1><p>Checking your browser.</p><form id="again" method="post"
+        action="/ef8/post?run=${run}&again=1"></form><script>setTimeout(() => document.getElementById('again').submit(),
+        1500);</script>`));
+      return;
+    }
+    res.end(page(`<p role="alert">Incorrect e-mail or password.</p><form action="/ef8/post?run=${run}" method="post">
+      ${LOGIN_FORM}</form>`));
+    return;
+  }
+  if (u.pathname === '/ef8/home') {
+    await sleep(1500);
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page('<header><a href="/logout">Log out</a></header><h1>Welcome back</h1>'));
     return;
   }
   if (u.pathname === '/ef7/answer' && req.method === 'POST') {
@@ -3851,8 +3889,9 @@ test('EF2 F8/F9: after a native POST the filled fields are emptied without event
 // A sign-up's probe: with the word lists (li, nx), as vaultd runs it in a sign-up's watch.
 const probeSignup = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS });
 // EF6: what a sign-up's probe reads beside li, nx and ac: no request since the send (nq), the filled fields as the fill
-// left them (st), the form reset (rz), a bare answer document (bd, EF7); false on a page the fill did not send from.
-const SU_EF6 = { nq: false, st: false, rz: false, bd: false };
+// left them (st), the form reset (rz), a bare answer document (bd, EF7), an HTTP error status (es, EF8); false on a page
+// the fill did not send from.
+const SU_EF6 = { es: false, nq: false, st: false, rz: false, bd: false };
 async function probeSignupUntil(p, mark, ok, ms = 5000) {
   let last = null;
   for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
@@ -4798,4 +4837,30 @@ test('EF7 F36: a sign-up whose send leads to a bare answer, not a page (a 403 JS
     assert.ok(sent(got.site.at(-1)), `${ct}: the site got the new password`);
     await own.close();
   }
+});
+
+test('EF8 F33: a login answered by an interim page with an HTTP error status (429, a rate limit\'s challenge that posts the form again 1.5 s later) reads es there (never done: the watch goes on), then the site\'s answer, the form again with "Incorrect e-mail or password.", reads pw on a new page (rejected/asked_again); a right password answered by a redirect to a slow home page with a log-out link reads no es, loaded, so (done as before)', async () => {
+  const run = rand(4);
+  const own = await tab(`/ef8/login?run=${run}`);
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  const interim = await probeLoginUntil(own, mark, (x) => x.es && x.rs, 4000);
+  assert.deepEqual([interim.pw, interim.mv, interim.es, interim.lo], [false, true, true, false], 'the interim page');
+  const answer = await probeLoginUntil(own, mark, (x) => x.pw && x.rs, 6000);
+  assert.deepEqual([answer.pw, answer.kept, answer.mv, answer.es, answer.nq], [true, false, true, false, false],
+    "the site's answer");
+  assert.equal(got.site.length, before + 2, 'posted twice: by the fill, then by the interim page');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the second post carried the same form');
+  await own.close();
+
+  const ok = await tab(`/ef8/login?run=${rand(4)}&ok=1`);
+  const m2 = newMark();
+  const x = await vaultdRound(ok, { mark: m2, selector: 'input[name=u]' });
+  assert.equal(x.slot.s, 'submitted');
+  await ok.waitForURL('**/ef8/home');
+  const home = await probeLoginUntil(ok, m2, (p) => p.rs && p.mv, 6000);
+  assert.deepEqual([home.pw, home.es, home.so, home.rs, home.lo], [false, false, true, true, false], 'the home page');
+  await ok.close();
 });
