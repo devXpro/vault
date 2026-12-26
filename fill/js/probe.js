@@ -40,10 +40,12 @@
   //        enabled, holding a value and not marked invalid; no field the fill did not fill is marked invalid (fe), no
   //        challenge shows (cap), and no error message shows (a shown element marked as one, as cap's message rule
   //        reads them, with a text of at most 300 characters);
-  // in a login's watch (CFG.l, EF6) one more:
+  // in a login's watch (CFG.l, EF6) two more:
   //   ls   the site's login step again: no password field is visible, no log-out control is in the page, and a
   //        visible, writable, empty text-like field is the login field the fill filled (its mark, or the same id, name,
   //        type and autocomplete it stored, when they name it by more than its type: a step drawn anew; bench F25);
+  //   lo   logged out: no password field is visible, a shown link or control reads as a log-in (not as a sign-up or a
+  //        stop word), and no log-out control is in the page (as ac reads one; bench F20's class);
   // and in a sign-up's watch (without CFG.l) four more:
   //   rz   the form reset (EF6, bench F28): a password field is visible, every visible one is empty, none of them in
   //        a login form or a password change form (as li and ac read them), and so is every visible, enabled text-like
@@ -76,6 +78,7 @@
     out.st = false;
     if (LOGIN) {
       out.ls = false;
+      out.lo = false;
     } else {
       out.li = false;
       out.nx = false;
@@ -290,13 +293,14 @@
   let passwords = 0; // visible password fields (li, ac)
   let logins = 0; // of them, those not the fill's in a login form
   let changes = 0; // of them, those not the fill's in a password change form
-  let logout = false; // a log-out control in a document (ac, ls)
+  let logout = false; // a log-out control in a document (ac, lo)
   let said = false; // an error message shows (st, rz)
   let filled = 0; // fields the fill filled, in the documents (st)
   let intact = 0; // of them, those shown, enabled, holding a value and not marked invalid (st)
+  let loginAgain = false; // ls before the password check
+  let loginShown = false; // a shown log-in link or control (lo)
   let reset = true; // every visible password field and text-like field of their groups is empty (rz)
   let resetText = 0; // the text-like fields rz saw
-  let loginAgain = false; // ls before the password check
   const scan = (w, depth) => {
     let doc;
     try { doc = w.document; } catch (e) { return; }
@@ -345,11 +349,13 @@
     if (W) {
       if (!said && message(w, doc)) said = true;
       if (!logout && logoutIn(doc)) logout = true;
+      const pws = inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password');
       if (LOGIN) {
         if (!loginAgain && inputs.some((f) => textLike(f) && !f.readOnly && empty(f) &&
           ((CFG.m && f.hasAttribute(CFG.m)) || (sig !== null && sigOf(f) === sig)))) loginAgain = true;
+        if (!loginShown && shownIn(w, doc, 'a[href], ' + CTLS).some(loginLike)) loginShown = true;
       } else {
-        inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password').forEach((p) => {
+        pws.forEach((p) => {
           passwords++;
           if (!empty(p)) reset = false;
           shownIn(w, group(w, p), 'input').filter((f) => textLike(f) && !f.disabled).forEach((f) => {
@@ -374,6 +380,7 @@
     out.st = typeof n === 'number' && n > 0 && filled === n && intact === n && !out.fe && !out.cap && !said;
     if (LOGIN) {
       out.ls = loginAgain && !out.pw && !logout;
+      out.lo = loginShown && !logout && !out.pw;
     } else {
       out.li = passwords > 0 && logins === passwords;
       out.nx = out.nx && !out.pw;

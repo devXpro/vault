@@ -790,9 +790,10 @@ type reading struct {
 	// changed nothing the probe sees: every field the fill filled still shown with a value, nothing marked invalid, no
 	// challenge, no error message. With !Mv the three say that nothing answered the send (bench F27).
 	Nq, St bool
-	// Ls (EF6), a login's watch only: the site's login step again (no password field; the login field the fill filled,
-	// or one with its id, name, type and autocomplete, shown and empty; no log-out control: bench F25).
-	Ls bool
+	// EF6, a login's watch only. Ls: the site's login step again (no password field; the login field the fill filled,
+	// or one with its id, name, type and autocomplete, shown and empty; no log-out control: bench F25). Lo: logged out
+	// (no password field; a log-in link or control shown, no log-out control in the page: bench F20's class).
+	Ls, Lo bool
 	// Rz (EF6), a sign-up's watch only: the form reset (every shown password field empty, and every shown text-like
 	// field of their groups, the agent's e-mail too; no error of any kind: bench F28).
 	Rz bool
@@ -812,7 +813,8 @@ func (r reading) page() reading {
 
 // probe runs probe.js; false when it gave no reading.
 func (j *job) probe(ctx context.Context) (reading, bool) {
-	// The word lists in both watches (EF6): li, nx, ac and rz in a sign-up's, ls in a login's (l), nq and st in both.
+	// The word lists in both watches (EF6): li, nx, ac and rz in a sign-up's, ls and lo in a login's (CFG.l), nq and st
+	// in both.
 	cfg := map[string]any{"o": j.origins, "m": j.mark, "w": words}
 	if !j.signup {
 		cfg["l"] = true
@@ -838,6 +840,7 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Nq   bool  `json:"nq"`
 		St   bool  `json:"st"`
 		Ls   bool  `json:"ls"`
+		Lo   bool  `json:"lo"`
 		Rz   bool  `json:"rz"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
@@ -845,7 +848,8 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 	}
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
-		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St, Ls: p.Ls, Rz: p.Rz}, true
+		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St, Ls: p.Ls, Lo: p.Lo,
+		Rz: p.Rz}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
@@ -911,7 +915,10 @@ const sameDocDone = 10
 // login_rejected: the site never got the step (bench F27). The site's login step again after a password round (Ls) is
 // never rejected or done: login_rejected/login_step when no request followed the send (the password never left the
 // page), else timeout/login_step (the watch cannot tell what the site did with it; bench F25); after a login-only round
-// it is login_rejected/login_step, never login_sent.
+// it is login_rejected/login_step, never login_sent. A page that offers a log-in and shows no log-out control after a
+// password round (Lo) is never done: timeout/logged_out (bench F20's class). A password field asked again without its
+// mark decides early only once the page moved (a document that waits for the next one, or patched its form, may show
+// it so: bench F15's login side); else at the end.
 func decide(r reading, afterPassword bool, same int, early bool) (res Result, next, ok bool) {
 	if !afterPassword {
 		switch {
@@ -953,11 +960,11 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 		return result(NeedsCode, ""), false, true
 	case r.Err:
 		return result(Rejected, "password_error"), false, true
-	case r.Pw && !r.Kept && early:
+	case r.Pw && !r.Kept && early && r.Mv:
 		return result(Rejected, "asked_again"), false, true // a new page asks for the password again
 	case (r.Pw || r.Lg || r.Ls) && early:
 		// A filled field is still on the screen (lg also counts a password field a toggle turned into text), or the
-		// login step again: the site may be at work.
+		// password field without its mark in the same document, or the login step again: the site may be at work.
 		return Result{}, false, false
 	case r.Ls && r.Nq:
 		// EF6 (bench F25): back at the login step and no request followed the send: the password never left the page.
@@ -979,6 +986,12 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 	case r.Cap:
 		// The password went out and the site waits for a person to solve a challenge: never done (v1.4).
 		return result(Captcha, "password_step"), false, true
+	case r.Lo && early:
+		// EF6: a log-in offered and no log-out control: a page on its way to the session may still change.
+		return Result{}, false, false
+	case r.Lo:
+		// EF6 (bench F20's class): the page offers a log-in and shows no session: never done.
+		return result(Timeout, "logged_out"), false, true
 	case early && (r.Mv || same >= sameDocDone):
 		return result(Done, ""), false, true
 	case early:

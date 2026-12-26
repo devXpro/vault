@@ -941,6 +941,15 @@ const pages = {
       if (back === 'send') { step1(); return; }
       app.innerHTML = '<p>Welcome back</p><a href="/logout">Log out</a>'; });
     step1();</script>`),
+  // EF6 (bench F15, a login's side): a login form whose script patches the fields back to its own markup (the fill's
+  // marks dropped) and sends the form natively 3 s later.
+  '/ef6/pending-login': () => page(`<form id="f" action="/submit" method="post">${LOGIN_FORM}</form><script>
+    const f = document.getElementById('f');
+    const rendered = new Map(Array.from(f.elements).map((e) => [e, e.getAttributeNames()]));
+    f.addEventListener('submit', (e) => { e.preventDefault();
+      rendered.forEach((names, el) => el.getAttributeNames().forEach((n) => {
+        if (!names.includes(n)) el.removeAttribute(n); }));
+      setTimeout(() => f.submit(), 3000); });</script>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4395,7 +4404,7 @@ test('SR-C I3: a read with the cancel mark (CFG.c) sets it before it reads, so a
   await own.close();
 });
 
-// EF6: a login's probe as vaultd runs it in a login's watch since EF6: with the word lists and CFG.l (ls; nq, st).
+// EF6: a login's probe as vaultd runs it in a login's watch since EF6: with the word lists and CFG.l (lo, ls; nq, st).
 const probeLogin = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS, l: true });
 async function probeLoginUntil(p, mark, ok, ms = 5000) {
   let last = null;
@@ -4407,7 +4416,7 @@ async function probeLoginUntil(p, mark, ok, ms = 5000) {
 }
 // The probe's EF6 reads and the old ones they go with.
 const ef6 = (pr) => ({ pw: pr.pw, kept: pr.kept, mv: pr.mv, nq: pr.nq, st: pr.st, ...('rz' in pr ? { rz: pr.rz } :
-  { ls: pr.ls }) });
+  { ls: pr.ls, lo: pr.lo }) });
 
 test('EF6 F27: a send that nothing answered (no request, no navigation, the filled fields as the fill left them, no error) reads nq and st (no_effect at the end of the watch: never form_stays, rejected or login_rejected); a request (nq false) or an error message (st false) is the site\'s answer; a sign-up and a login', async () => {
   for (const [act, nq, st] of [['none', true, true], ['fetch', false, true], ['error', true, false]]) {
@@ -4429,7 +4438,7 @@ test('EF6 F27: a send that nothing answered (no request, no navigation, the fill
     assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, act);
     await sleep(600);
     assert.deepEqual(ef6(await probeLogin(own, mark)),
-      { pw: true, kept: true, mv: false, nq, st, ls: false }, `login ${act}`);
+      { pw: true, kept: true, mv: false, nq, st, ls: false, lo: false }, `login ${act}`);
     await clearPage(own, mark);
     await own.close();
   }
@@ -4493,7 +4502,7 @@ test('EF6 F25: the site\'s login step drawn anew after the password round reads 
     const { own, mark } = await twoRounds(q);
     await own.waitForSelector('#ident');
     const pr = await probeLoginUntil(own, mark, (x) => x.nq === nq);
-    assert.deepEqual(ef6(pr), { pw: false, kept: false, mv: false, nq, st: false, ls: true }, q);
+    assert.deepEqual(ef6(pr), { pw: false, kept: false, mv: false, nq, st: false, ls: true, lo: false }, q);
     assert.equal(got.site.length, before + posts, q);
     await own.close();
   }
@@ -4510,4 +4519,29 @@ test('EF6 F25: the site\'s login step drawn anew after the password round reads 
   const p1 = await probeLogin(one, m1);
   assert.deepEqual([p1.pw, p1.lg, p1.kept, p1.ls], [false, false, false, true], 'the identifier step drawn anew');
   await one.close();
+});
+
+test('EF6 (F20\'s class): after a password round, a page that offers a log-in and shows no log-out control reads lo (timeout/logged_out, never done); a page with a log-out control does not', async () => {
+  for (const [q, lo] of [['', true], ['?user=1', false]]) {
+    const own = await tab('/forum/home' + q);
+    const pr = await probeLogin(own, newMark());
+    assert.deepEqual([pr.pw, pr.lo, pr.ls], [false, lo, false], q);
+    await own.close();
+  }
+});
+
+test('EF6 (F15\'s login side): a login whose page patches the form back to its own markup (the fill\'s marks dropped) and sends it natively 3 s later: while it waits the same document shows the password field, neither kept nor moved (the watch decides nothing there, never rejected/asked_again early), then the next page', async () => {
+  const own = await tab('/ef6/pending-login');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  const w = await probeLogin(own, mark);
+  assert.deepEqual([w.pw, w.kept, w.mv, w.st], [true, false, false, false], 'the waiting document');
+  assert.equal(got.site.length, before, 'nothing sent yet');
+  await own.waitForURL('**/submit', { timeout: 8000 });
+  const pr = await probeLoginUntil(own, mark, (x) => x.mv && x.rs);
+  assert.deepEqual([pr.pw, pr.mv], [false, true]);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await own.close();
 });
