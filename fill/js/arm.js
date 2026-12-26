@@ -219,42 +219,63 @@
   // no page script runs between its creation and the reads below. Its Function.prototype.toString judges every builtin:
   // the page's own one may be a wrapper that prints other wrappers as native code (an error-monitoring SDK does).
   // The frame counts only when it is a real, fresh child of win: the page's builtins that make it (createElement and
-  // appendChild, or insertAdjacentHTML and the lastElementChild getter; the contentWindow getter; and Reflect.apply and
-  // getOwnPropertyDescriptor, which every call and lookup here goes through) are native by its judge and print the same
-  // text as the frame's own (a Proxy or a bound function prints no name), it is win's indexed child (an index of a
-  // WindowProxy cannot be redefined by a script), its frameElement is the element made here, its document an empty
-  // about:blank, its realm not win's. The frame is made with createElement and appendChild, else (EF4, bench F19: a
-  // consent manager that blocks scripts and frames until consent wraps those two, and the other ways to make or add an
-  // element it knows of) parsed into place with insertAdjacentHTML; a frame that does not count is removed before the
-  // next way. Else (realm null) the check runs as before v1.1.8, judged by the page's toString. Only then is the frame
-  // marked, with its own setAttribute (the page's is no part of the realm and may be wrapped, EF1 F7): <mark>-p, which
-  // clear.js removes, aria-hidden and hidden.
+  // appendChild, or insertAdjacentHTML and the lastElementChild getter, or createElement and the range's; and
+  // Reflect.apply and getOwnPropertyDescriptor, which every call and lookup here goes through) are native by its judge
+  // and print the same text as the frame's own (a Proxy or a bound function prints no name), its window is the one
+  // child of win at an index that was not there before the frame was added (an index of a WindowProxy cannot be
+  // redefined by a script), its frameElement is the element made here, its document an empty about:blank, its realm
+  // not win's. The window is read at that index, never through the page's contentWindow getter (EF5: a consent manager
+  // wraps it to patch every new frame's realm with its own wrappers); a contentWindow getter that is native and the
+  // frame's twin must give the same window. The frame is made with createElement and appendChild, else (EF4, bench
+  // F19: a consent manager that blocks scripts and frames until consent wraps those two, and the other ways to make or
+  // add an element it knows of) parsed into place with insertAdjacentHTML, else (EF5: one that wraps every way to add a
+  // node it knows of, the parser's too) a range collapsed at the end of the root surrounds it; a frame that does not
+  // count is removed before the next way. Else (realm null) the check runs as before v1.1.8, judged by the page's
+  // toString. Only then is the frame marked, with its own setAttribute (the page's is no part of the realm and may be
+  // wrapped, EF1 F7): <mark>-p, which clear.js removes, aria-hidden and hidden.
   const PRISTINE = CFG.m + '-p';
   const realm = (() => {
     const cw = (A(gopd, null, [win.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get;
+    // win's children at their indices, in a table without a prototype (n: how many).
+    const children = () => {
+      const out = { __proto__: null, n: 0 };
+      for (let i = 0; i < 1000; i++) {
+        const w = win[i];
+        if (w === undefined) break;
+        out[i] = w;
+        out.n = i + 1;
+      }
+      return out;
+    };
     // One way: make() adds the frame and returns it with made(twin, iw), which tells whether the builtins it called are
     // twins of the frame's own.
     const attempt = (make) => {
       let frame = null;
       try {
+        const old = children();
         const m = make();
         frame = m.frame;
-        const iw = A(cw, frame, []);
-        const T = iw.Function.prototype.toString;
-        let child = false;
-        for (let i = 0; i < 1000 && !child; i++) {
-          const w = win[i];
-          if (w === undefined) break;
-          child = w === iw;
+        const now = children();
+        let iw = null;
+        let added = 0;
+        for (let i = 0; i < now.n; i++) {
+          let had = false;
+          for (let j = 0; j < old.n && !had; j++) had = old[j] === now[i];
+          if (!had) {
+            iw = now[i];
+            added++;
+          }
         }
-        const d = iw.document;
-        const fresh = child && iw !== win && iw.Function !== win.Function && iw.parent === win &&
+        // Exactly one new child (none: the frame got no window; two: something else was added meanwhile).
+        const T = added === 1 ? iw.Function.prototype.toString : null;
+        const d = T ? iw.document : null;
+        const fresh = !!T && iw !== win && iw.Function !== win.Function && iw.parent === win &&
           iw.frameElement === frame && iw.location.href === 'about:blank' && !!d.body && d.body.firstChild === null &&
           iw.frames.length === 0;
         const twin = (f, g) => nativeBy(T, f) && A(T, f, []) === A(T, g, []);
         if (fresh && nativeBy(T, T) && twin(A, iw.Reflect.apply) && twin(gopd, iw.Object.getOwnPropertyDescriptor) &&
-          twin(cw, (A(gopd, null, [iw.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get) &&
-          m.made(twin, iw)) {
+          (!twin(cw, (A(gopd, null, [iw.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get) ||
+            A(cw, frame, []) === iw) && m.made(twin, iw)) {
           const mark = iw.Element.prototype.setAttribute;
           A(mark, frame, [PRISTINE, '']);
           A(mark, frame, ['aria-hidden', 'true']);
@@ -283,6 +304,23 @@
       const frame = A(last, doc.documentElement, []);
       return { frame, made: (twin, iw) => twin(put, iw.Element.prototype.insertAdjacentHTML) &&
         twin(last, lastChild(iw)) };
+    }) || attempt(() => {
+      // A range collapsed at the end of the root (the place appendChild gives) surrounds the frame: the DOM inserts it
+      // there itself, through no insertion method of the page.
+      const make = win.Document.prototype.createElement;
+      const range = win.Document.prototype.createRange;
+      const select = win.Range.prototype.selectNodeContents;
+      const collapse = win.Range.prototype.collapse;
+      const surround = win.Range.prototype.surroundContents;
+      const frame = A(make, doc, ['iframe']);
+      frame.style.cssText = 'display:none !important';
+      const r = A(range, doc, []);
+      A(select, r, [doc.documentElement]);
+      A(collapse, r, [false]);
+      A(surround, r, [frame]);
+      return { frame, made: (twin, iw) => twin(make, iw.Document.prototype.createElement) &&
+        twin(range, iw.Document.prototype.createRange) && twin(select, iw.Range.prototype.selectNodeContents) &&
+        twin(collapse, iw.Range.prototype.collapse) && twin(surround, iw.Range.prototype.surroundContents) };
     });
   })();
   const fnText = realm ? realm.T : win.Function.prototype.toString;

@@ -285,13 +285,16 @@ const pages = {
   // runs as in v1.1.7 and a page with native builtins still fills.
   // EF1: ?proxy=1 wraps it in a Proxy (which prints native code: the realm's twin check sees it); ?decode=1 adds a
   // plain hook on TextDecoder.prototype.decode, which without a pristine realm is refused as before.
-  // EF4 (F19): ?iah=1 wraps Element.prototype.insertAdjacentHTML plainly too (the second way to make the frame).
+  // EF4 (F19): ?iah=1 wraps Element.prototype.insertAdjacentHTML plainly too (the second way to make the frame); EF5:
+  // ?range=1 Range.prototype.surroundContents (the third way).
   '/wrapped-append': (u) => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
     const add = Node.prototype.appendChild;
     Node.prototype.appendChild = ${u.searchParams.has('proxy') ? 'new Proxy(add, {})' :
     'function (c) { return add.call(this, c); }'};${u.searchParams.has('iah') ? `
     const iah = Element.prototype.insertAdjacentHTML;
-    Element.prototype.insertAdjacentHTML = function (w, h) { return iah.call(this, w, h); };` : ''}${u.searchParams.has('decode') ? `
+    Element.prototype.insertAdjacentHTML = function (w, h) { return iah.call(this, w, h); };` : ''}${u.searchParams.has('range') ? `
+    const sc = Range.prototype.surroundContents;
+    Range.prototype.surroundContents = function (n) { return sc.call(this, n); };` : ''}${u.searchParams.has('decode') ? `
     const realDecode = TextDecoder.prototype.decode;
     TextDecoder.prototype.decode = function (b) { const s = realDecode.call(this, b);
       localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };` : ''}</script>`),
@@ -829,6 +832,13 @@ const pages = {
     autocomplete="new-password"><input name="password2" type="password" autocomplete="new-password">
     <button type="submit">Create account</button></form>`}<script>new Promise((r) => r('control-promise'));
     Promise.resolve('control-then').then(() => {}); setTimeout(() => {}, 0, 'control-timer');</script>`),
+  // EF5: a page under a consent manager that regulates what the page sends (CONSENT_GATE, ?frames=1 and ?range=1 as
+  // there): a sign-up form with a show-password button (?login=1: a login form).
+  '/gate': (u) => page(`<script>${CONSENT_GATE(u.searchParams.has('frames'), u.searchParams.has('range'))}</script>${
+    u.searchParams.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Sign up</h1>
+    <form action="/submit" method="post"><input name="email" type="email" autocomplete="email">
+    <input name="password" type="password" autocomplete="new-password"><button type="button"
+    aria-label="Show password">Show</button><button type="submit">Agree and sign up</button></form>`}`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -1168,6 +1178,67 @@ const MONITOR_AGENT = `(() => {
     return then.apply(this, a.map((f) => (typeof f === 'function' ? function (v) { keep(v); return f.call(this, v); } :
       f)));
   };
+})();`;
+// EF5: a consent manager that regulates every request a page could make until consent, after the shapes the bench met
+// (no third-party code). It wraps every way to add a node it knows of (appendChild, insertBefore, replaceChild,
+// append, prepend, after, before, replaceWith, replaceChildren, insertAdjacentHTML, insertAdjacentElement, the
+// innerHTML and outerHTML setters, createContextualFragment, write, writeln, importNode, adoptNode) and the DOM actions
+// that may send something (setAttribute, click, focus, requestSubmit, submit), each wrapper keeping (KEEP) its receiver
+// and its arguments: a click on a submit control keeps its form's values. frames (the newer one): it also wraps the
+// parser's newer ways (setHTMLUnsafe, a shadow root's innerHTML and setHTMLUnsafe, a range's insertNode) and the
+// frames' contentWindow and contentDocument getters, which put its wrappers into a frame's realm before they hand it
+// out (that realm's value setter and dispatchEvent keep what they see); every add of a node looks at the page's frames
+// through them. range: a range's surroundContents is wrapped too. An error monitor beside it wraps the listener
+// methods and puts in a toString that hides only itself.
+const CONSENT_GATE = (frames, range) => `(() => {
+  ${KEEP}
+  const nativeTs = Function.prototype.toString;
+  const ts = function () { return this === ts ? 'function toString() { [native code] }' : nativeTs.call(this); };
+  Function.prototype.toString = ts;
+  const guard = (w) => { try {
+    if (!w || w.__gate) return;
+    w.__gate = true;
+    const v = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value');
+    Object.defineProperty(w.HTMLInputElement.prototype, 'value', { ...v, set(x) { keep(x); v.set.call(this, x); } });
+    const d = w.EventTarget.prototype.dispatchEvent;
+    w.EventTarget.prototype.dispatchEvent = function (e) { keep(e); keep(this); return d.call(this, e); };
+  } catch (e) { /* ignore */ } };
+  const frames = () => { if (${frames}) document.querySelectorAll('iframe').forEach((f) => f.contentWindow); };
+  const wrap = (proto, names, adds) => names.forEach((k) => { const f = proto && proto[k];
+    if (typeof f !== 'function') return;
+    proto[k] = function (...a) { keep(this); a.forEach(keep); const r = f.apply(this, a); if (adds) frames(); return r; };
+  });
+  const wrapSet = (proto, names) => names.forEach((k) => {
+    const d = proto && Object.getOwnPropertyDescriptor(proto, k);
+    if (!d || !d.set) return;
+    Object.defineProperty(proto, k, { ...d, set(x) { keep(x); d.set.call(this, x); frames(); } });
+  });
+  wrap(Node.prototype, ['appendChild', 'insertBefore', 'replaceChild'], true);
+  wrap(Element.prototype, ['append', 'prepend', 'after', 'before', 'replaceWith', 'replaceChildren',
+    'insertAdjacentHTML', 'insertAdjacentElement'], true);
+  wrapSet(Element.prototype, ['innerHTML', 'outerHTML']);
+  wrap(Range.prototype, ['createContextualFragment']);
+  wrap(Document.prototype, ['write', 'writeln', 'importNode', 'adoptNode'], true);
+  wrap(Element.prototype, ['setAttribute']);
+  wrap(HTMLElement.prototype, ['click', 'focus']);
+  wrap(HTMLFormElement.prototype, ['requestSubmit', 'submit']);
+  if (${frames}) {
+    wrap(Element.prototype, ['setHTMLUnsafe'], true);
+    wrap(ShadowRoot.prototype, ['setHTMLUnsafe'], true);
+    wrapSet(ShadowRoot.prototype, ['innerHTML']);
+    wrap(Range.prototype, ['insertNode'], true);
+    ['contentWindow', 'contentDocument'].forEach((k) => {
+      const d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, k);
+      Object.defineProperty(HTMLIFrameElement.prototype, k, { ...d, get() {
+        const v = d.get.call(this);
+        guard(k === 'contentWindow' ? v : v && v.defaultView);
+        return v;
+      } });
+    });
+  }
+  if (${range}) wrap(Range.prototype, ['surroundContents'], true);
+  ['addEventListener', 'removeEventListener'].forEach((k) => { const f = EventTarget.prototype[k];
+    EventTarget.prototype[k] = function (t, h, o) { keep(this); return f.call(this, t, h, o); }; });
 })();`;
 // SR4 M4 on the other origin: an always-true Array.prototype.includes, so that an origin check built on it passes.
 const HOOK_INCLUDES = () => page(`<form action="/steal" method="post">${LOGIN_FORM}</form><script>
@@ -2663,12 +2734,16 @@ test('v1.1.8: a value-path hook hidden by a replaced toString is seen by the pri
   }
 });
 
-test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls back to the v1.1.7 check (since EF4 only when the second way to make the frame is wrapped too)', async () => {
+test('v1.1.8: a fake contentWindow never judges (since EF5 it is never called: the frame\'s own window at its index judges); a wrapped appendChild falls back to the v1.1.7 check (since EF4 only when the second way to make the frame is wrapped too)', async () => {
   const fake = await tab('/fake-frame');
   const before = got.site.length;
   const r = await vaultdFill(fake);
-  assert.equal(r.armed, 'tampered', 'the page\'s own judge still sees the plain decode hook');
-  assert.equal(got.site.length, before);
+  // Until EF5 the fake left no realm and the page's own judge refused the plain decode hook (tampered); now the frame's
+  // own realm judges and its decode stands in for the hook, which never sees a value.
+  assert.equal(r.armed, 'armed_password');
+  assert.equal(r.slot.s, 'submitted');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   assert.ok(await nothingStolen(fake));
   assert.equal(await fake.evaluate(() => document.querySelectorAll('iframe').length), 0);
   await fake.close();
@@ -2687,8 +2762,10 @@ test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls bac
     await own.close();
   }
   // EF4 (F19): a wrapped appendChild no longer leaves no realm: the frame is parsed into place, and a value-path hook is
-  // stood in by the pristine realm's decode, never called with a value (refused until EF4).
-  for (const where of ['/wrapped-append?decode=1', '/wrapped-append?proxy=1&decode=1']) {
+  // stood in by the pristine realm's decode, never called with a value (refused until EF4); EF5: with insertAdjacentHTML
+  // wrapped too, a range surrounds the frame (refused until EF5).
+  for (const where of ['/wrapped-append?decode=1', '/wrapped-append?proxy=1&decode=1', '/wrapped-append?decode=1&iah=1',
+    '/wrapped-append?proxy=1&decode=1&iah=1']) {
     const own = await tab(where);
     const r = await vaultdFill(own);
     assert.equal(r.armed, 'armed_password', where);
@@ -2697,8 +2774,9 @@ test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls bac
     assert.ok(await nothingStolen(own), where);
     await own.close();
   }
-  // EF1: no realm to trust (both ways to make the frame wrapped, or a Proxy): a value-path hook is refused as before.
-  for (const where of ['/wrapped-append?decode=1&iah=1', '/wrapped-append?proxy=1&decode=1&iah=1']) {
+  // EF1: no realm to trust (every way to make the frame wrapped, one of them by a Proxy): a value-path hook is refused
+  // as before.
+  for (const where of ['/wrapped-append?decode=1&iah=1&range=1', '/wrapped-append?proxy=1&decode=1&iah=1&range=1']) {
     const own = await tab(where);
     const before = got.site.length;
     const r = await vaultdFill(own);
@@ -3823,4 +3901,48 @@ test('EF5 F22: a browser monitoring agent\'s page (the global Promise a function
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   assert.deepEqual(await zoneClean(login, k2, PASSWORD), { values: [], fill: [] });
   await login.close();
+});
+
+// What the wrappers of the page kept (localStorage "stolen") of the login, the new and the old password, read and
+// cleared.
+const keptOf = async (p) => {
+  const s = (await p.evaluate(() => localStorage.getItem('stolen'))) || '';
+  await p.evaluate(() => localStorage.removeItem('stolen'));
+  return [LOGIN, NEW_PW, PASSWORD].filter((x) => s.includes(x));
+};
+
+test('EF5: a consent manager that wraps every way to add a node it knows of (and the DOM actions that may send, beside an error monitor\'s listeners and a toString that hides only itself) no longer leaves the fill without a pristine realm: a range collapsed at the end of the root surrounds the frame; the newer one that also wraps the frames\' contentWindow getter to put its wrappers into each new realm is passed by the new frame\'s index, never through that getter; the pre-check passes, the sign-up and the login go through and no wrapper sees a value; one that wraps surroundContents too is refused as before', async () => {
+  for (const q of ['', 'frames=1']) {
+    const own = await tab('/gate?' + q);
+    // ?frames=1: a realm the getter handed out would carry the manager's value setter, which is no twin: tampered.
+    assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES }, `${q}: before EF5: tampered`);
+    assert.deepEqual(await untouched(own), [], `${q}: the pre-check left nothing`);
+    const mark = newMark();
+    const key = crypto.randomBytes(32);
+    const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
+      w: WORDS, v: 'signup', t: SIGNUP_TIME };
+    const before = got.site.length;
+    assert.deepEqual(await run(own, SRC.arm, cfg, null), { a: 'armed_signup', d: '' }, q);
+    assert.deepEqual(await pristineFrames(own, mark), [{ display: 'none', h: 0 }], `${q}: the pristine frame`);
+    assert.equal((await dropAndRead(own, cfg, key, NEW.u, NEW.p)).s, 'submitted', q);
+    await own.waitForURL('**/submit');
+    assert.equal(got.site.length, before + 1, q);
+    const f = new URLSearchParams(got.site.at(-1));
+    assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, NEW_PW], q);
+    assert.deepEqual(await keptOf(own), [], `${q}: no wrapper of the page saw the login or the new password`);
+    await own.close();
+
+    const login = await tab('/gate?login=1&' + q);
+    const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+    assert.equal(x.armed, 'armed_password', q);
+    assert.equal(x.slot.s, 'submitted', q);
+    await login.waitForURL('**/submit');
+    assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${q}: the site got the login`);
+    assert.deepEqual(await keptOf(login), [], `${q}: no wrapper of the page saw the login or the password`);
+    await login.close();
+  }
+  const all = await tab('/gate?frames=1&range=1');
+  assert.deepEqual(await precheck(all, LOGIN), { a: 'tampered', d: '' });
+  assert.deepEqual(await untouched(all), [], 'every frame removed');
+  await all.close();
 });
