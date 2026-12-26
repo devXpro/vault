@@ -950,6 +950,24 @@ const pages = {
       rendered.forEach((names, el) => el.getAttributeNames().forEach((n) => {
         if (!names.includes(n)) el.removeAttribute(n); }));
       setTimeout(() => f.submit(), 3000); });</script>`),
+  // EF6 (bench F27): a step of a sign-up whose form holds no control: "Next" and "Back" sit beside it (type=button);
+  // the page does nothing with the form's own submission, and "Next" posts the fields and shows the next step.
+  '/ef6/next': () => page(`<h2>Sign up with e-mail</h2><div id="c"><form id="f"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"></form><button
+    type="button" id="next">Next</button><button type="button">Back</button></div><script>
+    const f = document.getElementById('f');
+    f.addEventListener('submit', (e) => e.preventDefault());
+    document.getElementById('next').addEventListener('click', async () => {
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      document.getElementById('c').innerHTML = '<p>Check your e-mail to activate your account.</p>'; });</script>`),
+  // EF6 (bench F27): a classic sign-up form whose consent box's text holds a "More..." button without a type (the
+  // browser's first submit control) that only unfolds a paragraph; its own submit control comes after it.
+  '/ef6/more': () => page(`<h1>Create account</h1><form action="/submit" method="post"><input name="email"
+    type="email" autocomplete="username"><input name="password" type="password" autocomplete="new-password"><label>
+    <input type="checkbox" name="promo"> Send me offers. <button class="btn-link" id="more">More...</button></label>
+    <p id="info" style="display:none">How we use your data.</p><input type="submit" value="Register"></form><script>
+    document.getElementById('more').addEventListener('click', (e) => { e.preventDefault();
+      const i = document.getElementById('info'); i.style.display = i.style.display ? '' : 'none'; });</script>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4544,4 +4562,24 @@ test('EF6 (F15\'s login side): a login whose page patches the form back to its o
   assert.deepEqual([pr.pw, pr.mv], [false, true]);
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   await own.close();
+});
+
+test('EF6 (F27\'s send controls): a sign-up step whose form holds no control is sent by the one control beside it ("Next" beside "Back"), no longer by requestSubmit, which the page ignores (2009248: nothing sent, the form as it was); a "More..." button without a type inside the consent box\'s label is never the send control while the form has its own', async () => {
+  const own = await tab('/ef6/next');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await signupRound(own, { mark });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await own.waitForSelector('text=Check your e-mail');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
+  await own.close();
+
+  const more = await tab('/ef6/more');
+  const r2 = await engineRound(more, { t: SIGNUP_TIME });
+  assert.equal(r2.slot.s, 'submitted');
+  await more.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 2);
+  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
+  await more.close();
 });

@@ -140,6 +140,10 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   `form_reset`, no longer `form_stays`. `vault_wait` tells the assistant those two sign-up details apart: after
   `form_reset` to look for a confirmation e-mail or try `vault_login`, after `no_effect` that the site may not have the
   form.
+- **Two send controls the bench met** (EF6, F27): a sign-up step whose form holds no control of its own is sent by
+  the one control beside it ("Next" beside "Back") when none around reads as a sign-up, no longer by
+  `requestSubmit`, which such a page ignores; a typeless "More..." button inside a consent box's label is no longer
+  pressed as the form's send control when the form has its own.
 
 ## [1.3.1] - 2026-12-24
 

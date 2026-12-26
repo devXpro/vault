@@ -1806,6 +1806,11 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    either: the same among the controls its `form` attribute ties to it from outside (v1.4, EF4: a forum's "Log In"
    `type=button` beside its form, whose script logs in; `requestSubmit()` sent the form natively to an address that
    only leads home, not logged in, and the watch read `done` for a right and a wrong password alike, the bench's F20);
+   in the first rule a submit control inside a `label` (a consent box's "More..." button without a type) counts only
+   when no other one does (v1.4, EF6, bench F27: the fill pressed it and nothing was sent); in a sign-up's round, for
+   a new password, a form with neither is sent by the one control outside it that reads as a sign-up (EF2, F12), else
+   (EF6, bench F27) by the one control beside it in its parent that the rules let count (a step's "Next" beside
+   "Back", whose page does nothing with the form's own submission);
    else `requestSubmit()` on the form; with
    no form, the nearest ancestor's submit control (all 5 levels are searched for one first), else its single visible
    button. In the last two rules a control inside the field's own wrapper (its parent element, when that is not the
