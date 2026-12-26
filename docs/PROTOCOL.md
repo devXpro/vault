@@ -899,7 +899,7 @@ app, then ask again.`
 
 | End | Request status | Record |
 |---|---|---|
-| report `signed_up` | `signed_up` | `new`; joins the receiver's `known` (the other `unclear` records of the same sign-up key stay until this one's first `done` login, below) |
+| report `signed_up` | `signed_up` | `new`; joins the receiver's `known` (the other `unclear` and `new` records of the same sign-up key stay until one's first `done` login, below) |
 | report `signup_unclear` | `signup_unclear` | `unclear`; joins `known` |
 | report `wrong_site`, `no_signup_form`, `login_mismatch`, `password_rules`, `target_gone`, `not_accepted` | the same | deleted (nothing was sent) |
 | report `envelope_invalid`, `backend_unavailable`, `timeout` | `failed`/<outcome> | deleted (a sign-up's `timeout` means nothing was sent, §9.7) |
@@ -912,7 +912,9 @@ app, then ask again.`
 
 **Replace only on the first `done`.** A new attempt for the same site and login gets its own alias (`example.com-2`)
 and replaces an unconfirmed record only when a login with the new one went through: its first `done` deletes every
-**other** record that is `unclear` with the same sign-up key (SR-C L2; until then, `signed_up` did). Replacing at the
+**other** record of the same sign-up key that is `unclear` or `new` (SR-C L2, SR-D L1: a `signed_up` record whose
+password the site never set would otherwise stay a working-looking login; one still `pending` stays; until then,
+`signed_up` deleted the `unclear` ones). Replacing at the
 approval could drop the one password a site did take (it registered, but its page kept the form), and so could
 replacing at `signed_up`: a site that took the earlier attempt may answer the later one with a page that reads
 `signed_up` (an enumeration-safe "check your inbox", "that e-mail has an account" without a password field, a code

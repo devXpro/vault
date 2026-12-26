@@ -832,7 +832,8 @@ and the record after Face ID, and the receiver fills the sign-up form in the age
   unconfirmed record.** A new attempt for the same site and login replaces an unconfirmed one only when a login with
   the new password went through (its first `done`, SR-C L2: a `signed_up` reading did until then, and a site that took
   the earlier attempt may answer a later one with a page that reads `signed_up`); until then both are kept and marked
-  "unconfirmed", so no password the site may hold is lost. After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
+  "unconfirmed", so no password the site may hold is lost. That first `done` also deletes another attempt that read
+  `signed_up` (SR-D L1: its password was never set, and it would stay a working-looking login). After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
   sent nothing delete it (a sign-up's `timeout` is one: a receiver reports it only before anything was filled, or
   when the page function said it stopped before sending, `page_late`, v1.4 EF4).
   An approval on another phone than the one the receiver pinned ends `device_changed` before anything is written or

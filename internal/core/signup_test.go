@@ -710,6 +710,51 @@ func TestSignupReplace(t *testing.T) {
 	}
 }
 
+// TestSignupFirstDoneDeletesStale (SR-D L1): the right record's first done login deletes every other sign-up record of
+// its site and login that is unclear or new: an attempt the site took that read signup_unclear, then a refused one that
+// read signed_up (an enumeration-safe "check your inbox"); a login with the first proves the second holds no password
+// the site took, so it goes, not to linger as a working-looking login. A sign-up still open (pending) stays.
+func TestSignupFirstDoneDeletesStale(t *testing.T) {
+	e, r := signupEnv(t)
+	a := e.alice
+	id1, rec1 := e.approved(r, signupIn(target))
+	e.filling(r, id1)
+	r.report(id1, wire.OutcomeSignupUnclear)
+	e.clock.add(time.Second)
+	id2, rec2 := e.approved(r, signupIn(target))
+	e.filling(r, id2)
+	r.report(id2, wire.OutcomeSignedUp)
+	e.clock.add(time.Minute)
+	r.poll()
+	_, rec3 := e.approved(r, signupIn(target2)) // the same site and login, still open
+	st := e.state(a)
+	if st.record(rec2).Signup.State != signupNew || st.record(rec3).Signup.State != signupPending {
+		t.Fatalf("before the login: %+v, %+v", st.record(rec2).Signup, st.record(rec3).Signup)
+	}
+	alias1 := st.record(rec1).Alias
+	lid, _ := e.login(a, LoginIn{Alias: alias1, Receiver: "mac", Target: target})
+	r.answer(r.poll())
+	r.answer(r.poll())
+	if err := e.svc.Result(e.ctx, a, e.phone.approve(e.item(confirmID(lid)), e.clock.now())); err != nil {
+		t.Fatal(err)
+	}
+	e.filling(r, lid)
+	r.report(lid, wire.OutcomeDone)
+	st = e.state(a)
+	if st.record(rec1) == nil || st.record(rec1).Signup != nil {
+		t.Fatalf("the proven record: %+v", st.record(rec1))
+	}
+	if st.record(rec2) != nil {
+		t.Fatal("the signed_up record whose password the site never set lingers after the right one's done")
+	}
+	if st.record(rec3) == nil || st.record(rec3).Signup.State != signupPending {
+		t.Fatalf("an open sign-up was touched: %+v", st.record(rec3))
+	}
+	if slices.Contains(st.receiver(r.rcv).Known, rec2) {
+		t.Fatal("the receiver still knows the deleted login")
+	}
+}
+
 // TestSignupAlias: the domain, or the typed alias, with a suffix when taken (by a record, a bound alias, or an open
 // sign-up), and the forms keep an open sign-up's alias free for it.
 func TestSignupAlias(t *testing.T) {

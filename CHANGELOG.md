@@ -20,7 +20,8 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   who created it through which receiver (`Created`) and, while the site did not show that it took it, what to check.
   A new attempt for the same site and login gets its own alias (`example.com-2`) and replaces an unconfirmed one only
   once a login with it went through (its first `done`; SR-C L2: a `signed_up` reading no longer does, since a site that
-  took the earlier attempt may answer a later one with a page that reads so). A sign-up never moves `recent`. The activity has the new words. An approval on another
+  took the earlier attempt may answer a later one with a page that reads so); that `done` also deletes another attempt
+  that read `signed_up` (SR-D L1). A sign-up never moves `recent`. The activity has the new words. An approval on another
   iPhone than the one the receiver was paired with ends `device_changed` before anything is saved; a receiver's
   `timeout` (nothing filled) deletes the record; an unconfirmed record makes an older login of the site need a short
   name only when it could stand in for it (the same site text). The page's `pattern` never goes to the phone (the
