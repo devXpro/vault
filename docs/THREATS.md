@@ -1016,8 +1016,8 @@ again before that. An interim answer is never `done` or `signed_up` (EF8, the be
 first post met a 429 rate limit's challenge page read `done` on that page; the challenge then posted the form again,
 and the site's answer was the form with its error): a new document since the send that came with an HTTP error status
 (its navigation's `responseStatus`, 400 or more, which Chromium and Firefox expose) keeps the watch going and is
-`timeout`, detail `error_status` (a sign-up's `signup_unclear`), when nothing else came by
-the end. The fill's own document never counts
+`timeout`, detail `error_status` (a sign-up's `signup_unclear`, with a sentence of its own), when nothing else came by
+the end, on another origin too and after a login-only round (never `login_sent`). The fill's own document never counts
 (SR-D L1: its status predates the send; a single-page app served with a 404 logs in on it), and a next page that never
 finishes loading still reads `done` (SR-D L1: a real login must never lose its tab, a bank's least of all). A sign-up whose send leads to a bare
 answer document, not a page (a JSON or text body: the bench's F36, a 403 `{"success":false}` that read `signed_up`

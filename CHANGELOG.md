@@ -164,7 +164,8 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
 - **An interim answer is never a login** (EF8, bench F33): a new document after the send that came with an HTTP error
   status (a 429 rate limit's challenge page, which posts the form again once it passes) keeps the watch going; the
   site's answer after it decides (a wrong password: `rejected`), and one still there at the end is `timeout`, detail
-  `error_status` (a sign-up's `signup_unclear`), never `done` or `signed_up`. The fill's own document never counts (SR-D: a
+  `error_status` (a sign-up's `signup_unclear`, with a sentence of its own: check the mail or try the login), never
+  `done`, `signed_up` or `login_sent`, on another origin too. The fill's own document never counts (SR-D: a
   single-page app served with a 404), and a next page that never finishes loading still reads `done`.
 
 ## [1.3.1] - 2026-12-24

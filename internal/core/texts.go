@@ -128,6 +128,11 @@ var waitSignupDetail = map[string]string{
 		"were emptied. The login is saved in the owner's vault as %s, marked unconfirmed. Check the page (a field " +
 		"the site still wants, another button) and tell the owner; to try again, call vault_signup with the same site " +
 		"and login. Never type a password yourself.",
+	// EF8 (SR-D I3): the send led to an error page (an HTTP error status: a rate limit, a block, a server error).
+	"error_status": "The receiver filled the new password and sent the form, and the site answered with an error page " +
+		"(a rate limit, a block or a server error): it may or may not have taken the sign-up. The login is saved in " +
+		"the owner's vault as %s, marked unconfirmed. Look for a confirmation e-mail, or try vault_login with it, and " +
+		"tell the owner. Never type a password yourself.",
 	// EF7 (bench F36): the send led to a bare answer document (JSON or text), not a page; the tab was closed.
 	"raw_answer": "The receiver filled the new password and sent the form, and the site answered with a bare document " +
 		"(JSON or text, no page, no form), not a page that says the account was made. Your tab was closed, as such a " +
