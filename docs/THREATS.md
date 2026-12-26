@@ -232,7 +232,8 @@ read files in its workspace.
   values that are never filled. Not a replaced builtin and not a new class: a script in the tab at that moment reads
   the fields as well (the timing note below). A page that knows this code can still fake the frame (hook the creating
   builtins, plant a tampered child at an index, or tamper with the new realm from a capturing `load` listener:
-  Chromium fires an inserted frame's `load` synchronously, before the page function reads the realm; or, SR-C M1, keep
+  Chromium and Firefox fire an inserted about:blank frame's `load` synchronously, before the page function reads the
+  realm, by each of the three ways (SR-C I5, checked in Camoufox); or, SR-C M1, keep
   the frame out of the document with a `documentElement` getter and hand out a forged window, an object whose own
   `window` is itself, from an index getter on the window's prototype chain) as it could
   replace `toString` before; a faked realm now lends its own builtins to the fill where before it only lied about
