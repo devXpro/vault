@@ -323,7 +323,9 @@ func (j *job) finishSignup(ctx context.Context, res *Result) {
 	if !cleared {
 		cleared = j.clear(cctx) // once more: a hiccup should not cost the caller its tab
 	}
-	closeTab := !cleared
+	// EF7 (SR-D I3): a bare answer document (raw_answer) is closed too: such a page may echo the posted fields, and
+	// nothing on it is worth the agent's look.
+	closeTab := !cleared || res.Outcome == SignupUnclear && res.Detail == "raw_answer"
 	if cleared && j.touched {
 		if carries, ok := j.urlCarriesValue(cctx); ok && carries {
 			j.log.Warn("fill: the URL of the caller's sign-up tab carries a value; closed", "detail", "form_method")

@@ -160,7 +160,7 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   after it stays `rejected` (SR-D L1).
 - **A bare answer is not a sign-up** (EF7, bench F36): a sign-up whose send leads to a JSON or text document (a 403
   `{"success":false}`, "Forbidden") ends `signup_unclear`, detail `raw_answer` (the record kept, a sentence of its
-  own), no longer `signed_up`.
+  own, the agent's tab closed: such a page may echo the posted fields), no longer `signed_up`.
 
 ## [1.3.1] - 2026-12-24
 

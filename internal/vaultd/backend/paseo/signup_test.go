@@ -206,7 +206,14 @@ func TestSignupWatch(t *testing.T) {
 			f.After = c.after
 			res := signup(t, newBackend(t, f), f.Target())
 			check(t, res, c.want, c.detail)
-			stayed(t, f, res)
+			if c.detail == "raw_answer" {
+				// EF7 (SR-D I3): a bare answer document may echo the posted fields: the agent's tab is closed.
+				if f.AgentCloses != 1 || f.AgentTabOpen() || res.Tab != "" {
+					t.Fatalf("raw_answer: agent closes %d, open %v", f.AgentCloses, f.AgentTabOpen())
+				}
+			} else {
+				stayed(t, f, res)
+			}
 			if len(f.Got) != 1 || f.Cleared != 1 {
 				t.Fatalf("rounds %d, cleared %d", len(f.Got), f.Cleared)
 			}

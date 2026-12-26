@@ -1013,7 +1013,8 @@ reads `password_form`, whose sentence asks the owner to check the stored passwor
 again before that. A sign-up whose send leads to a bare
 answer document, not a page (a JSON or text body: the bench's F36, a 403 `{"success":false}` that read `signed_up`
 because no form was left), is `signup_unclear`, detail `raw_answer`, the record kept: a site that answers a sign-up it
-made with a bare `{"success":true}` stays unconfirmed until a login proves it.
+made with a bare `{"success":true}` stays unconfirmed until a login proves it. The agent's tab is closed on
+`raw_answer` (SR-D I3): such a document may echo the posted fields, the new password included.
 
 ### 4.21 Export to 1Password (v1.4)
 

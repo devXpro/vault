@@ -1599,6 +1599,13 @@ const site = http.createServer(async (req, res) => {
       res.end(page('<h1>Welcome</h1><p>Check your e-mail to activate your account.</p>'));
       return;
     }
+    if (ct === 'echo') {
+      // SR-D I3: a debug dump of the posted fields, a text/html body of one pre.
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<!doctype html><html><body><pre>' + JSON.stringify(Object.fromEntries(new URLSearchParams(got.site.at(-1)))) +
+        '</pre></body></html>');
+      return;
+    }
     res.statusCode = 403;
     res.setHeader('Content-Type', ct === 'text' ? 'text/plain' : 'application/json');
     res.end(ct === 'text' ? 'Forbidden' : '{"data":[],"flashMessage":"Forbidden","success":false}');
@@ -4777,7 +4784,7 @@ test('EF7 F34: a login whose send a challenge held (a challenge provider\'s fram
 });
 
 test('EF7 F36: a sign-up whose send leads to a bare answer, not a page (a 403 JSON body {"success":false}, a bare "Forbidden" text: the browser shows them as such), reads bd (signup_unclear/raw_answer, never signed_up, the record kept); a welcome page does not', async () => {
-  for (const [ct, bd] of [['json', true], ['text', true], ['html', false]]) {
+  for (const [ct, bd] of [['json', true], ['text', true], ['echo', true], ['html', false]]) {
     const own = await tab('/ef7/su?ct=' + ct);
     const mark = newMark();
     const before = got.site.length;
