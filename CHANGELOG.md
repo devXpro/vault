@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [1.5.0] - unreleased
+## [1.5.0] - 2026-12-26
 
 Needs Family Hub v1.21.0, the hub with mints and exports (and v1.20.0's `usage`): the manifest's `exports` is refused
 by an older hub. A new
