@@ -856,6 +856,7 @@ const pages = {
     pl: '<div class="alert alert-danger">Uwaga: trwają roboty serwisowe, część funkcji może nie działać.</div>',
     plrobot: '<div role="alert">Potwierdź, że nie jesteś robotem.</div>',
     uarobot: '<div role="alert">Підтвердіть, що ви не робот.</div>',
+    derobot: '<div role="alert">Bitte bestätigen Sie, dass Sie kein Roboter sind.</div>',
   }[u.searchParams.get('m')] || ''}<form action="/submit" method="post"><input name="email" type="email">
     <input name="password" type="password" autocomplete="new-password"><input name="password2" type="password"
     autocomplete="new-password"><button type="submit">Sign up</button></form>${CHALLENGE.badge}`),
@@ -951,7 +952,8 @@ const pages = {
         if (!names.includes(n)) el.removeAttribute(n); }));
       setTimeout(() => f.submit(), 3000); });</script>`),
   // EF6 (bench F27): a step of a sign-up whose form holds no control: "Next" and "Back" sit beside it (type=button);
-  // the page does nothing with the form's own submission, and "Next" posts the fields and shows the next step.
+  // the page does nothing with the form's own submission, and "Next" posts the fields and shows the next step (since
+  // SR-D M1 the fill never presses "Next": requestSubmit, nothing sent, no_effect).
   '/ef6/next': () => page(`<h2>Sign up with e-mail</h2><div id="c"><form id="f"><input name="email" type="email"
     autocomplete="username"><input name="password" type="password" autocomplete="new-password"></form><button
     type="button" id="next">Next</button><button type="button">Back</button></div><script>
@@ -968,6 +970,59 @@ const pages = {
     <p id="info" style="display:none">How we use your data.</p><input type="submit" value="Register"></form><script>
     document.getElementById('more').addEventListener('click', (e) => { e.preventDefault();
       const i = document.getElementById('info'); i.style.display = i.style.display ? '' : 'none'; });</script>`),
+  // SR-D M1: a sign-up panel whose form holds no control; beside the form a close "×" (?x=close) or "Pay now" (?x=pay,
+  // which posts /api/pay), the panel's own "Continue" (requestSubmit) in a footer below; the page's submit handler posts
+  // the sign-up (/api/signup, kept as "signup|...") and the close or pay control's click is kept as "close|" or "pay|".
+  '/sr-d/panel': (u) => page(`<div id="wrap"><div id="panel">${u.searchParams.get('x') === 'pay' ?
+    '<button type="button" id="x">Pay now</button>' : '<button type="button" id="x" aria-label="Close">&times;</button>'}
+    <form id="f"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
+    autocomplete="new-password"></form></div><div class="footer"><button type="button" id="go">Continue</button></div>
+    </div><script>
+    const f = document.getElementById('f');
+    f.addEventListener('submit', async (e) => { e.preventDefault();
+      await fetch('/sr-d/post?what=signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      document.getElementById('wrap').innerHTML = '<p>Check your e-mail to activate your account.</p>'; });
+    document.getElementById('go').addEventListener('click', () => f.requestSubmit());
+    document.getElementById('x').addEventListener('click', async () => {
+      await fetch('/sr-d/post?what=' + new URLSearchParams(location.search).get('x'), { method: 'POST', body: '' });
+      document.getElementById('wrap').innerHTML = '<p>Maybe later.</p>'; });</script>`),
+  // SR-D M1: a form without a method (GET) and no control of its own; "Next" beside it calls form.submit().
+  '/sr-d/getnext': () => page(`<div id="c"><form id="f" action="/submit"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"></form><button
+    type="button" id="next">Next</button></div><script>
+    document.getElementById('next').addEventListener('click', () => document.getElementById('f').submit());</script>`),
+  // SR-D M1: a control-less step with a required field the agent left empty; "Next" beside it checks the form first.
+  '/sr-d/required': () => page(`<div id="c"><form id="f"><input name="email" type="email" autocomplete="username"><input
+    name="nick" required placeholder="Nickname"><input name="password" type="password" autocomplete="new-password">
+    </form><button type="button" id="next">Next</button></div><script>
+    const f = document.getElementById('f');
+    document.getElementById('next').addEventListener('click', async () => { if (!f.reportValidity()) return;
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) }); });</script>`),
+  // SR-D L2: a page that wraps Map.prototype.set (recording in localStorage "mapset" every string it gets with an
+  // input as the key) beside a wrapped setTimeout (the pristine frame stays for its timer); a sign-up form posting to
+  // /submit (?login=1: a login form).
+  '/sr-d/mapset': (u) => page(`<script>(() => { const st = window.setTimeout;
+    window.setTimeout = function setTimeout(f, ms, ...a) { return st(f, ms, ...a); };
+    const s = Map.prototype.set; Map.prototype.set = function set(k, v) {
+      if (k instanceof HTMLInputElement && typeof v === 'string') {
+        localStorage.setItem('mapset', (localStorage.getItem('mapset') || '') + '|' + v); }
+      return s.call(this, k, v); }; })();</script>${u.searchParams.has('login') ?
+    `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account</h1><form action="/submit"
+    method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
+    autocomplete="new-password"><button type="submit">Sign up</button></form>`}`),
+  // SR-D L3: a sign-up whose submit handler posts the form with fetch and then reuses the password input as its next
+  // step's text field in the same task (?wizard), or one without a method (GET) whose handler posts with fetch and
+  // never prevents the default (?get).
+  '/sr-d/after': (u) => page(`<h1>Create your account</h1><form id="f"><input name="email" type="email"
+    autocomplete="username"><input id="pw" name="password" type="password" autocomplete="new-password"><button
+    type="submit">Sign up</button></form><script>
+    const f = document.getElementById('f');
+    const wizard = new URLSearchParams(location.search).has('wizard');
+    f.addEventListener('submit', (e) => {
+      if (wizard) e.preventDefault();
+      fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      if (wizard) { const pw = document.getElementById('pw'); pw.type = 'text'; pw.value = '';
+        pw.placeholder = 'Pick a nickname'; } });</script>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -1504,6 +1559,11 @@ const site = http.createServer(async (req, res) => {
     got.site.push(u.search + (await body(req)));
     res.setHeader('Content-Type', 'text/html');
     res.end(page('<p>Welcome</p>'));
+    return;
+  }
+  if (u.pathname === '/sr-d/post' && req.method === 'POST') {
+    got.site.push(u.searchParams.get('what') + '|' + (await body(req)));
+    res.end('ok');
     return;
   }
   if (u.pathname === '/api/signup' && req.method === 'POST') {
@@ -4318,7 +4378,7 @@ test('EF5 (R1 R-a): a consent manager that leaves no pristine frame beside a rep
 test('EF5 F24: a sign-up answered with the form again and the site\'s message that its challenge refused it ("There was an error validating recaptcha", "verify that you are not a robot") reads a challenge (cap: signup_unclear/captcha, no longer asked_again); a hidden one, another error and the protected-by notice do not', async () => {
   // SR-C L4: as whole words only: a Ukrainian or Polish maintenance banner ("роботи", "roboty": works) is no challenge.
   for (const [m, cap] of [['captcha', true], ['robot', true], ['hidden', false], ['taken', false], ['notice', false],
-    ['', false], ['ua', false], ['pl', false], ['plrobot', true], ['uarobot', true]]) {
+    ['', false], ['ua', false], ['pl', false], ['plrobot', true], ['uarobot', true], ['derobot', true]]) {
     const own = await tab('/su/refused?m=' + m);
     const pr = await probeSignup(own, newMark());
     assert.deepEqual([pr.pw, pr.cap], [true, cap], m);
@@ -4564,22 +4624,90 @@ test('EF6 (F15\'s login side): a login whose page patches the form back to its o
   await own.close();
 });
 
-test('EF6 (F27\'s send controls): a sign-up step whose form holds no control is sent by the one control beside it ("Next" beside "Back"), no longer by requestSubmit, which the page ignores (2009248: nothing sent, the form as it was); a "More..." button without a type inside the consent box\'s label is never the send control while the form has its own', async () => {
-  const own = await tab('/ef6/next');
-  const mark = newMark();
+test('EF6 (F27\'s send controls) and SR-D M1: a "More..." button without a type inside the consent box\'s label is never the send control while the form has its own; a form without a control of its own is still sent by requestSubmit, never by a control beside it that reads as nothing: a step\'s "Next" (the page ignores the submission: nothing sent, nq and st, no_effect), a panel\'s close "×" or "Pay now" (never pressed; the panel\'s own submit handler posts the sign-up), a "Next" that would send a GET form by submit() (form_method, nothing sent, no value in the URL), a "Next" beside a required field left empty (form_invalid, nothing sent)', async () => {
   const before = got.site.length;
-  const r = await signupRound(own, { mark });
-  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
-  await own.waitForSelector('text=Check your e-mail');
-  assert.equal(got.site.length, before + 1);
-  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
-  await own.close();
-
   const more = await tab('/ef6/more');
   const r2 = await engineRound(more, { t: SIGNUP_TIME });
   assert.equal(r2.slot.s, 'submitted');
   await more.waitForURL('**/submit');
-  assert.equal(got.site.length, before + 2);
+  assert.equal(got.site.length, before + 1);
   assert.ok(sent(got.site.at(-1)), 'the site got the new password');
   await more.close();
+
+  const own = await tab('/ef6/next');
+  const mark = newMark();
+  const r = await signupRound(own, { mark });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await sleep(600);
+  const pr = await probeSignup(own, mark);
+  assert.deepEqual([pr.pw, pr.kept, pr.mv, pr.nq, pr.st], [true, true, false, true, true], 'no_effect, honestly');
+  assert.equal(got.site.length, before + 1, '"Next" never pressed: nothing sent (1fd4519: pressed)');
+  await clearPage(own, mark);
+  await own.close();
+
+  for (const q of ['close', 'pay']) {
+    const panel = await tab('/sr-d/panel?x=' + q);
+    const m = newMark();
+    const x = await signupRound(panel, { mark: m });
+    assert.deepEqual(x.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
+    await panel.waitForSelector('text=Check your e-mail');
+    assert.deepEqual(got.site.slice(before + 1).map((b) => b.split('|')[0]), ['signup'], `${q}: only the sign-up`);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    got.site.length = before + 1;
+    await panel.close();
+  }
+
+  const getnext = await tab('/sr-d/getnext');
+  const g = await signupRound(getnext, { mark: newMark() });
+  // The GET is refused before anything leaves, as on 2009248 (1fd4519: the password in the URL); since SR-D L3 the slot
+  // says submitted with the detail (the page's own submit handlers ran first), so vaultd keeps the record.
+  assert.deepEqual(g.slot, { s: 'submitted', l: true, p: true, d: 'form_method' }, '1fd4519: the password in the URL');
+  await sleep(300);
+  assert.equal(got.site.length, before + 1, 'nothing sent');
+  assert.ok(!getnext.url().includes(encodeURIComponent(NEW_PW)) && !getnext.url().includes(NEW_PW), 'the URL clean');
+  assert.deepEqual(await values(getnext), [], 'emptied');
+  await getnext.close();
+
+  const req = await tab('/sr-d/required');
+  await req.fill('input[name=email]', LOGIN);
+  const q = await signupRound(req, { mark: newMark() });
+  assert.deepEqual(q.slot, { s: 'not_accepted', l: false, p: true, d: 'form_invalid' }, '1fd4519: no_effect');
+  await sleep(300);
+  assert.equal(got.site.length, before + 1, 'nothing sent');
+  await req.close();
+});
+
+test('SR-D L2: a page\'s wrapper of Map.prototype.set beside a wrapped timer never gets a value: the refill keeps what it filled by index in a table without a prototype (1fd4519: the wrapper got the login and the password); the sign-up and the login go through', async () => {
+  const own = await tab('/sr-d/mapset');
+  const before = got.site.length;
+  const r = await engineRound(own, { t: SIGNUP_TIME });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
+  assert.equal(await own.evaluate(() => localStorage.getItem('mapset')), null);
+  await own.evaluate(() => localStorage.clear());
+  await own.close();
+  const login = await tab('/sr-d/mapset?login=1');
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.equal(await login.evaluate(() => localStorage.getItem('mapset')), null);
+  await login.evaluate(() => localStorage.clear());
+  await login.close();
+});
+
+test('SR-D L3: in a sign-up, once the control was clicked and the page\'s own handlers ran, the page function never says "nothing sent": a wizard that posted the form and turned the password field into its next step\'s text field, and a GET form whose handler posted with fetch before the page function stopped the native submission, record submitted with the detail (wrong_control, form_method: vaultd keeps the record, signup_unclear), and the site did get the new password (2009248 and 1fd4519: not_accepted, no_submit, the record deleted)', async () => {
+  for (const [q, d] of [['?wizard=1', 'wrong_control'], ['?get=1', 'form_method']]) {
+    const own = await tab('/sr-d/after' + q);
+    const before = got.site.length;
+    const r = await signupRound(own, { mark: newMark() });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d }, q);
+    for (let i = 0; i < 20 && got.site.length === before; i++) await sleep(100);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    assert.ok(!own.url().includes(encodeURIComponent(NEW_PW)) && !own.url().includes(NEW_PW), `${q}: the URL clean`);
+    await own.close();
+  }
 });

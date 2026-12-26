@@ -235,6 +235,29 @@ func TestThreeOutcomes(t *testing.T) {
 	}
 }
 
+// TestLoginDetailTexts (SR-D I1): two login details whose meaning differs from their status's sentence get their own:
+// login_rejected/login_step (the site's login step again, also after the password step: the fill did reach that
+// step) and not_accepted/no_effect (nothing answered the send: the receiver cannot know nothing was sent). Every
+// other detail keeps the status's sentence.
+func TestLoginDetailTexts(t *testing.T) {
+	e, mac, _ := setup(t)
+	a := e.alice
+	for _, tc := range []struct{ outcome, detail, status, message string }{
+		{wire.OutcomeLoginRejected, "login_step", statusLoginRejected, waitLoginDetail["login_rejected/login_step"]},
+		{wire.OutcomeLoginRejected, "login_stays", statusLoginRejected, waitText[statusLoginRejected]},
+		{wire.OutcomeNotAccepted, "no_effect", statusNotAccepted, waitLoginDetail["not_accepted/no_effect"]},
+		{wire.OutcomeNotAccepted, "value_reset", statusNotAccepted, waitText[statusNotAccepted]},
+	} {
+		id, err := fillAndReportDetail(e, mac, LoginIn{Alias: "example.com"}, tc.outcome, tc.detail, "")
+		if err != nil {
+			t.Fatalf("%s/%s: %v", tc.outcome, tc.detail, err)
+		}
+		if w := e.wait(a, id); w["status"] != tc.status || w["message"] != tc.message || tc.message == "" {
+			t.Fatalf("%s/%s: %+v", tc.outcome, tc.detail, w)
+		}
+	}
+}
+
 // TestCaptcha (v1.4): a login that ends with a challenge waiting for a person is captcha, with a sentence and a screen
 // word of its own. It keeps the tab like login_sent and, as nothing tells that the site took the password, it marks
 // the record neither used nor known.

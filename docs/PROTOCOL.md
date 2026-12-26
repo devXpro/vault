@@ -586,6 +586,7 @@ which it handed to the agent. `message` = the text content:
 | `rejected` | `The password was sent, but the site still asks for it. Nothing more was tried, so retries cannot lock the account. Tell the owner.` |
 | `login_rejected` | `The login was sent, but the site did not go on to the password step. The password was not sent. Nothing more was tried. Tell the owner.` |
 | `not_accepted` | `The site's form did not take the login, so nothing was sent. Nothing more was tried. Tell the owner.` |
+| `login_rejected` with the receiver's detail `login_step`, `not_accepted` with `no_effect` (v1.4, SR-D I1) | `The site showed its login step again, empty, and the receiver saw no sign that it took the password. Nothing more was tried, so retries cannot lock the account. Tell the owner.`; `The receiver filled the form and sent it, but the page did not answer: no new page, no request the receiver could see, no message, so the site may not have received the login. Nothing more was tried. Tell the owner.` |
 | `captcha` | v1.4: a step went out and the site shows a challenge that waits for a person (§9.7). With `tab`: `The site shows a 'verify you are human' check and waits for a person, in your tab <tab> (your login tab was closed). Nothing more was tried. Ask the owner to solve the check in that tab. Do not log in again. Log out of the site when you are done.` Without (the receiver could not hand the page over safely): `The site showed a 'verify you are human' check that waits for a person, but the receiver could not hand you that page safely and closed it. Nothing more was tried. Ask the owner to open the site in your tab and finish the login there. Do not log in again. Log out of the site when you are done.` Without, on a `browser:` target: `The site shows a 'verify you are human' check and waits for a person. Nothing more was tried. The page stays open in the owner's browser session: call browser_handoff so the owner solves it there. Do not log in again. Log out of the site when you are done.` |
 | `denied` | `The owner declined. Do not ask again unless the owner tells you to.` |
 | `expired` | `Nobody approved in time. Ask the owner whether to try again.` |
@@ -696,7 +697,7 @@ browser variant where one is given:
 | `signed_up` | `Registered: the receiver filled the new password and sent the form. Saved in the owner's vault as <alias>. Check the page: the site may send a confirmation e-mail.` |
 | `signup_unclear` | `The receiver filled the new password and sent the form, but the sign-up form is still on the page: the site may show an error (the e-mail is taken, a field is missing, a captcha). The password fields were emptied. Check the page and tell the owner. The login is saved in the owner's vault as <alias>, marked unconfirmed. If the account was not created, fix the form and call vault_signup again with the same site and login; never type a password yourself.` |
 | `signup_unclear` with the receiver's detail `form_reset` (v1.4, EF6) | `The receiver filled the new password and sent the form, and the site showed the sign-up form again with every field empty and no message: it may have created the account. The login is saved in the owner's vault as <alias>, marked unconfirmed. Look for a confirmation e-mail, or try vault_login with it; only if the account was not created, call vault_signup again with the same site and login. Never type a password yourself.` |
-| `signup_unclear` with the receiver's detail `no_effect` (v1.4, EF6) | `The receiver filled the new password and pressed the form's button, but the page did not answer: no new page, no request, no message, so the site may not have received the form. The password fields were emptied. The login is saved in the owner's vault as <alias>, marked unconfirmed. Check the page (a field the site still wants, another button) and tell the owner; to try again, call vault_signup with the same site and login. Never type a password yourself.` |
+| `signup_unclear` with the receiver's detail `no_effect` (v1.4, EF6) | `The receiver filled the new password and sent the form, but the page did not answer: no new page, no request the receiver could see, no message, so the site may not have received it. The password fields were emptied. The login is saved in the owner's vault as <alias>, marked unconfirmed. Check the page (a field the site still wants, another button) and tell the owner; to try again, call vault_signup with the same site and login. Never type a password yourself.` |
 | `wrong_site` | `The tab was not on that site, so nothing was filled and no login was saved. Open the site's sign-up page in that tab and try again.` |
 | `no_signup_form` | `No sign-up form asking for a new password was found in the tab, so nothing was filled and no login was saved. Go to the step of the sign-up that asks for the new password, then try again. For an account that exists already use vault_login.` |
 | `login_mismatch` | `The sign-up form holds another e-mail or username than the login you gave, so nothing was filled and no login was saved. Clear that field and type the login you meant, then try again; never take a login from the page.` |
@@ -899,7 +900,7 @@ app, then ask again.`
 
 | End | Request status | Record |
 |---|---|---|
-| report `signed_up` | `signed_up` | `new`; joins the receiver's `known` (the other `unclear` records of the same sign-up key stay until this one's first `done` login, below) |
+| report `signed_up` | `signed_up` | `new`; joins the receiver's `known` (the other `unclear` and `new` records of the same sign-up key stay until one's first `done` login, below) |
 | report `signup_unclear` | `signup_unclear` | `unclear`; joins `known` |
 | report `wrong_site`, `no_signup_form`, `login_mismatch`, `password_rules`, `target_gone`, `not_accepted` | the same | deleted (nothing was sent) |
 | report `envelope_invalid`, `backend_unavailable`, `timeout` | `failed`/<outcome> | deleted (a sign-up's `timeout` means nothing was sent, §9.7) |
@@ -912,7 +913,9 @@ app, then ask again.`
 
 **Replace only on the first `done`.** A new attempt for the same site and login gets its own alias (`example.com-2`)
 and replaces an unconfirmed record only when a login with the new one went through: its first `done` deletes every
-**other** record that is `unclear` with the same sign-up key (SR-C L2; until then, `signed_up` did). Replacing at the
+**other** record of the same sign-up key that is `unclear` or `new` (SR-C L2, SR-D L1: a `signed_up` record whose
+password the site never set would otherwise stay a working-looking login; one still `pending` stays; until then,
+`signed_up` deleted the `unclear` ones). Replacing at the
 approval could drop the one password a site did take (it registered, but its page kept the form), and so could
 replacing at `signed_up`: a site that took the earlier attempt may answer the later one with a page that reads
 `signed_up` (an enumeration-safe "check your inbox", "that e-mail has an account" without a password field, a code
@@ -1808,9 +1811,9 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    only leads home, not logged in, and the watch read `done` for a right and a wrong password alike, the bench's F20);
    in the first rule a submit control inside a `label` (a consent box's "More..." button without a type) counts only
    when no other one does (v1.4, EF6, bench F27: the fill pressed it and nothing was sent); in a sign-up's round, for
-   a new password, a form with neither is sent by the one control outside it that reads as a sign-up (EF2, F12), else
-   (EF6, bench F27) by the one control beside it in its parent that the rules let count (a step's "Next" beside
-   "Back", whose page does nothing with the form's own submission);
+   a new password, a form with neither is sent by the one control outside it that reads as a sign-up (EF2, F12),
+   never by a control beside it that reads as nothing (SR-D M1: by position alone that may be a panel's close button
+   or "Pay now", and its click by-passes the browser's validation and the GET check);
    else `requestSubmit()` on the form; with
    no form, the nearest ancestor's submit control (all 5 levels are searched for one first), else its single visible
    button. In the last two rules a control inside the field's own wrapper (its parent element, when that is not the
@@ -1907,7 +1910,7 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    element marked as an error message, `role="alert"`, `aria-live="assertive"` or a class or id that reads `error`,
    `danger`, `invalid` or `validation`, that holds no link, control or frame and whose text, at most 300
    characters, names one as a whole word (`captcha`, `recaptcha`, `hcaptcha`, `капча` and its forms, `robot`,
-   `robotem`, `robots`, `робот`, `роботом`; SR-C L4: never "технічні роботи" or "roboty serwisowe", works, a
+   `robotem`, `Roboter` (SR-D I3), `robots`, `робот`, `роботом`; SR-C L4: never "технічні роботи" or "roboty serwisowe", works, a
    maintenance banner): "There was an error validating recaptcha" beside a
    form that only an invisible challenge guards, the bench's F24; a sign-up then ends `signup_unclear`, detail
    `captcha`, no longer `asked_again`); in a sign-up's watch
@@ -2113,7 +2116,11 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    "Sign Up" below its form; v1.4, EF2), with the form's `action` checked and the window's `submit` listener armed as
    for a form, never when several such controls are there or a control tied to the form by its `form` attribute
    reads as a log-in; else `requestSubmit()`. A page error after the click records `submitted`, not `error`.
-4. **The slot** (step 7): `submitted` or no slot → the watch; `not_accepted`, `wrong_site`, `no_submit` (→
+4. **The slot** (step 7): `submitted` or no slot → the watch, but `submitted` with the detail `wrong_control`,
+   `form_method` or `form_action` → `signup_unclear` with that detail (v1.4, SR-D L3: in sign-up mode the page function
+   records those after the click as `submitted`, since the page's own handlers ran first and may have sent the form,
+   a wizard that reuses the password input, a handler that posts with `fetch` and lets the browser's GET go on; it
+   emptied the fields, so there is nothing to watch); `not_accepted`, `wrong_site`, `no_submit` (→
    `no_signup_form`, detail `no_submit`, or `form_method` for a GET), `no_signup_form`, `login_mismatch`,
    `password_rules`, `no_fields` (→ `no_signup_form`), `error` (→ `no_signup_form`/`page_error`, or
    `backend_unavailable`/`page_builtins`), `late` (v1.4, EF4: the page function stopped itself before sending, step 6's
@@ -2154,7 +2161,9 @@ vault then deletes the record. Once the drop file was uploaded, a sign-up
 ends `signed_up` or `signup_unclear` unless the page function or `vaultd` said the form stayed unsent (`not_accepted`, `password_rules`, `login_mismatch`,
 `no_signup_form`, `wrong_site`, `backend_unavailable`/`page_builtins`, `timeout`/`drop_unread`, `timeout`/`page_late`): a Paseo failure, a
 refusal or the deadline after that point is `signup_unclear` with its detail (`deadline` for the deadline), because
-the site may hold the password and vault must keep the record. `signed_up` and `signup_unclear` stand when the deadline
+the site may hold the password and vault must keep the record. None of those "unsent" words is said after the click
+(SR-D L3: a visibility toggle's type change, a GET or off-site submission stopped after the page's own handlers ran,
+read `not_accepted` or `no_submit` and deleted the record until then; now `submitted` with the detail, step 4). `signed_up` and `signup_unclear` stand when the deadline
 passes after them.
 
 What changes against a login (THREATS 4.20): the fill no longer runs in a tab no agent script ever ran in, so an
@@ -2197,7 +2206,7 @@ with any other outcome (`not_accepted` and `login_rejected` included: nothing is
 | `timeout` | the 45 s deadline passed (`deadline`), or a watch could not tell (`watch`: no reading of the page at all, or after a password round a page that asks for nothing but never finished loading and never moved), or the page function outlived its round's deadline and stopped before sending (`page_late`, v1.4 EF4; `page_result`: a login's page function that never said what came of the round), or (v1.4, EF6) after a password round the site's login step again after a request (`login_step`) or a page that offers a log-in and shows no log-out control (`logged_out`): the watch cannot tell what the site did with the password; for a sign-up only when nothing was sent (`drop_unread`, `deadline` before the upload, `page_late`) | maybe (a sign-up: no) | closed (a sign-up: the agent's, stays) | `failed` (a sign-up's record is deleted) |
 | `envelope_invalid` | no key, HPKE failed, bad device signature, bad context, bad values (detail `mode`: a mode the backend does not know, a sign-up's context without the phone's mint mark or a marked envelope for a login, or a mode other than the key's; `target`: a target other than the key's, §9.5) | no | closed | `failed` |
 | `signed_up` | v1.4, a sign-up: the form was sent and its password fields are gone (detail `left_origin`: the site moved to another origin; `code`: it asks for a code), or the site answered with the new account's page (v1.4, EF3, detail `account`: a password change form beside a log-out control) (§9.6 "Sign-up mode") | yes | the agent's, stays | `signed_up` (the record stays) |
-| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error` (since v1.4 EF3 also a field of the agent's part marked invalid beside the form), `asked_again`, `form_stays`, `captcha` (v1.4: a challenge shows, never `signed_up`), `login_page` (v1.4, EF2: only the site's login form asks for a password), `next_step` (v1.4, EF2: a further sign-up step asks for more), `form_reset` (v1.4, EF6: the form again, every field empty, no error), `no_effect` (v1.4, EF6: nothing answered the send), `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
+| `signup_unclear` | v1.4, a sign-up: the form was sent, or may have been, and the page still asks for a password or the watch could not tell: an error, a captcha, "e-mail taken" (`field_error` (since v1.4 EF3 also a field of the agent's part marked invalid beside the form), `asked_again`, `form_stays`, `captcha` (v1.4: a challenge shows, never `signed_up`), `login_page` (v1.4, EF2: only the site's login form asks for a password), `next_step` (v1.4, EF2: a further sign-up step asks for more), `form_reset` (v1.4, EF6: the form again, every field empty, no error), `no_effect` (v1.4, EF6: nothing answered the send), `wrong_control`, `form_method`, `form_action` (v1.4, SR-D L3: the page function stopped the form after the click, when the page's own handlers had run), `watch`, `page_result`, `form_method`, `deadline`, or the failed step's detail after the upload) | yes or maybe | the agent's, stays (closed when it could not be emptied or its URL carries the password) | `signup_unclear` (the record stays) |
 | `no_signup_form` | v1.4: no sign-up form the fill may take (`no_password`, `many_passwords`, `current_password`, `password_filled`, `change_password`, `form_action`, `login_form`, `no_evidence`, `many_forms`, `no_fields`, `no_submit`, `form_method`, `page_error`) | no | the agent's, stays | the record is deleted |
 | `login_mismatch` | v1.4: the sign-up form's login field holds another login than the request's | no | the agent's, stays | the record is deleted |
 | `password_rules` | v1.4: the password does not fit a password field's `minlength`, `maxlength` or `pattern` (`min_length`, `max_length`, `pattern`); nothing was filled | no | the agent's, stays | the record is deleted |

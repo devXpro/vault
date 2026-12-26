@@ -370,17 +370,20 @@ func (s *Service) signupRecord(st *State, r *Request, prev, status, fail string,
 	}
 }
 
-// unconfirmedGo deletes the unconfirmed records of the sign-up key key but the record id, at that record's first done
-// login (SR-C L2): its password works, so an earlier attempt of the same site and login that stayed unconfirmed holds
-// none the site took. An empty key (a record that was no sign-up's) deletes nothing. It deletes from st.Records: a
-// pointer into it is stale afterwards.
+// unconfirmedGo deletes the other sign-up records of the sign-up key key but the record id, at that record's first done
+// login (SR-C L2): its password works, so another attempt of the same site and login holds none the site took, whether
+// it stayed unconfirmed or read signed_up (SR-D L1: a site that took the earlier attempt may answer a later one with a
+// page that reads signed_up, and that record would stay a working-looking login for good). A sign-up still open
+// (pending) is never touched. An empty key (a record that was no sign-up's) deletes nothing. It deletes from
+// st.Records: a pointer into it is stale afterwards.
 func (s *Service) unconfirmedGo(st *State, id, key string, t int64) {
 	if key == "" {
 		return
 	}
 	var older []string
 	for _, o := range st.Records {
-		if o.ID != id && o.Signup != nil && o.Signup.State == signupUnclear && o.Signup.Key == key {
+		if o.ID != id && o.Signup != nil && (o.Signup.State == signupUnclear || o.Signup.State == signupNew) &&
+			o.Signup.Key == key {
 			older = append(older, o.ID)
 		}
 	}

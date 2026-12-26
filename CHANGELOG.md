@@ -23,7 +23,8 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   who created it through which receiver (`Created`) and, while the site did not show that it took it, what to check.
   A new attempt for the same site and login gets its own alias (`example.com-2`) and replaces an unconfirmed one only
   once a login with it went through (its first `done`; SR-C L2: a `signed_up` reading no longer does, since a site that
-  took the earlier attempt may answer a later one with a page that reads so). A sign-up never moves `recent`. The activity has the new words. An approval on another
+  took the earlier attempt may answer a later one with a page that reads so); that `done` also deletes another attempt
+  that read `signed_up` (SR-D L1). A sign-up never moves `recent`. The activity has the new words. An approval on another
   iPhone than the one the receiver was paired with ends `device_changed` before anything is saved; a receiver's
   `timeout` (nothing filled) deletes the record; an unconfirmed record makes an older login of the site need a short
   name only when it could stand in for it (the same site text). The page's `pattern` never goes to the phone (the
@@ -120,7 +121,8 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   message that its challenge refused it ("There was an error validating recaptcha", "verify that you are not a robot":
   an error message without links or controls that names a captcha) ends `signup_unclear`, detail `captcha`, no
   longer `asked_again`; a login step answered so ends `captcha`, detail `login_step`. The words count as whole words
-  only (SR-C L4): a Ukrainian or Polish maintenance banner ("технічні роботи", "roboty serwisowe") is no challenge.
+  only (SR-C L4): a Ukrainian or Polish maintenance banner ("технічні роботи", "roboty serwisowe") is no challenge;
+  German "kein Roboter" still is (SR-D I3).
 - **After the security review SR-C**: a page with an element named "1" and no frame (a numbered step) gets its
   pristine realm again (the proof read past the window's children into its prototype chain, and such a page was
   refused `page_builtins` beside an ordinary timer wrapper); a page that removes the pristine frame (an iframe
@@ -143,10 +145,16 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   `form_reset`, no longer `form_stays`. `vault_wait` tells the assistant those two sign-up details apart: after
   `form_reset` to look for a confirmation e-mail or try `vault_login`, after `no_effect` that the site may not have the
   form.
-- **Two send controls the bench met** (EF6, F27): a sign-up step whose form holds no control of its own is sent by
-  the one control beside it ("Next" beside "Back") when none around reads as a sign-up, no longer by
-  `requestSubmit`, which such a page ignores; a typeless "More..." button inside a consent box's label is no longer
-  pressed as the form's send control when the form has its own.
+- **A send control the bench met** (EF6, F27): a typeless "More..." button inside a consent box's label is no longer
+  pressed as the form's send control when the form has its own. A form without a control of its own is still sent
+  with `requestSubmit`, never by a control beside it that reads as nothing (SR-D M1); a step whose page ignores that
+  reads `signup_unclear`, detail `no_effect`.
+- **After the security check SR-D**: in a sign-up, once the form's control was clicked, the receiver never says
+  "nothing sent" (a click that turned the password field into text, a GET or off-site submission stopped after the
+  page's own handlers ran: `signup_unclear` with that detail, the record kept, where it was deleted); the one refill
+  keeps its values in no structure a page can reach; `vault_wait` says for a login's `login_step` that the site
+  showed its login step again and for a login's or a sign-up's `no_effect` that the site may not have received the
+  form, no longer that nothing was sent.
 - **Paseo plugin 1.5.0:** `vaultd`'s sign-up pre-check and mode, the fill engine above.
 
 ## [1.4.0] - 2026-12-25

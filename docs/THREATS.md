@@ -156,8 +156,10 @@ read files in its workspace.
   passes: one on the value path (`Reflect.apply`, `TextDecoder.prototype.decode`, `JSON.parse`, the value setter,
   `setData`, or the intrinsic promise's `constructor` and `then`) is still called with the key, the plain text and
   the values, as in v1.4.0 (SR-C L1). The exposure is the record's own password to its own site's page, which gets it
-  with the form anyway. A check that the judged text names its function would close it, but it would also refuse
-  pages v1.4.0 filled, so there is none. It marks
+  with the form anyway, except where the page function refuses after the decryption (a page that turned into a
+  sign-up form in login mode; `login_mismatch` or `password_rules` in sign-up mode): there such a `Proxy` sees the
+  plain text although nothing is filled, still only its own site (SR-D I6). A check that the judged text names its
+  function would close it, but it would also refuse pages v1.4.0 filled, so there is none. It marks
   the frame with the frame's own `setAttribute` (v1.4: with the page's, which is on no value path, a shop's
   script-address rewriter kept the realm from being built and had the whole page refused, the bench's F7).
   **Why EF5's terms are as strong as EF4's.** EF4 also asked the builtins the frame is made through to print the same
@@ -192,7 +194,11 @@ read files in its workspace.
   decryption, before each field, before the send), empties what it filled and reports `page_builtins`, nothing sent
   (SR-C L3: until then the frame's timer never fired, the fill stalled at its first pause and `vaultd` kept the
   sign-up's record as if the form had gone out); every timer runs on the form window, which a removed frame's
-  `setTimeout` still serves. The optional ones (`DataTransfer`,
+  `setTimeout` still serves. The stop is conservative, not forced (SR-D I4): in Chromium a removed frame's other
+  builtins (its crypto, the value setter, its event constructors) still work, a removed frame's `importKey` promise
+  settles, and the check watches the frame element, not its realm (a frame removed and put back reads connected again,
+  with a new realm, and the fill goes on with the old one's builtins, which still work); it refuses where the fill
+  could have gone on, and nothing stalls either way. The optional ones (`DataTransfer`,
   `setData`, `ClipboardEvent`, `getRandomValues`) never refuse: without a realm to take them from, a replaced one is
   left out (no paste event, a fixed pause). **The awaits (v1.4, EF1b).** The key and the decrypted bytes each pass an
   `await`, and the fill's pauses are awaited too. Until EF1b the page's `Promise` and its promises' `then` had to be
@@ -873,7 +879,8 @@ and the record after Face ID, and the receiver fills the sign-up form in the age
   unconfirmed record.** A new attempt for the same site and login replaces an unconfirmed one only when a login with
   the new password went through (its first `done`, SR-C L2: a `signed_up` reading did until then, and a site that took
   the earlier attempt may answer a later one with a page that reads `signed_up`); until then both are kept and marked
-  "unconfirmed", so no password the site may hold is lost. After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
+  "unconfirmed", so no password the site may hold is lost. That first `done` also deletes another attempt that read
+  `signed_up` (SR-D L1: its password was never set, and it would stay a working-looking login). After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
   sent nothing delete it (a sign-up's `timeout` is one: a receiver reports it only before anything was filled, or
   when the page function said it stopped before sending, `page_late`, v1.4 EF4).
   An approval on another phone than the one the receiver pinned ends `device_changed` before anything is written or
@@ -1001,7 +1008,11 @@ field before the person passed would leave a sign-up that waits for it reading a
 probe does not know (a site's own picture puzzle, a provider's frame on an address it does not list). And once the
 values reached the page a sign-up never ends with a "nothing sent"
 outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
-record (`signup_unclear`) rather than lose a password the site may hold.
+record (`signup_unclear`) rather than lose a password the site may hold. That holds after the click too (SR-D L3):
+the page's own handlers run before the page function can stop a GET or off-site submission or see that the click
+changed the password field's type, and they may have sent the form already (a handler that posts with `fetch`, a
+wizard that reuses the field), so those end `signup_unclear` with their detail; until then they read "nothing sent"
+and deleted the one password the site may have taken.
 
 **Readings that claim no more than the watch saw (v1.4, EF6).** A send that nothing answered (no navigation, no
 request of the page completed since the send, every filled field as the fill left it, no error, challenge or invalid
@@ -1018,7 +1029,9 @@ stores for it on the top window (how many fields it filled, the filled login fie
 draw any page it likes, so it decides only which unclear reading the watch gives. Before the send the page function
 reads each filled field back by emptiness and, for a password field, by length (a script that cut or changed it would
 have the site keep another password than the record), and gives a field that lost its value one refill, the same
-paste imitation: the page hears the value once more in the same events, no new exposure. A sign-up whose form comes
+paste imitation: the page hears the value once more in the same events, no new exposure. What it was filled with is
+kept by index in a table without a prototype, never in a `Map`, whose methods are the page's (SR-D L2: a page's
+wrapper of `Map.prototype.set` got the login and the password). A sign-up whose form comes
 back with every field empty, the agent's e-mail included, and no message reads `signup_unclear`, detail `form_reset`
 (the bench's F28: sites that made the account and emptied the form without a word), not `signed_up`: a site that
 empties its form after a refusal it does not explain reads the same, and a wrong `signed_up` costs more. A login whose

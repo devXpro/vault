@@ -470,6 +470,9 @@ func waitResult(st *State, r *Request) ToolResult {
 		if t, ok := waitBrowserText[status]; ok && targetPrefix(r.Target) == wire.BackendBrowser {
 			text = t // the browser module's own sentence (waitBrowserText)
 		}
+		if t, ok := waitLoginDetail[status+"/"+r.Detail]; ok {
+			text = t // a detail whose meaning differs from the status's sentence (SR-D I1)
+		}
 	}
 	withTab := r.Tab != "" && (status == statusDone || status == statusNeedsCode || status == statusLoginSent ||
 		status == statusCaptcha)
@@ -843,6 +846,9 @@ func (s *Service) report(st *State, rc *Receiver, p wire.Report, now time.Time) 
 	case wire.OutcomeRejected, wire.OutcomeLoginRejected, wire.OutcomeNotAccepted, wire.OutcomeWrongSite,
 		wire.OutcomeNoLoginForm, wire.OutcomeTargetGone:
 		s.end(st, r, outcome, "", t)
+		if _, ok := waitLoginDetail[outcome+"/"+p.Detail]; ok {
+			r.Detail = p.Detail // vault_wait's own sentence for it (SR-D I1)
+		}
 	case wire.OutcomeSignedUp, wire.OutcomeSignupUnclear, wire.OutcomeNoSignupForm, wire.OutcomeLoginMismatch,
 		wire.OutcomePasswordRules:
 		s.end(st, r, statusFailed, failInternal, t) // a sign-up's outcome for a login

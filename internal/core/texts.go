@@ -122,12 +122,25 @@ var waitSignupDetail = map[string]string{
 		"owner's vault as %s, marked unconfirmed. Look for a confirmation e-mail, or try vault_login with it; only if " +
 		"the account was not created, call vault_signup again with the same site and login. Never type a password " +
 		"yourself.",
-	// Nothing answered the send: no new page, no request, no message.
-	"no_effect": "The receiver filled the new password and pressed the form's button, but the page did not answer: " +
-		"no new page, no request, no message, so the site may not have received the form. The password fields were " +
-		"emptied. The login is saved in the owner's vault as %s, marked unconfirmed. Check the page (a field the site " +
-		"still wants, another button) and tell the owner; to try again, call vault_signup with the same site and " +
-		"login. Never type a password yourself.",
+	// Nothing answered the send: no new page, no request the receiver could see, no message.
+	"no_effect": "The receiver filled the new password and sent the form, but the page did not answer: no new page, " +
+		"no request the receiver could see, no message, so the site may not have received it. The password fields " +
+		"were emptied. The login is saved in the owner's vault as %s, marked unconfirmed. Check the page (a field " +
+		"the site still wants, another button) and tell the owner; to try again, call vault_signup with the same site " +
+		"and login. Never type a password yourself.",
+}
+
+// waitLoginDetail replaces waitText's sentence of a login's status for the receiver's details whose meaning differs from
+// it (PROTOCOL §6.3, v1.4 EF6, SR-D I1), keyed "<status>/<detail>".
+var waitLoginDetail = map[string]string{
+	// The site showed its login step again, empty (after the login step, or after the password step with no request the
+	// receiver could see).
+	statusLoginRejected + "/login_step": "The site showed its login step again, empty, and the receiver saw no sign " +
+		"that it took the password. Nothing more was tried, so retries cannot lock the account. Tell the owner.",
+	// Nothing answered the send.
+	statusNotAccepted + "/no_effect": "The receiver filled the form and sent it, but the page did not answer: no new " +
+		"page, no request the receiver could see, no message, so the site may not have received the login. Nothing " +
+		"more was tried. Tell the owner.",
 }
 
 // The sign-up texts of a failed request (PROTOCOL §6.7).
