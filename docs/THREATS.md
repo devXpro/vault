@@ -287,7 +287,9 @@ read files in its workspace.
     the same class as SR2 H2 (4.19), the agent is the one the person approved the login for and holds the site's
     session from then on anyway; the password is worth more than the session (it outlives a logout and could end up
     in the agent's transcript), which is why goal 1 says so (§1). Sites that keep the session in one tab (a bank) are
-    the reason the tab is handed over rather than replaced.
+    the reason the tab is handed over rather than replaced. After `captcha`, detail `password_form` (v1.4, EF7), the
+    tab goes to the agent before any session exists, while the page's scripts may still hold the values for the post
+    they make once the challenge is solved (SR-D I2): the same residual, without the session that made it moot.
   - **History.** After a classic form login, going back would bring the login document back from the browser's
     back-forward cache with the values in its inputs. `vaultd`'s page function empties the fields it filled on
     `pagehide`, so a cached login page holds no value (VAULTD.md; covered by `pagetest`). The browser's form-state
