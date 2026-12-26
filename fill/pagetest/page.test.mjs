@@ -879,6 +879,19 @@ const pages = {
     `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create your account</h1><form action="/submit"
     method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
     autocomplete="new-password"><button type="submit">Sign up</button></form>`}`),
+  // SR-C I1: getters on Object.prototype named after init dictionary members the fill leaves out (InputEventInit's
+  // isComposing, EventInit's composed, ClipboardEventInit's...), recording in localStorage "seen" every value a
+  // dictionary hands them (data, or clipboardData's text); a sign-up form posting to /submit (?login=1: a login form).
+  '/sr-c/dict': (u) => page(`<script>(() => { const note = (o) => { try {
+      const v = typeof o.data === 'string' ? o.data : o.clipboardData ? o.clipboardData.getData('text/plain') : '';
+      if (v) localStorage.setItem('seen', (localStorage.getItem('seen') || '') + '|' + v); } catch (e) { /* none */ } };
+    for (const n of ['isComposing', 'composed', 'targetRanges', 'dataTransfer', 'detail', 'which', 'repeat', 'ctrlKey',
+      'shiftKey', 'altKey', 'screenX', 'buttons', 'relatedTarget']) {
+      Object.defineProperty(Object.prototype, n, { configurable: true, get() { note(this); return undefined; } }); }
+    })();</script>${u.searchParams.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` :
+    `<h1>Create your account</h1><form action="/submit" method="post"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
+    type="submit">Sign up</button></form>`}`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4283,5 +4296,27 @@ test('SR-C L3: a page that removes the pristine frame the fill takes its timer f
   await sleep(1000);
   assert.equal(got.site.length, before, 'nothing posted');
   assert.deepEqual(await values(login), []);
+  await login.close();
+});
+
+test('SR-C I1: getters a page put on Object.prototype under the names of init dictionary members the fill leaves out never see a value: every dictionary of the paste imitation and the decryption\'s parameters has no prototype; the sign-up and the login go through', async () => {
+  const own = await tab('/sr-c/dict');
+  const before = got.site.length;
+  const r = await engineRound(own, { t: SIGNUP_TIME });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
+  assert.equal(await own.evaluate(() => localStorage.getItem('seen')), null, '2009248: the login and the new password');
+  await own.evaluate(() => localStorage.clear());
+  await own.close();
+  const login = await tab('/sr-c/dict?login=1');
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.equal(await login.evaluate(() => localStorage.getItem('seen')), null);
+  await login.evaluate(() => localStorage.clear());
   await login.close();
 });

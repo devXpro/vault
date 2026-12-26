@@ -180,7 +180,9 @@ read files in its workspace.
   **the value path's too**: `Reflect.apply` and the descriptor and prototype lookups, `crypto.subtle`, `JSON.parse`,
   `TextDecoder`, `atob`, `charCodeAt`, `Uint8Array`, `InputEvent`, `dispatchEvent`, the value setter and getter, the
   paste's `DataTransfer` and `setData`, and in sign-up mode `RegExp` and `exec`. No wrapper of the page is called by the
-  fill, with a value or without. Until v1.4 a value-path builtin that was not native refused the fill
+  fill, with a value or without; the init dictionaries of the paste imitation's events and the decryption's parameters
+  have no prototype (SR-C I1: the browser reads every member of a dictionary's type, inherited ones too, so until then
+  a getter the page put on `Object.prototype` under a member's name the fill leaves out ran with the value in hand). Until v1.4 a value-path builtin that was not native refused the fill
   (`backend_unavailable`, detail `page_builtins`): a site's own tracking script that wraps the value setter once its
   cookie banner is accepted made every fill on that site impossible (the bench's F1), while a `Proxy` around a
   value-path builtin passed as native and was called with the value. The refusal stays where no pristine builtin can

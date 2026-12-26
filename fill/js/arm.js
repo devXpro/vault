@@ -702,13 +702,16 @@
     A(B.setAttr, f, [CFG.m, '']);
   };
   const fire = (f, e) => A(B.dispatch, f, [e]);
+  // Every init dictionary below (and the decryption's parameters) has no prototype (SR-C I1): the browser reads each
+  // member of the dictionary's type, inherited ones too, so a getter the page put on Object.prototype under the name
+  // of a member left out (isComposing, composed...) would run with the dictionary, and so the value, in hand.
   // Pointer events on a control, at the centre of its box: a real mouse press. clientX/clientY from the rect, rounded.
   const mouse = (f, types) => {
     const r = A(B.getRect, f, []);
     const x = Math.round(r.left + r.width / 2);
     const y = Math.round(r.top + r.height / 2);
     for (let i = 0; i < types.length; i++) {
-      fire(f, new B.MouseEvent(types[i], { bubbles: true, cancelable: true, button: 0, view: win, clientX: x, clientY: y }));
+      fire(f, new B.MouseEvent(types[i], { __proto__: null, bubbles: true, cancelable: true, button: 0, view: win, clientX: x, clientY: y }));
     }
   };
   // Imitates a Cmd+V paste into f: a pointer into the field, the Meta/v key chord (no character of the value), the
@@ -722,30 +725,30 @@
     const synthetic = doc.activeElement !== f; // a background document: focus() did not move the focus
     if (synthetic) {
       fire(f, new B.FocusEvent('focus'));
-      fire(f, new B.FocusEvent('focusin', { bubbles: true }));
+      fire(f, new B.FocusEvent('focusin', { __proto__: null, bubbles: true }));
     }
     await wait(rnd(40, 120));
-    fire(f, new B.KeyboardEvent('keydown', { key: 'Meta', code: 'MetaLeft', keyCode: 91, metaKey: true, bubbles: true, cancelable: true }));
+    fire(f, new B.KeyboardEvent('keydown', { __proto__: null, key: 'Meta', code: 'MetaLeft', keyCode: 91, metaKey: true, bubbles: true, cancelable: true }));
     await wait(rnd(20, 60));
-    fire(f, new B.KeyboardEvent('keydown', { key: 'v', code: 'KeyV', keyCode: 86, metaKey: true, bubbles: true, cancelable: true }));
+    fire(f, new B.KeyboardEvent('keydown', { __proto__: null, key: 'v', code: 'KeyV', keyCode: 86, metaKey: true, bubbles: true, cancelable: true }));
     onTime(); // the pauses above may have outlived the deadline: the value goes in only on time
     setV(f, v);
     if (native(B.ClipboardEvent) && native(B.DataTransfer) && native(B.setData)) {
       const dt = new B.DataTransfer();
       A(B.setData, dt, ['text/plain', v]);
-      fire(f, new B.ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+      fire(f, new B.ClipboardEvent('paste', { __proto__: null, bubbles: true, cancelable: true, clipboardData: dt }));
     }
-    fire(f, new B.InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: v }));
-    fire(f, new B.InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: v }));
+    fire(f, new B.InputEvent('beforeinput', { __proto__: null, bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: v }));
+    fire(f, new B.InputEvent('input', { __proto__: null, bubbles: true, inputType: 'insertFromPaste', data: v }));
     if (getV(f) !== v) setV(f, v);
     await wait(rnd(20, 60));
-    fire(f, new B.KeyboardEvent('keyup', { key: 'v', code: 'KeyV', keyCode: 86, bubbles: true }));
-    fire(f, new B.KeyboardEvent('keyup', { key: 'Meta', code: 'MetaLeft', keyCode: 91, bubbles: true }));
-    fire(f, new B.Event('change', { bubbles: true }));
+    fire(f, new B.KeyboardEvent('keyup', { __proto__: null, key: 'v', code: 'KeyV', keyCode: 86, bubbles: true }));
+    fire(f, new B.KeyboardEvent('keyup', { __proto__: null, key: 'Meta', code: 'MetaLeft', keyCode: 91, bubbles: true }));
+    fire(f, new B.Event('change', { __proto__: null, bubbles: true }));
     A(B.blur, f, []);
     if (synthetic) {
       fire(f, new B.FocusEvent('blur'));
-      fire(f, new B.FocusEvent('focusout', { bubbles: true }));
+      fire(f, new B.FocusEvent('focusout', { __proto__: null, bubbles: true }));
     }
   };
   // Removes the copies a page keeps in attributes: the value attribute (React mirrors a controlled input's value
@@ -762,8 +765,8 @@
     if (getV(f) !== '') {
       setV(f, '');
       if (!quiet) {
-        fire(f, new B.Event('input', { bubbles: true }));
-        fire(f, new B.Event('change', { bubbles: true }));
+        fire(f, new B.Event('input', { __proto__: null, bubbles: true }));
+        fire(f, new B.Event('change', { __proto__: null, bubbles: true }));
         if (getV(f) !== '') setV(f, '');
       }
     }
@@ -1121,7 +1124,7 @@
       const kp = A(B.importKey, subtle, ['raw', b64(CFG.k), 'AES-GCM', false, ['decrypt']]);
       if (!quiet(kp)) { put('error', { d: 'page_builtins' }); return; }
       const key = await kp;
-      const dp = A(B.decrypt, subtle, [{ name: 'AES-GCM', iv: b64(raw.iv) }, key, b64(raw.ct)]);
+      const dp = A(B.decrypt, subtle, [{ __proto__: null, name: 'AES-GCM', iv: b64(raw.iv) }, key, b64(raw.ct)]);
       if (!quiet(dp)) { put('error', { d: 'page_builtins' }); return; }
       const pt = await dp;
       raw = null;
