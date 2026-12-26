@@ -897,7 +897,7 @@ app, then ask again.`
 
 | End | Request status | Record |
 |---|---|---|
-| report `signed_up` | `signed_up` | `new`; joins the receiver's `known`; every **other** record that is `unclear` with the same sign-up key is deleted |
+| report `signed_up` | `signed_up` | `new`; joins the receiver's `known` (the other `unclear` records of the same sign-up key stay until this one's first `done` login, below) |
 | report `signup_unclear` | `signup_unclear` | `unclear`; joins `known` |
 | report `wrong_site`, `no_signup_form`, `login_mismatch`, `password_rules`, `target_gone`, `not_accepted` | the same | deleted (nothing was sent) |
 | report `envelope_invalid`, `backend_unavailable`, `timeout` | `failed`/<outcome> | deleted (a sign-up's `timeout` means nothing was sent, §9.7) |
@@ -908,9 +908,13 @@ app, then ask again.`
 | the receiver revoked | `failed`/`receiver_revoked` | deleted while approved, `unclear` while filling |
 | the person deleted the login | approved: `failed`/`record_gone` (the key is cancelled, nothing is filled); filling: as reported | — |
 
-**Replace only on `signed_up`.** A new attempt for the same site and login gets its own alias (`example.com-2`) and
-replaces an unconfirmed record only when the site took the new one: replacing at the approval could drop the one
-password a site did take (it registered, but its page kept the form). Until then both are kept and marked.
+**Replace only on the first `done`.** A new attempt for the same site and login gets its own alias (`example.com-2`)
+and replaces an unconfirmed record only when a login with the new one went through: its first `done` deletes every
+**other** record that is `unclear` with the same sign-up key (SR-C L2; until then, `signed_up` did). Replacing at the
+approval could drop the one password a site did take (it registered, but its page kept the form), and so could
+replacing at `signed_up`: a site that took the earlier attempt may answer the later one with a page that reads
+`signed_up` (an enumeration-safe "check your inbox", "that e-mail has an account" without a password field, a code
+step to the existing account). Until then both are kept and marked.
 
 ## 8. Receiver API
 
@@ -2080,7 +2084,7 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    | `!o` | `signed_up`, `left_origin` |
    | `err` (a field the fill touched is marked invalid: "e-mail taken") | `signup_unclear`, `field_error` |
    | `pw` and `ac` and not `cap` (v1.4, EF3: the new account's page, logged in: a password change form beside a log-out control, not the sign-up form again) | `signed_up`, `account` |
-   | `pw` and `li` (v1.4, EF2: only the site's login form asks for a password: "confirm your e-mail, then log in" after a sign-up it took, or "that e-mail is registered, log in" after one it refused; never `signed_up`, which would replace the unconfirmed records of the same site and login, §7.4) | `signup_unclear`, `login_page` (`captcha` with `cap`) |
+   | `pw` and `li` (v1.4, EF2: only the site's login form asks for a password: "confirm your e-mail, then log in" after a sign-up it took, or "that e-mail is registered, log in" after one it refused; never `signed_up`, which would mark a login the site may not hold `new`, §7.4) | `signup_unclear`, `login_page` (`captcha` with `cap`) |
    | `pw`, early, not `mv` (v1.4, EF3: the same document still shows a password field, the fill's or a copy a re-render left unmarked, while the site works or a navigation is pending; a browser that evaluates in the waiting document reads the old page until the next one commits) | keep watching |
    | `pw` and `fe` (v1.4, EF3: a field of the agent's part marked invalid beside the form: "username is not available") | `signup_unclear`, `field_error` (also with `cap`) |
    | `pw` and not `kept`, early (a new page asks for a password: the sign-up form again) | `signup_unclear`, `asked_again` (`captcha` with `cap`) |

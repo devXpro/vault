@@ -821,9 +821,10 @@ and the record after Face ID, and the receiver fills the sign-up form in the age
   phone rings. A receiver takes the mode only from the phone-signed context, and only when the phone's mint mark and
   the key it made agree with it (4.4, SR-A M1): a stored login is never filled in sign-up mode.
 - **An unconfirmed record may hold a password the site never took, and a site may hold the password of an
-  unconfirmed record.** A new attempt for the same site and login replaces an unconfirmed one only when the site took
-  the new password (`signed_up`); until then both are kept and marked "unconfirmed", so no password the site may hold
-  is lost. After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
+  unconfirmed record.** A new attempt for the same site and login replaces an unconfirmed one only when a login with
+  the new password went through (its first `done`, SR-C L2: a `signed_up` reading did until then, and a site that took
+  the earlier attempt may answer a later one with a page that reads `signed_up`); until then both are kept and marked
+  "unconfirmed", so no password the site may hold is lost. After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
   sent nothing delete it (a sign-up's `timeout` is one: a receiver reports it only before anything was filled, or
   when the page function said it stopped before sending, `page_late`, v1.4 EF4).
   An approval on another phone than the one the receiver pinned ends `device_changed` before anything is written or
@@ -928,9 +929,9 @@ Smaller residuals: the outcome is judged from outside (password fields gone: `si
 still there, the site's login page, a further sign-up step, or a challenge on the page: `signup_unclear`). A site that
 shows its login page right after the sign-up cannot be told from outside whether it made the account ("confirm your
 e-mail, then log in") or refused it ("that e-mail is registered, log in"), so it reads `signup_unclear`, detail
-`login_page` (v1.4, EF2), never `signed_up`: `signed_up` replaces the unconfirmed records of the same site and login
-(PROTOCOL §7.4) and could drop the one password an earlier attempt got the site to take. Both records stay marked
-until a login with one of them reads `done`; the cost is a record that stays unconfirmed after a sign-up that worked. A
+`login_page` (v1.4, EF2), never `signed_up`: `signed_up` replaced the unconfirmed records of the same site and login
+until SR-C L2 and could drop the one password an earlier attempt got the site to take (now only a login's first `done`
+replaces them, PROTOCOL §7.4). Both records stay marked until a login with one of them reads `done`; the cost is a record that stays unconfirmed after a sign-up that worked. A
 step after the password step is told by its words (a sign-up heading or control beside a username or a select), or
 (v1.4, EF4, the bench's F21) by an empty field beside submit controls the page keeps disabled until it is filled: a
 welcome page that reads as a sign-up and asks for a name reads `signup_unclear` (`next_step`, the record kept), and
@@ -939,7 +940,8 @@ box: the record stays unconfirmed until a login proves it); a further step that 
 go on stays `signed_up`. The new account's page (v1.4, EF3: a password change form
 beside a log-out control) reads `signed_up`, detail `account`: it is told by the page, not by the session behind it,
 so a site that answers a sign-up it refused with the account page of a session that was already logged in on that
-browser (another account) would read `signed_up` and replace the unconfirmed records of the same site and login; an
+browser (another account) would read `signed_up` (the unconfirmed records of the same site and login stay until a
+login's first `done`, SR-C L2); an
 agent's tab on a sign-up page rarely holds such a session (a site shows its sign-up form to a person who is logged
 out), and the probe wants both the change form and the log-out control. A challenge whose response field holds a
 token counts as solved (EF3; the probe reads whether the field is empty, never its value): a provider that fills the
