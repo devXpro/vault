@@ -1888,7 +1888,9 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    field only whether it is empty; or, v1.4 EF5, the site's message that its challenge refused the send: a shown
    element marked as an error message, `role="alert"`, `aria-live="assertive"` or a class or id that reads `error`,
    `danger`, `invalid` or `validation`, that holds no link, control or frame and whose text, at most 300
-   characters, names one, `captcha`, `капч`, `robot`, `робот`: "There was an error validating recaptcha" beside a
+   characters, names one as a whole word (`captcha`, `recaptcha`, `hcaptcha`, `капча` and its forms, `robot`,
+   `robotem`, `robots`, `робот`, `роботом`; SR-C L4: never "технічні роботи" or "roboty serwisowe", works, a
+   maintenance banner): "There was an error validating recaptcha" beside a
    form that only an invisible challenge guards, the bench's F24; a sign-up then ends `signup_unclear`, detail
    `captcha`, no longer `asked_again`); in a sign-up's watch
    only, where it gets the word lists (v1.4, EF2), `li` (every visible password field is one `vaultd` did not fill,

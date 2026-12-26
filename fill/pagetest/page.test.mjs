@@ -851,6 +851,11 @@ const pages = {
     taken: '<div class="validation-summary-errors text-danger"><ul><li>This e-mail is already taken.</li></ul></div>',
     notice: '<p class="recaptcha-notice text-danger">This site is protected by reCAPTCHA and the Google ' +
       '<a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a> apply.</p>',
+    // SR-C L4: maintenance banners whose words share a stem with "robot" (works), and refusals in Polish and Ukrainian.
+    ua: '<div class="alert alert-danger">Увага: на сайті тривають технічні роботи з 02:00 до 04:00.</div>',
+    pl: '<div class="alert alert-danger">Uwaga: trwają roboty serwisowe, część funkcji może nie działać.</div>',
+    plrobot: '<div role="alert">Potwierdź, że nie jesteś robotem.</div>',
+    uarobot: '<div role="alert">Підтвердіть, що ви не робот.</div>',
   }[u.searchParams.get('m')] || ''}<form action="/submit" method="post"><input name="email" type="email">
     <input name="password" type="password" autocomplete="new-password"><input name="password2" type="password"
     autocomplete="new-password"><button type="submit">Sign up</button></form>${CHALLENGE.badge}`),
@@ -4216,8 +4221,9 @@ test('EF5 (R1 R-a): a consent manager that leaves no pristine frame beside a rep
 
 // EF5 F24: the site's message that its challenge refused the send.
 test('EF5 F24: a sign-up answered with the form again and the site\'s message that its challenge refused it ("There was an error validating recaptcha", "verify that you are not a robot") reads a challenge (cap: signup_unclear/captcha, no longer asked_again); a hidden one, another error and the protected-by notice do not', async () => {
+  // SR-C L4: as whole words only: a Ukrainian or Polish maintenance banner ("роботи", "roboty": works) is no challenge.
   for (const [m, cap] of [['captcha', true], ['robot', true], ['hidden', false], ['taken', false], ['notice', false],
-    ['', false]]) {
+    ['', false], ['ua', false], ['pl', false], ['plrobot', true], ['uarobot', true]]) {
     const own = await tab('/su/refused?m=' + m);
     const pr = await probeSignup(own, newMark());
     assert.deepEqual([pr.pw, pr.cap], [true, cap], m);
