@@ -475,6 +475,10 @@ func r(marks ...string) paseotest.Reading {
 			rd.Nx = true
 		case "ac":
 			rd.Ac = true
+		case "nq":
+			rd.Nq = true
+		case "st":
+			rd.St = true
 		}
 	}
 	return rd
@@ -559,6 +563,16 @@ func TestWatch(t *testing.T) {
 		{"password still asked, form kept", nil, [][]paseotest.Reading{{r("pw", "kept")}},
 			backend.Rejected, "", -10, 1, false},
 		{"password asked again", nil, [][]paseotest.Reading{{r("pw")}}, backend.Rejected, "asked_again", 2, 1, false},
+		// EF6 (the bench's F27): nothing answered the send (no request, no navigation, the form as the fill left it, no
+		// error): not_accepted/no_effect at the end, never rejected; a request, a navigation or a change keeps rejected.
+		{"nothing answered the password", nil, [][]paseotest.Reading{{r("pw", "kept", "nq", "st")}},
+			backend.NotAccepted, "no_effect", -10, 1, false},
+		{"a request answered the password", nil, [][]paseotest.Reading{{r("pw", "kept", "st")}},
+			backend.Rejected, "", -10, 1, false},
+		{"the form changed after the password", nil, [][]paseotest.Reading{{r("pw", "kept", "nq")}},
+			backend.Rejected, "", -10, 1, false},
+		{"nothing answered the login step", loginStep, [][]paseotest.Reading{{r("lg", "kept", "nq", "st")}},
+			backend.NotAccepted, "no_effect", -10, 1, false},
 		{"password error", nil, [][]paseotest.Reading{{r("pw", "kept"), r("pw", "err", "kept")}},
 			backend.Rejected, "password_error", 3, 1, false},
 		// SR4 M1: a toggle turned the filled password field into text (lg) and nothing was sent: never done.
@@ -650,8 +664,8 @@ func TestWatch(t *testing.T) {
 				if m != f.ClearMarks[0] {
 					t.Fatalf("a probe got mark %q, the fill's is %q", m, f.ClearMarks[0])
 				}
-				if f.ProbeWords[i] {
-					t.Fatal("a login's probe got the word lists (a sign-up's watch only)")
+				if !f.ProbeWords[i] || !f.ProbeLogin[i] {
+					t.Fatal("a login's probe without the word lists or CFG.l (EF6)")
 				}
 			}
 			noLeak(t, f)

@@ -892,6 +892,23 @@ const pages = {
     `<h1>Create your account</h1><form action="/submit" method="post"><input name="email" type="email"
     autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
     type="submit">Sign up</button></form>`}`),
+  // EF6 (bench F27, F28): a sign-up form (?login=1: a login form) whose page script takes the submission (no native
+  // post) and, by ?act=: none, nothing at all (a send that went nowhere); fetch, posts /api/signup and keeps the form
+  // as it is; error, shows an error message and posts nothing; reset, posts /api/signup and empties every field, the
+  // e-mail too, without a word (a site that made the account); resetmsg, the same with a message.
+  '/ef6/quiet': (u) => page(`${u.searchParams.has('login') ? `<form id="f">${LOGIN_FORM}</form>` : `<h1>Create
+    account</h1><form id="f"><input name="email" type="email" autocomplete="username"><input name="password"
+    type="password" autocomplete="new-password"><button type="submit">Sign up</button></form>`}<div id="msg"></div>
+    <script>
+    const act = new URLSearchParams(location.search).get('act') || 'none';
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      if (act === 'error') { document.getElementById('msg').innerHTML = '<p role="alert">Something went wrong.</p>';
+        return; }
+      if (act === 'none') return;
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
+      if (act === 'reset' || act === 'resetmsg') e.target.reset();
+      if (act === 'resetmsg') document.getElementById('msg').innerHTML = '<p role="alert">Please try again.</p>'; });
+    </script>`),
   // EF6 (bench F27): a sign-up form (?login=1: a login form) posting to /submit whose script empties the password field
   // once, 50 ms after its first change (?once=1: a form library that mounts late and overwrites the field), or cuts it
   // to 10 characters on every input and change (?cut=1: the site would keep another password).
@@ -3678,6 +3695,9 @@ test('EF2 F8/F9: after a native POST the filled fields are emptied without event
 
 // A sign-up's probe: with the word lists (li, nx), as vaultd runs it in a sign-up's watch.
 const probeSignup = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS });
+// EF6: what a sign-up's probe reads beside li, nx and ac: no request since the send (nq), the filled fields as the fill
+// left them (st); false on a page the fill did not send from.
+const SU_EF6 = { nq: false, st: false };
 async function probeSignupUntil(p, mark, ok, ms = 5000) {
   let last = null;
   for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
@@ -3688,7 +3708,7 @@ async function probeSignupUntil(p, mark, ok, ms = 5000) {
 }
 
 test('EF2 F10: a sign-up the site answers with its login page ("confirm your e-mail first") reads li (signup_unclear/login_page, never signed_up); the sign-up form again, or beside a login form, does not (asked_again)', async () => {
-  const SU = { ...NOTHING_ASKED, li: false, nx: false, ac: false };
+  const SU = { ...NOTHING_ASKED, li: false, nx: false, ac: false, ...SU_EF6 };
   for (const [q, li] of [['', true], ['?again=1', false], ['?both=1', false]]) {
     const own = await tab('/su/verify' + q);
     await own.fill('input[name=username]', 'bella');
@@ -3713,8 +3733,9 @@ test('EF2 F11: a sign-up whose password step is not the last (a username and a b
     const before = got.site.length;
     const r = await signupRound(own, { mark });
     assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
-    const pr = await probeSignupUntil(own, mark, (x) => !x.kept);
-    assert.deepEqual(pr, { ...NOTHING_ASKED, li: false, nx, ac: false }, q);
+    // EF6: and until the fill function's observer has counted the page's request (nq false; it reports ~50 ms late).
+    const pr = await probeSignupUntil(own, mark, (x) => !x.kept && !x.nq);
+    assert.deepEqual(pr, { ...NOTHING_ASKED, li: false, nx, ac: false, ...SU_EF6 }, q);
     assert.equal(got.site.length, before + 1, q);
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
     await own.close();
@@ -3780,7 +3801,7 @@ test('EF2 F11 (a login\'s part): a login step the site answers with the same ste
 
 // EF3 (vault v1.4): the engine's fixes after the fill bench's site campaign (F14-F18), each on a page with the real
 // site's pattern (no site's code or name).
-const SU3 = { ...NOTHING_ASKED, li: false, nx: false, ac: false };
+const SU3 = { ...NOTHING_ASKED, li: false, nx: false, ac: false, ...SU_EF6 };
 
 test('EF3 F14: a sign-up the site answers with the new account\'s page (a password change form, a log-out link, shown or in a closed menu by its path) reads ac (signed_up/account, never asked_again); without a log-out control, or the sign-up form again, it does not', async () => {
   for (const [q, ac] of [['', true], ['?menu=1', true], ['?nologout=1', false], ['?again=1', false]]) {
@@ -3807,7 +3828,8 @@ test('EF3 F15: a sign-up whose page patches the form back to its own markup (the
   const before = got.site.length;
   const r = await signupRound(own, { mark });
   assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
-  assert.deepEqual(await probeSignup(own, mark), { ...SU3, pw: true }, 'the waiting document: pw, not kept, not moved');
+  assert.deepEqual(await probeSignup(own, mark), { ...SU3, pw: true, nq: true },
+    'the waiting document: pw, not kept, not moved; no request yet (nq), but the marks dropped (no st: never no_effect)');
   assert.equal(got.site.length, before, 'nothing sent yet');
   const pr = await probeSignupUntil(own, mark, (x) => x.otp && x.rs, 8000);
   assert.deepEqual(pr, { ...SU3, otp: true, mv: true });
@@ -3863,7 +3885,7 @@ test('EF3 F17: a sign-up answered "username is not available" (Bootstrap\'s is-i
     const before = got.site.length;
     const r = await signupRound(own, { mark });
     assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
-    const pr = await probeSignupUntil(own, mark, (x) => x.fe);
+    const pr = await probeSignupUntil(own, mark, (x) => x.fe && !x.nq);
     assert.deepEqual(pr, { ...SU3, pw: true, lg: true, kept: true, fe: true, cap }, q);
     assert.equal(got.site.length, before + 1, q);
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the form`);
@@ -3894,7 +3916,7 @@ test('EF3 F18: a PWA sign-up whose view tracks each field\'s value as React does
   const f = new URLSearchParams(got.site.at(-1));
   assert.deepEqual([f.get('email'), f.get('password'), f.get('confirm_password'), f.get('accept_terms')],
     [LOGIN, NEW_PW, NEW_PW, 'true']);
-  assert.deepEqual(await probeSignup(own, mark), SU3, 'the form gone: signed_up');
+  assert.deepEqual(await probeSignupUntil(own, mark, (x) => !x.nq), SU3, 'the form gone: signed_up');
   await own.close();
 });
 
@@ -3917,7 +3939,8 @@ async function engineRound(p, { t, mark = newMark(), selector = null, creds = NE
     if (!['armed', 'received', 'unknown'].includes(slot.s) || Date.now() >= at + t + LATE_MARGIN) break;
     await sleep(50);
   }
-  await clearPage(p, mark);
+  // As vaultd, which runs its clear once more when the first fails (a page that navigates as it runs).
+  await clearPage(p, mark).catch(() => sleep(300).then(() => clearPage(p, mark)));
   return { armed, slot, cfg };
 }
 // Every non-empty field value seen in ms (a look every 250 ms).
@@ -4352,6 +4375,45 @@ test('SR-C I3: a read with the cancel mark (CFG.c) sets it before it reads, so a
   assert.equal(got.site.length, before, 'nothing sent');
   assert.ok(!(await values(own)).some((v) => v === NEW.u || v === NEW_PW), 'nothing filled');
   await own.close();
+});
+
+// EF6: a login's probe as vaultd runs it in a login's watch since EF6: with the word lists and CFG.l (nq, st).
+const probeLogin = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS, l: true });
+async function probeLoginUntil(p, mark, ok, ms = 5000) {
+  let last = null;
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
+    last = await probeLogin(p, mark).catch(() => null);
+    if (last && ok(last)) break;
+  }
+  return last;
+}
+// The probe's EF6 reads and the old ones they go with.
+const ef6 = (pr) => ({ pw: pr.pw, kept: pr.kept, mv: pr.mv, nq: pr.nq, st: pr.st });
+
+test('EF6 F27: a send that nothing answered (no request, no navigation, the filled fields as the fill left them, no error) reads nq and st (no_effect at the end of the watch: never form_stays, rejected or login_rejected); a request (nq false) or an error message (st false) is the site\'s answer; a sign-up and a login', async () => {
+  for (const [act, nq, st] of [['none', true, true], ['fetch', false, true], ['error', true, false]]) {
+    const own = await tab('/ef6/quiet?act=' + act);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, act);
+    await sleep(600); // the observers report ~50 ms after a request ends; the watch reads for 15 s
+    assert.deepEqual(ef6(await probeSignup(own, mark)), { pw: true, kept: true, mv: false, nq, st }, act);
+    assert.equal(got.site.length, before + (act === 'fetch' ? 1 : 0), act);
+    await clearPage(own, mark);
+    await own.close();
+  }
+  for (const [act, nq, st] of [['none', true, true], ['fetch', false, true]]) {
+    const own = await tab('/ef6/quiet?login=1&act=' + act);
+    const mark = newMark();
+    const r = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, act);
+    await sleep(600);
+    assert.deepEqual(ef6(await probeLogin(own, mark)),
+      { pw: true, kept: true, mv: false, nq, st }, `login ${act}`);
+    await clearPage(own, mark);
+    await own.close();
+  }
 });
 
 test('EF6 F27: a field a framework empties once after the fill (a late mount) gets the value once more and the form goes out with the whole password (2009248: not_accepted/value_reset); a field that cuts the password to another length is not_accepted/value_reset, nothing sent, emptied; a login likewise', async () => {

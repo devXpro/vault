@@ -221,6 +221,10 @@ func signupSlot(st roundState) (res Result, ok, final bool) {
 // document still shows a password field, only a field the fill touched marked invalid, the site's login form or the
 // account page decide early (EF3); a field of the agent's part marked invalid beside a password field is field_error
 // once the page moved or at the end, beside a challenge too. It never ends a sign-up with a login's outcome.
+//
+// EF6 (bench F27): a form as the fill left it that nothing answered (no navigation, no request, no error) is no_effect
+// at the end (the site may never have got it; the record stays, as a request the fill function cannot see, over a
+// socket or from a worker, may still have carried it).
 func decideSignup(r reading, same int, early bool) (Result, bool) {
 	// unclear is signup_unclear with detail d, or captcha when a challenge shows.
 	unclear := func(d string) (Result, bool) {
@@ -259,6 +263,8 @@ func decideSignup(r reading, same int, early bool) (Result, bool) {
 		return unclear("asked_again")
 	case r.Pw && early:
 		return Result{}, false // the filled form is still shown: the site may be at work
+	case r.Pw && r.unanswered():
+		return result(SignupUnclear, "no_effect"), true
 	case r.Pw:
 		return unclear("form_stays")
 	case r.Otp:

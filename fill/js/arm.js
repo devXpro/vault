@@ -533,8 +533,34 @@
   };
   // Right before it submits: the address of the top page, as a property of the top window named by the mark. The
   // probe reports "mv" when it is missing (a new document) or differs (a navigation, an SPA route change).
-  const stamp = () => {
+  //
+  // EF6 (bench F27): with it, what the probe needs to tell a send that drew no answer from one the site answered, in two
+  // more properties of the top window, page structure only (never a value): <mark>-n, how many fields this round
+  // filled; <mark>-q, false until a request of the page completes after the send, then true. The requests are counted
+  // by a PerformanceObserver of the form window and of the top window (resource entries, which a full timeline buffer
+  // does not hold back): any entry that arrives counts, also one of a request that began before the send. When the
+  // page's PerformanceObserver is not native, or observing fails, <mark>-q is true at once: no observer means "a
+  // request may have gone out", never "none". A native submission sets it too.
+  const seen = () => { try { win.top[CFG.m + '-q'] = true; } catch (e) { /* ignore */ } };
+  const stamp = (n) => {
     try { win.top[CFG.m] = win.top.location.href; } catch (e) { /* ignore */ }
+    try {
+      win.top[CFG.m + '-n'] = n;
+      win.top[CFG.m + '-q'] = false;
+    } catch (e) { return; }
+    const wins = win === win.top ? [win] : [win, win.top];
+    for (let i = 0; i < wins.length; i++) {
+      try {
+        const PO = wins[i].PerformanceObserver;
+        if (!native(PO)) { seen(); continue; }
+        const o = new PO((list) => {
+          try { if (list.getEntries().length > 0) { seen(); o.disconnect(); } } catch (e) { seen(); }
+        });
+        o.observe({ __proto__: null, type: 'resource' });
+      } catch (e) {
+        seen();
+      }
+    }
   };
   // A pause: a promise of the intrinsic Promise (the awaits above), resolved by the timer chosen above.
   const wait = (ms) => new codeCtor((res) => { A(B.setTimeout, timerWin, [res, ms]); });
@@ -1272,20 +1298,20 @@
           A(B.unlisten, win, ['submit', last]);
           if (A(B.prevented, e, [])) return;
           const now = destination(sub.form, (B.submitter ? A(B.submitter, e, []) : null) || btn);
-          if (now.ok && !now.get) { natively = true; return; }
+          if (now.ok && !now.get) { natively = true; seen(); return; }
           A(B.preventDefault, e, []);
           wipe();
           put(now.ok ? 'no_submit' : 'wrong_site', { d: now.ok ? 'form_method' : 'form_action', l, p });
         };
         A(B.listen, win, ['submit', last]);
-        stamp();
+        stamp(set.length);
         put('submitted', { l, p });
         clicked = true;
         if (sub.button) { mouse(sub.button, ['mousedown', 'mouseup']); A(B.click, sub.button, []); }
         else A(B.requestSubmit, sub.form, []);
       } else if (sub.button) {
         // No form to check: the page's own script decides where the values go.
-        stamp();
+        stamp(set.length);
         put('submitted', { l, p });
         clicked = true;
         mouse(sub.button, ['mousedown', 'mouseup']);

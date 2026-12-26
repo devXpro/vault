@@ -178,6 +178,14 @@ func TestSignupWatch(t *testing.T) {
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
 		{"a new page, a field marked invalid, a challenge", []paseotest.Reading{r("pw", "mv", "fe", "cap")},
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		// EF6 (the bench's F27): the form as the fill left it, nothing answering the send, is no_effect at the end (the
+		// record stays); a request or a change keeps form_stays.
+		{"nothing answered the sign-up", []paseotest.Reading{r("pw", "kept", "nq", "st")}, paseotest.After{},
+			backend.SignupUnclear, "no_effect"},
+		{"a request answered the sign-up", []paseotest.Reading{r("pw", "kept", "st")}, paseotest.After{},
+			backend.SignupUnclear, "form_stays"},
+		{"nothing answered, then the next page", append(times(4, r("pw", "kept", "nq", "st")), r("mv")),
+			paseotest.After{}, backend.SignedUp, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -193,9 +201,9 @@ func TestSignupWatch(t *testing.T) {
 			if len(f.Got) != 1 || f.Cleared != 1 {
 				t.Fatalf("rounds %d, cleared %d", len(f.Got), f.Cleared)
 			}
-			for _, w := range f.ProbeWords {
-				if !w {
-					t.Fatal("a sign-up's probe without the word lists (li, nx)")
+			for i, w := range f.ProbeWords {
+				if !w || f.ProbeLogin[i] {
+					t.Fatal("a sign-up's probe without the word lists (li, nx), or with a login's CFG.l")
 				}
 			}
 			noLeak(t, f)

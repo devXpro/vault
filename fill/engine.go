@@ -785,6 +785,17 @@ type reading struct {
 	// new account's page: every visible password field is in a password change form, none the fill filled, beside a
 	// log-out control.
 	Li, Nx, Ac bool
+	// EF6, read in every watch (the probe gets the word lists in both since EF6). Nq: no request of the page completed
+	// since the send (the fill function's observers counted none; false when they could not count). St: the send
+	// changed nothing the probe sees: every field the fill filled still shown with a value, nothing marked invalid, no
+	// challenge, no error message. With !Mv the three say that nothing answered the send (bench F27).
+	Nq, St bool
+}
+
+// unanswered tells a reading that says nothing answered the send (EF6, bench F27): no navigation, no request the fill
+// function's observers counted, and every filled field as the fill left it, with no error shown.
+func (r reading) unanswered() bool {
+	return r.Nq && r.St && !r.Mv
 }
 
 // page is what of a reading the watch compares: everything but the readiness.
@@ -795,9 +806,10 @@ func (r reading) page() reading {
 
 // probe runs probe.js; false when it gave no reading.
 func (j *job) probe(ctx context.Context) (reading, bool) {
-	cfg := map[string]any{"o": j.origins, "m": j.mark}
-	if j.signup {
-		cfg["w"] = words // li, nx and ac
+	// The word lists in both watches (EF6): li, nx and ac in a sign-up's, nq and st in both; CFG.l marks a login's.
+	cfg := map[string]any{"o": j.origins, "m": j.mark, "w": words}
+	if !j.signup {
+		cfg["l"] = true
 	}
 	raw, err := j.eval(ctx, probeJS, cfg, "")
 	if err != nil {
@@ -817,13 +829,15 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Li   bool  `json:"li"`
 		Nx   bool  `json:"nx"`
 		Ac   bool  `json:"ac"`
+		Nq   bool  `json:"nq"`
+		St   bool  `json:"st"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
 		return reading{}, false
 	}
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
-		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac}, true
+		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
@@ -883,6 +897,9 @@ const sameDocDone = 10
 // decide maps a reading to a round's end. early: two readings agree on a loaded page and the watch goes on unless the
 // reading decides (ok false: keep watching); else it is the last reading at the end of the watch, which always
 // decides.
+//
+// EF6 (bench F27): nothing answered the send (unanswered: no navigation, no request, the filled fields as the fill left
+// them, no error) is not_accepted/no_effect at the end, never rejected or login_rejected: the site never got the step.
 func decide(r reading, afterPassword bool, same int, early bool) (res Result, next, ok bool) {
 	if !afterPassword {
 		switch {
@@ -904,6 +921,9 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 			// never marked): the site did not take the step yet; a person must solve it (v1.4, never login_sent or
 			// login_rejected).
 			return result(Captcha, "login_step"), false, true
+		case r.Lg && r.unanswered():
+			// EF6: the login field as the fill left it, and nothing answered the send: the site never got the step.
+			return result(NotAccepted, "no_effect"), false, true
 		case r.Lg:
 			return result(LoginRejected, "login_stays"), false, true
 		default:
@@ -924,6 +944,10 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 		// A filled field is still on the screen (lg also counts a password field a toggle turned into text): the
 		// site may be at work.
 		return Result{}, false, false
+	case (r.Pw || r.Lg) && r.unanswered():
+		// EF6 (bench F27): the form as the fill left it, and nothing answered the send: the password never reached the
+		// site, so never rejected.
+		return result(NotAccepted, "no_effect"), false, true
 	case r.Pw || r.Lg:
 		return result(Rejected, ""), false, true
 	// Nothing is asked from here on.

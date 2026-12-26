@@ -31,7 +31,16 @@
   //        "there was an error validating recaptcha" beside a form that only an invisible
   //        challenge's badge guards (a notice that the site is protected by one carries links, a cookie banner its
   //        buttons).
-  // With the word lists (CFG.w, js/words.json: a sign-up's watch, v1.4 EF2), three more:
+  // With the word lists (CFG.w, js/words.json; vaultd passes them to a sign-up's watch since v1.4 EF2, to every watch
+  // since EF6), two more (EF6, bench F27), from what the fill function stored on the top window at the send (arm.js's
+  // stamp: page structure only):
+  //   nq   no request of the page completed since the send: the fill function's observers counted none (false when it
+  //        stored nothing, could not observe, or saw one; a native submission counts as one);
+  //   st   the send changed nothing the probe sees: every field the fill filled (as many as it stored) is still shown,
+  //        enabled, holding a value and not marked invalid; no field the fill did not fill is marked invalid (fe), no
+  //        challenge shows (cap), and no error message shows (a shown element marked as one, as cap's message rule
+  //        reads them, with a text of at most 300 characters);
+  // and in a sign-up's watch (without CFG.l, which marks a login's) three more:
   //   li   every visible password field is one the fill did not fill, in a login form: alone in its form (without
   //        one, its container) and not "new-password", and the group's submit controls all read as a log-in, or, none
   //        of them reading as a sign-up, the field is "current-password" (its id or name not reading as a sign-up), a
@@ -53,10 +62,15 @@
   const out = { o: false, pw: false, otp: false, lg: false, err: false, kept: false, rs: false, mv: false, cap: false,
     fe: false };
   const W = CFG.w && typeof CFG.w === 'object' ? CFG.w : null;
+  const LOGIN = !!W && CFG.l === true; // a login's watch (EF6); with W and without it, a sign-up's
   if (W) {
-    out.li = false;
-    out.nx = false;
-    out.ac = false;
+    out.nq = false;
+    out.st = false;
+    if (!LOGIN) {
+      out.li = false;
+      out.nx = false;
+      out.ac = false;
+    }
   }
   try { out.o = CFG.o.includes(window.location.origin); } catch (e) { out.o = false; }
   try { out.rs = window.document.readyState === 'complete'; } catch (e) { out.rs = false; }
@@ -241,10 +255,29 @@
   // A field marked invalid (err, fe): aria-invalid="true", or Bootstrap's class "is-invalid" (EF3).
   const invalid = (f) => (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true' ||
     f.classList.contains('is-invalid');
+  // An error message of the site (st; EF6): shown, marked as one (cap's MESSAGES), with a short text.
+  const message = (w, doc) => Array.from(doc.querySelectorAll(MESSAGES)).some((e) => {
+    if (e.closest('.grecaptcha-badge, script, style, template')) return false;
+    const t = (e.textContent || '').trim();
+    return t !== '' && t.length <= 300 && shown(w, e);
+  });
+  // What arm.js stored on the top window at the send (EF6): a data property only, never a getter of the page.
+  const stored = (name) => {
+    try {
+      const d = Object.getOwnPropertyDescriptor(window, CFG.m + name);
+      return d && !d.get && !d.set ? d.value : undefined;
+    } catch (e) {
+      return undefined;
+    }
+  };
+  const empty = (f) => f.value === '';
   let passwords = 0; // visible password fields (li, ac)
   let logins = 0; // of them, those not the fill's in a login form
   let changes = 0; // of them, those not the fill's in a password change form
   let logout = false; // a log-out control in a document (ac)
+  let said = false; // an error message shows (st)
+  let filled = 0; // fields the fill filled, in the documents (st)
+  let intact = 0; // of them, those shown, enabled, holding a value and not marked invalid (st)
   const scan = (w, depth) => {
     let doc;
     try { doc = w.document; } catch (e) { return; }
@@ -287,16 +320,21 @@
       const seen = marked.filter((f) => visible(w, f));
       if (seen.some((f) => (f.getAttribute('type') || '').toLowerCase() !== 'password')) out.lg = true;
       if (seen.some(invalid)) out.err = true;
+      filled += marked.length;
+      intact += seen.filter((f) => !empty(f) && !invalid(f)).length;
     }
     if (W) {
-      inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password').forEach((p) => {
-        passwords++;
-        if (CFG.m && p.hasAttribute(CFG.m)) return;
-        if (loginForm(w, doc, p)) logins++;
-        if (changeForm(w, doc, p)) changes++;
-      });
-      if (!out.pw && !out.nx && signupStep(w, doc)) out.nx = true;
-      if (!logout && logoutIn(doc)) logout = true;
+      if (!said && message(w, doc)) said = true;
+      if (!LOGIN) {
+        inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password').forEach((p) => {
+          passwords++;
+          if (CFG.m && p.hasAttribute(CFG.m)) return;
+          if (loginForm(w, doc, p)) logins++;
+          if (changeForm(w, doc, p)) changes++;
+        });
+        if (!out.pw && !out.nx && signupStep(w, doc)) out.nx = true;
+        if (!logout && logoutIn(doc)) logout = true;
+      }
     }
     if (depth < 3) {
       for (let i = 0; i < w.frames.length; i++) scan(w.frames[i], depth + 1);
@@ -304,9 +342,14 @@
   };
   scan(window, 0);
   if (W) {
-    out.li = passwords > 0 && logins === passwords;
-    out.nx = out.nx && !out.pw;
-    out.ac = passwords > 0 && changes === passwords && logout;
+    const n = CFG.m ? stored('-n') : undefined;
+    out.nq = CFG.m ? stored('-q') === false : false;
+    out.st = typeof n === 'number' && n > 0 && filled === n && intact === n && !out.fe && !out.cap && !said;
+    if (!LOGIN) {
+      out.li = passwords > 0 && logins === passwords;
+      out.nx = out.nx && !out.pw;
+      out.ac = passwords > 0 && changes === passwords && logout;
+    }
   }
   return out;
 }
