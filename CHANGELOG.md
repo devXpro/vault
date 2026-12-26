@@ -146,6 +146,12 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   pressed as the form's send control when the form has its own. A form without a control of its own is still sent
   with `requestSubmit`, never by a control beside it that reads as nothing (SR-D M1); a step whose page ignores that
   reads `signup_unclear`, detail `no_effect`.
+- **After the security check SR-D**: in a sign-up, once the form's control was clicked, the receiver never says
+  "nothing sent" (a click that turned the password field into text, a GET or off-site submission stopped after the
+  page's own handlers ran: `signup_unclear` with that detail, the record kept, where it was deleted); the one refill
+  keeps its values in no structure a page can reach; `vault_wait` says for a login's `login_step` that the site
+  showed its login step again and for a login's or a sign-up's `no_effect` that the site may not have received the
+  form, no longer that nothing was sent.
 
 ## [1.3.1] - 2026-12-24
 
