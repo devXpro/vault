@@ -1175,8 +1175,9 @@
       let pw = null;
       let login = null;
       let pws = []; // the password fields filled
-      // What each field was filled with, for the one refill below (EF6); emptied in the finally.
-      const given = new Map();
+      // What each field was filled with, for the one refill below (EF6), by its index in set: a table without a
+      // prototype, never a Map, whose methods are the page's (SR-D L2); overwritten in the finally.
+      const given = { __proto__: null };
       if (SIGNUP) {
         // The sign-up rule once more, now that the values exist: the page may have changed since the arm.
         const g = signupForm();
@@ -1192,8 +1193,8 @@
         if (lf.fill) {
           named(lf.f, 'Login');
           await fill(lf.f, us);
+          given[set.length] = us;
           set.push(lf.f);
-          given.set(lf.f, us);
           l = true;
           login = lf.f;
         }
@@ -1204,8 +1205,8 @@
           if (!visible(f)) { wipe(); put('not_accepted', { d: 'field_disabled', l, p }); return; }
           named(f, i === 0 ? 'Password' : 'Repeat password');
           await fill(f, pvs);
+          given[set.length] = pvs;
           set.push(f);
-          given.set(f, pvs);
           pws.push(f);
           p = true;
         }
@@ -1220,16 +1221,16 @@
           named(login, 'Login');
           const lv = A(B.decode, dec, [b64(u)]);
           await fill(login, lv);
+          given[set.length] = lv;
           set.push(login);
-          given.set(login, lv);
           l = true;
         }
         if (pw) {
           named(pw, 'Password');
           const v = A(B.decode, dec, [b64(pv)]);
           await fill(pw, v);
+          given[set.length] = v;
           set.push(pw);
-          given.set(pw, v);
           pws = [pw];
           p = true;
         }
@@ -1250,12 +1251,16 @@
       // password field that holds a value of another length than the one filled (a script that cut or changed it:
       // the site would keep another password than the record) did not take it either (EF6). Lengths and emptiness
       // only: no value is read out of a field.
-      const held = (f) => {
+      const held = (i) => {
+        const f = set[i];
         if (!f.isConnected) return false;
         const now = getV(f);
-        return now !== '' && (!isPassword(f) || now.length === given.get(f).length);
+        return now !== '' && (!isPassword(f) || now.length === given[i].length);
       };
-      const took = () => set.every(held);
+      const took = () => {
+        for (let i = 0; i < set.length; i++) if (!held(i)) return false;
+        return true;
+      };
       // EF6 (bench F27): a framework that reset a field (a late mount, a re-render from its own state) gets the value
       // once more, the same paste imitation, into each field still in the page that lost it, and the gap again. The
       // one refill of the round: a field still empty or changed after it is not_accepted/value_reset, nothing sent.
@@ -1264,7 +1269,7 @@
         if (took()) return true;
         if (refilled || !set.every((f) => f.isConnected && visible(f))) return false;
         refilled = true;
-        for (let i = 0; i < set.length; i++) if (!held(set[i])) await fill(set[i], given.get(set[i]));
+        for (let i = 0; i < set.length; i++) if (!held(i)) await fill(set[i], given[i]);
         await wait(rnd(600, 900));
         return took();
       };
@@ -1357,8 +1362,8 @@
       else if (SIGNUP && clicked) put('submitted', { l, p, d: 'page_error' });
       else put('error');
     } finally {
+      for (let i = 0; i < set.length; i++) given[i] = '';
       set.length = 0;
-      given.clear();
     }
   }, { once: true }]);
   put('armed');

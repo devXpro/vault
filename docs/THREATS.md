@@ -978,7 +978,9 @@ stores for it on the top window (how many fields it filled, the filled login fie
 draw any page it likes, so it decides only which unclear reading the watch gives. Before the send the page function
 reads each filled field back by emptiness and, for a password field, by length (a script that cut or changed it would
 have the site keep another password than the record), and gives a field that lost its value one refill, the same
-paste imitation: the page hears the value once more in the same events, no new exposure. A sign-up whose form comes
+paste imitation: the page hears the value once more in the same events, no new exposure. What it was filled with is
+kept by index in a table without a prototype, never in a `Map`, whose methods are the page's (SR-D L2: a page's
+wrapper of `Map.prototype.set` got the login and the password). A sign-up whose form comes
 back with every field empty, the agent's e-mail included, and no message reads `signup_unclear`, detail `form_reset`
 (the bench's F28: sites that made the account and emptied the form without a word), not `signed_up`: a site that
 empties its form after a refusal it does not explain reads the same, and a wrong `signed_up` costs more. A login whose

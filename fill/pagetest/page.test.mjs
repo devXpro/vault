@@ -997,6 +997,18 @@ const pages = {
     const f = document.getElementById('f');
     document.getElementById('next').addEventListener('click', async () => { if (!f.reportValidity()) return;
       await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) }); });</script>`),
+  // SR-D L2: a page that wraps Map.prototype.set (recording in localStorage "mapset" every string it gets with an
+  // input as the key) beside a wrapped setTimeout (the pristine frame stays for its timer); a sign-up form posting to
+  // /submit (?login=1: a login form).
+  '/sr-d/mapset': (u) => page(`<script>(() => { const st = window.setTimeout;
+    window.setTimeout = function setTimeout(f, ms, ...a) { return st(f, ms, ...a); };
+    const s = Map.prototype.set; Map.prototype.set = function set(k, v) {
+      if (k instanceof HTMLInputElement && typeof v === 'string') {
+        localStorage.setItem('mapset', (localStorage.getItem('mapset') || '') + '|' + v); }
+      return s.call(this, k, v); }; })();</script>${u.searchParams.has('login') ?
+    `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account</h1><form action="/submit"
+    method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
+    autocomplete="new-password"><button type="submit">Sign up</button></form>`}`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4647,4 +4659,25 @@ test('EF6 (F27\'s send controls) and SR-D M1: a "More..." button without a type 
   await sleep(300);
   assert.equal(got.site.length, before + 1, 'nothing sent');
   await req.close();
+});
+
+test('SR-D L2: a page\'s wrapper of Map.prototype.set beside a wrapped timer never gets a value: the refill keeps what it filled by index in a table without a prototype (1fd4519: the wrapper got the login and the password); the sign-up and the login go through', async () => {
+  const own = await tab('/sr-d/mapset');
+  const before = got.site.length;
+  const r = await engineRound(own, { t: SIGNUP_TIME });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(sent(got.site.at(-1)), 'the site got the new password');
+  assert.equal(await own.evaluate(() => localStorage.getItem('mapset')), null);
+  await own.evaluate(() => localStorage.clear());
+  await own.close();
+  const login = await tab('/sr-d/mapset?login=1');
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.equal(await login.evaluate(() => localStorage.getItem('mapset')), null);
+  await login.evaluate(() => localStorage.clear());
+  await login.close();
 });
