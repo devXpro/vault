@@ -50,6 +50,9 @@
   //   ck   a challenge came up after the send (EF7, bench F34): a request to a challenge provider completed since (the
   //        fill function's observers), or the documents hold more frames of a challenge provider (by their address)
   //        than at the send;
+  //   em   the site's error message (EF7, SR-D L1): a shown element marked as one (as cap's message rule reads them),
+  //        with a box of some size and a text of at most 300 characters that names no challenge ("Incorrect password"
+  //        beside a challenge drawn only after it: the site refused the password);
   // and in a sign-up's watch (without CFG.l) five more:
   //   bd   a bare answer, not a page (EF7, bench F36): the top document is not HTML (its contentType is not text/html
   //        or application/xhtml+xml: the browser shows a JSON or text answer as such), or its body holds nothing but
@@ -88,6 +91,7 @@
       out.ls = false;
       out.lo = false;
       out.ck = false;
+      out.em = false;
     } else {
       out.bd = false;
       out.li = false;
@@ -332,6 +336,7 @@
   let loginAgain = false; // ls before the password check
   let loginShown = false; // a shown log-in link or control (lo)
   let providers = 0; // frames of a challenge provider, by their address (ck)
+  let siteError = false; // a shown error message of some size that names no challenge (em)
   let reset = true; // every visible password field and text-like field of their groups is empty (rz)
   let resetText = 0; // the text-like fields rz saw
   const scan = (w, depth) => {
@@ -384,6 +389,13 @@
       if (!logout && logoutIn(doc)) logout = true;
       const pws = inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password');
       if (LOGIN) {
+        if (!siteError && Array.from(doc.querySelectorAll(MESSAGES)).some((e) => {
+          if (e.closest('.grecaptcha-badge, script, style, template')) return false;
+          const t = (e.textContent || '').trim();
+          if (t === '' || t.length > 300 || challengeWords.test(t) || !shown(w, e)) return false;
+          const r = e.getBoundingClientRect();
+          return r.width >= 1 && r.height >= 1;
+        })) siteError = true;
         Array.from(doc.querySelectorAll('iframe')).forEach((f) => {
           try { if (PROVIDER.test(new URL(f.getAttribute('src') || '', doc.baseURI).href)) providers++; } catch (e) {
             /* none */
@@ -421,6 +433,7 @@
       out.lo = loginShown && !logout && !out.pw;
       const j = CFG.m ? stored('-j') : undefined;
       out.ck = !!CFG.m && (stored('-k') === true || (typeof j === 'number' && providers > j));
+      out.em = siteError;
     } else {
       out.li = passwords > 0 && logins === passwords;
       out.nx = out.nx && !out.pw;

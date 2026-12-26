@@ -587,7 +587,7 @@ which it handed to the agent. `message` = the text content:
 | `login_rejected` | `The login was sent, but the site did not go on to the password step. The password was not sent. Nothing more was tried. Tell the owner.` |
 | `not_accepted` | `The site's form did not take the login, so nothing was sent. Nothing more was tried. Tell the owner.` |
 | `login_rejected` with the receiver's detail `login_step`, `not_accepted` with `no_effect` (v1.4, SR-D I1) | `The site showed its login step again, empty, and the receiver saw no sign that it took the password. Nothing more was tried, so retries cannot lock the account. Tell the owner.`; `The receiver filled the form and sent it, but the page did not answer: no new page, no request the receiver could see, no message, so the site may not have received the login. Nothing more was tried. Tell the owner.` |
-| `captcha` with the receiver's detail `password_form` (v1.4, EF7) | without `tab`: `The receiver sent the form, and the site answered with a 'verify you are human' check beside its login form: it may not have taken the password. The receiver could not hand you that page safely and closed it. Nothing more was tried. Ask the owner; once a person has solved such a check, vault_login may be tried again.`; with `tab`: `The receiver sent the form, and the site answered with a 'verify you are human' check beside its login form, in your tab <tab> (your login tab was closed): it may not have taken the password, and the form was emptied. Nothing more was tried. Ask the owner to solve the check in that tab; then vault_login may be tried again.`; on a `browser:` target the same with `call browser_handoff so the owner solves it there` |
+| `captcha` with the receiver's detail `password_form` (v1.4, EF7; SR-D L1) | without `tab`: `The receiver sent the form, and the site answered with a 'verify you are human' check beside its login form: it may not have taken the password. The receiver could not hand you that page safely and closed it. Nothing more was tried. Tell the owner, who should first check that the stored password is right; do not call vault_login again before the owner has checked it.`; with `tab`: `The receiver sent the form, and the site answered with a 'verify you are human' check beside its login form, in your tab <tab> (your login tab was closed): it may not have taken the password, and the form was emptied. Nothing more was tried. Ask the owner to solve the check in that tab and first to check that the stored password is right; do not call vault_login again before the owner has checked it.`; on a `browser:` target the same with `call browser_handoff so the owner solves it there` |
 | `captcha` | v1.4: a step went out and the site shows a challenge that waits for a person (§9.7). With `tab`: `The site shows a 'verify you are human' check and waits for a person, in your tab <tab> (your login tab was closed). Nothing more was tried. Ask the owner to solve the check in that tab. Do not log in again. Log out of the site when you are done.` Without (the receiver could not hand the page over safely): `The site showed a 'verify you are human' check that waits for a person, but the receiver could not hand you that page safely and closed it. Nothing more was tried. Ask the owner to open the site in your tab and finish the login there. Do not log in again. Log out of the site when you are done.` Without, on a `browser:` target: `The site shows a 'verify you are human' check and waits for a person. Nothing more was tried. The page stays open in the owner's browser session: call browser_handoff so the owner solves it there. Do not log in again. Log out of the site when you are done.` |
 | `denied` | `The owner declined. Do not ask again unless the owner tells you to.` |
 | `expired` | `Nobody approved in time. Ask the owner whether to try again.` |
@@ -1949,8 +1949,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    visible, writable, empty text-like field is the marked login field or has the `id`, `name`, `type` and
    `autocomplete` stored in `<mark>-f`, when those name it by more than its type), `lo` (logged out, bench F20's
    class: no password field is visible, a shown link or control reads as a log-in and not as a sign-up or a stop word,
-   and no log-out control is in the page) and `ck` (EF7, bench F34: a challenge came up after the send: `<mark>-k` is
-   `true`, or the documents hold more challenge provider frames than `<mark>-j`). After every round,
+   and no log-out control is in the page), `ck` (EF7, bench F34: a challenge came up after the send: `<mark>-k` is
+   `true`, or the documents hold more challenge provider frames than `<mark>-j`) and `em` (EF7, SR-D L1: the site's
+   error message: a shown element marked as one, as `cap`'s message rule reads them, with a box of some size and a text
+   of at most 300 characters that names no challenge). After every round,
    with `afterPassword` = the round's type from the arm answer (step 4): the watch
    starts 1 s after the round and probes every 500 ms for at most 15 s, cut 3 s before the fill's deadline (so the
    clear, the hand-over and the report still fit). A failed probe gives no reading; a reading with `rs` false is kept
@@ -1985,9 +1987,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    login step again, never `rejected` or `done`) → `login_rejected`/`login_step` with `nq` (no request followed the
    send: the password never left the page), else `timeout`/`login_step` (whether the site took it is unknown: a bot
    check that failed, an expired step), `pw` or `lg` with `nq` and `st` and not `mv` (EF6, bench F27: nothing answered
-   the send; the password never reached the site) → `not_accepted`/`no_effect`, `pw` or `lg` with `cap` and `ck` (EF7,
-   bench F34: a challenge came up after the send beside the form still shown; the challenge held the send, or the site
-   wants it before it takes the password) → `captcha`/`password_form`, `pw` or `lg` with `nq` (EF7, SR-D I2: no request
+   the send; the password never reached the site) → `not_accepted`/`no_effect`, `pw` or `lg` with `cap` and `ck` and
+   without `em` (EF7, bench F34: a challenge came up after the send beside the form still shown and no error message
+   of the site: the challenge held the send; SR-D L1: with the site's error, "Incorrect password" and a challenge
+   drawn only after it, the site refused the password and it reads `rejected`) → `captcha`/`password_form`, `pw` or `lg` with `nq` (EF7, SR-D I2: no request
    followed the send, the form changed: the password never reached the site) → `timeout`/`no_request`, `pw` or `lg` →
    `rejected` (a challenge beside a password field that is still asked and that was there before the send does not
    change it: a widget that passes by itself stays on a form that refused the password; and never with `nq`), else (nothing asked) `cap` → `captcha`/`password_step` (v1.4, EF1b: the site waits

@@ -1026,7 +1026,8 @@ const pages = {
   // EF7 (bench F34): a login form whose script takes the send. By ?mode=: challenge, it puts a challenge provider's frame
   // up (an image challenge, visible) and posts nothing; before, the provider's checkbox frame shows from the start, the
   // script posts the password (/api/bank/password) and answers "Wrong password" beside the form; empty, it posts
-  // nothing, empties the password field and says "Something went wrong".
+  // nothing, empties the password field and says "Something went wrong"; wrongpw (SR-D L1), it posts the password,
+  // shows the site's error "Incorrect e-mail or password." and only then a challenge provider's checkbox frame.
   '/ef7/login': (u) => page(`${u.searchParams.get('mode') === 'before' ? '<iframe title="reCAPTCHA" ' +
     'src="https://www.google.com/recaptcha/api2/anchor?k=x&size=normal" style="width:304px;height:78px"></iframe>' : ''}
     <form id="f">${LOGIN_FORM}</form><div id="msg"></div><script>
@@ -1038,6 +1039,12 @@ const pages = {
           'src="https://www.google.com/recaptcha/api2/bframe?k=x" style="width:400px;height:580px"></iframe>');
         return; }
       if (mode === 'empty') { f.p.value = ''; document.getElementById('msg').textContent = 'Something went wrong.';
+        return; }
+      if (mode === 'wrongpw') {
+        await fetch('/api/bank/password', { method: 'POST', body: new URLSearchParams({ password: f.p.value }) });
+        document.getElementById('msg').innerHTML = '<div class="alert alert-danger" role="alert">Incorrect e-mail ' +
+          'or password.</div><iframe title="reCAPTCHA" src="https://www.google.com/recaptcha/api2/anchor?k=x&' +
+          'size=normal" style="width:304px;height:78px"></iframe>';
         return; }
       await fetch('/api/bank/password', { method: 'POST', body: new URLSearchParams({ password: f.p.value }) });
       document.getElementById('msg').textContent = 'Wrong password.'; });</script>`),
@@ -4748,9 +4755,10 @@ test('SR-D L3: in a sign-up, once the control was clicked and the page\'s own ha
   }
 });
 
-test('EF7 F34: a login whose send a challenge held (a challenge provider\'s frame came up after the send, the form still shown, the login never posted) reads cap and ck (captcha/password_form, never rejected); a checkbox that was there before the send, beside a wrong password the site answered, reads no ck (rejected as before); a form the page emptied with no request after the send reads nq without st (timeout/no_request, never rejected)', async () => {
-  const cases = [['challenge', { cap: true, ck: true, nq: false }, 0], ['before', { cap: true, ck: false, nq: false }, 1],
-    ['empty', { cap: false, ck: false, nq: true, st: false }, 0]];
+test('EF7 F34: a login whose send a challenge held (a challenge provider\'s frame came up after the send, the form still shown, the login never posted, no error of the site) reads cap and ck without em (captcha/password_form, never rejected); a checkbox that was there before the send, beside a wrong password the site answered, reads no ck (rejected as before); a form the page emptied with no request after the send reads nq without st (timeout/no_request, never rejected); SR-D L1: the site\'s error "Incorrect e-mail or password." with a challenge drawn only after it reads em (rejected, as on eb9432f)', async () => {
+  const cases = [['challenge', { cap: true, ck: true, nq: false, em: false }, 0],
+    ['before', { cap: true, ck: false, nq: false }, 1], ['empty', { cap: false, ck: false, nq: true, st: false }, 0],
+    ['wrongpw', { cap: true, ck: true, nq: false, em: true }, 1]];
   for (const [mode, want, posts] of cases) {
     const own = await tab('/ef7/login?mode=' + mode);
     const mark = newMark();

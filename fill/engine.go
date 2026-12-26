@@ -795,8 +795,9 @@ type reading struct {
 	// (no password field; a log-in link or control shown, no log-out control in the page: bench F20's class).
 	Ls, Lo bool
 	// Ck (EF7), a login's watch only: a challenge came up after the send (a request to a challenge provider since, or
-	// more frames of one than at the send: bench F34).
-	Ck bool
+	// more frames of one than at the send: bench F34). Em (SR-D L1): the site's error message shows, one that names no
+	// challenge ("Incorrect password").
+	Ck, Em bool
 	// Bd (EF7), a sign-up's watch only: the top document is a bare answer, not a page (a JSON or text document, or a
 	// body of nothing but that raw text: bench F36).
 	Bd bool
@@ -848,6 +849,7 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Ls   bool  `json:"ls"`
 		Lo   bool  `json:"lo"`
 		Ck   bool  `json:"ck"`
+		Em   bool  `json:"em"`
 		Bd   bool  `json:"bd"`
 		Rz   bool  `json:"rz"`
 	}
@@ -857,7 +859,7 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
 		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St, Ls: p.Ls, Lo: p.Lo,
-		Rz: p.Rz, Ck: p.Ck, Bd: p.Bd}, true
+		Rz: p.Rz, Ck: p.Ck, Em: p.Em, Bd: p.Bd}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when
@@ -931,7 +933,8 @@ const sameDocDone = 10
 // EF7 (bench F34, SR-D I2): with no request after the send (Nq), a password round never reads rejected: the
 // password never reached the site; timeout/no_request at the end (a field marked invalid then waits for the end: the
 // observers report a request a moment after it ends). A form still shown beside a challenge that came up after the
-// send (Cap and Ck: a send the challenge held) is captcha/password_form, not rejected.
+// send (Cap and Ck: a send the challenge held) and no error message of the site (Em, SR-D L1) is captcha/password_form,
+// not rejected.
 func decide(r reading, afterPassword bool, same int, early bool) (res Result, next, ok bool) {
 	if !afterPassword {
 		switch {
@@ -994,9 +997,10 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 		// EF6 (bench F27): the form as the fill left it, and nothing answered the send: the password never reached the
 		// site, so never rejected.
 		return result(NotAccepted, "no_effect"), false, true
-	case (r.Pw || r.Lg) && r.Cap && r.Ck:
-		// EF7 (bench F34): a challenge came up after the send and the form is still shown: the challenge held the send
-		// (or the site asks for it before it takes the password); never rejected.
+	case (r.Pw || r.Lg) && r.Cap && r.Ck && !r.Em:
+		// EF7 (bench F34): a challenge came up after the send and the form is still shown, with no error message of the
+		// site: the challenge held the send; never rejected. With the site's error message ("Incorrect password", a
+		// challenge drawn only after it: SR-D L1) the site refused the password: rejected below, as before EF7.
 		return result(Captcha, "password_form"), false, true
 	case (r.Pw || r.Lg) && r.Nq:
 		// EF7 (SR-D I2): the form changed (emptied, a message) but no request followed the send: the password never

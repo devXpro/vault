@@ -489,6 +489,8 @@ func r(marks ...string) paseotest.Reading {
 			rd.Ck = true
 		case "bd":
 			rd.Bd = true
+		case "em":
+			rd.Em = true
 		}
 	}
 	return rd
@@ -598,6 +600,10 @@ func TestWatch(t *testing.T) {
 		// captcha/password_form (the tab handed over), never rejected; one that was there before stays rejected.
 		{"a challenge came up after the send", nil, [][]paseotest.Reading{{r("pw", "kept", "cap", "ck")}},
 			backend.Captcha, "password_form", -10, 1, true},
+		// SR-D L1: the site's error message ("Incorrect password") with a challenge drawn only after it: the site
+		// refused the password, rejected as before EF7.
+		{"the site's error, then a challenge", nil, [][]paseotest.Reading{{r("pw", "kept", "cap", "ck", "em")}},
+			backend.Rejected, "", -10, 1, false},
 		{"nothing answered the login step", loginStep, [][]paseotest.Reading{{r("lg", "kept", "nq", "st")}},
 			backend.NotAccepted, "no_effect", -10, 1, false},
 		// EF6 (the bench's F25): the site's login step again after the password round is never rejected or done:

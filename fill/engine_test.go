@@ -581,11 +581,11 @@ func TestSignupWatchOutcomes(t *testing.T) {
 // never for a page that offers a log-in without a session or shows the login step again,
 // login_sent never for the login step drawn anew.
 func TestLoginWatchHonest(t *testing.T) {
-	const flags = 16
+	const flags = 17
 	for bits := range 1 << flags {
 		b := func(i int) bool { return bits&(1<<i) != 0 }
 		r := reading{O: b(0), Pw: b(1), Otp: b(2), Lg: b(3), Err: b(4), Kept: b(5), Rs: b(6), Mv: b(7), Cap: b(8),
-			Fe: b(9), Nq: b(10), St: b(11), Ls: b(12), Lo: b(13), Ck: b(15)}
+			Fe: b(9), Nq: b(10), St: b(11), Ls: b(12), Lo: b(13), Ck: b(15), Em: b(16)}
 		afterPassword := b(14)
 		for _, same := range []int{1, 2, sameDocDone} {
 			for _, early := range []bool{true, false} {
@@ -614,8 +614,11 @@ func TestLoginWatchHonest(t *testing.T) {
 				case res.Outcome == Rejected && r.Nq:
 					// EF7 (SR-D I2, F34): with no request after the send, never rejected.
 					t.Fatalf("%+v (early %v): rejected with no request after the send", r, early)
-				case res.Outcome == Rejected && r.Cap && r.Ck && (r.Pw || r.Lg) && !r.Err && !early:
+				case res.Outcome == Rejected && r.Cap && r.Ck && (r.Pw || r.Lg) && !r.Err && !r.Em && !early:
 					t.Fatalf("%+v: rejected beside a challenge that came up after the send", r)
+				case res.Detail == "password_form" && r.Em:
+					// SR-D L1: the site's error message says it refused the password: never password_form.
+					t.Fatalf("%+v: password_form beside the site's error message", r)
 				}
 			}
 		}
