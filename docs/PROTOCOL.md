@@ -2001,7 +2001,7 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    change it: a widget that passes by itself stays on a form that refused the password; and never with `nq`), else (nothing asked) `cap` → `captcha`/`password_step` (v1.4, EF1b: the site waits
    for a person; never `done`), `lo` → `timeout`/`logged_out` (EF6, bench F20's class: the page offers a log-in and
    shows no session; never `done`), `es` → `timeout`/`error_status` (EF8: an interim answer to the end, never
-   `done`), `done` when the last reading has `rs` or
+   `done`; on another origin too, before `done`/`left_origin`, SR-D I1), `done` when the last reading has `rs` or
    `mv`, and otherwise
    `timeout`, detail `watch` (the page never settled and never moved: the watch could not tell, and the tab is
    closed). **`done` only when a password went out**; a login-only round never ends `done`. At most two rounds, one

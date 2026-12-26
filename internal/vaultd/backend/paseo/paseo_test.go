@@ -676,6 +676,8 @@ func TestWatch(t *testing.T) {
 			false},
 		{"an error status to the end", nil, [][]paseotest.Reading{{r("mv", "es")}}, backend.Timeout, "error_status", -10,
 			1, false},
+		{"an error status on another origin", nil, [][]paseotest.Reading{{r("away", "es")}}, backend.Timeout,
+			"error_status", -10, 1, false},
 		{"a slow next page that finishes loading", nil,
 			[][]paseotest.Reading{append(times(6, r("loading", "mv")), r("mv"))}, backend.Done, "", 7, 1, true},
 		{"nothing asked, never settled: done at the end", nil,

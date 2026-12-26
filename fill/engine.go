@@ -979,6 +979,10 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 		}
 	}
 	switch {
+	case !r.O && r.Es && early:
+		return Result{}, false, false // EF8 (SR-D I1): an interim answer on another origin: never done
+	case !r.O && r.Es:
+		return result(Timeout, "error_status"), false, true
 	case !r.O:
 		return result(Done, "left_origin"), false, true
 	case r.Otp:

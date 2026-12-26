@@ -566,7 +566,7 @@ func TestSignupWatchOutcomes(t *testing.T) {
 					t.Fatalf("%+v (early %v): no_effect", r, early)
 				case res.Outcome == SignupUnclear && res.Detail == "form_stays" && r.Rz:
 					t.Fatalf("%+v: form_stays for a reset form", r)
-				case res.Outcome == SignedUp && r.Es && r.O && !r.Otp && !r.Pw && !r.Ac:
+				case res.Outcome == SignedUp && r.Es && !r.Otp && !r.Pw && !r.Ac:
 					// EF8 (F33): an HTTP error status after the send is never signed_up (a code step or the account
 					// page aside).
 					t.Fatalf("%+v (early %v): signed_up on an HTTP error status", r, early)
@@ -620,8 +620,9 @@ func TestLoginWatchHonest(t *testing.T) {
 					t.Fatalf("%+v (early %v): rejected with no request after the send", r, early)
 				case res.Outcome == Rejected && r.Cap && r.Ck && (r.Pw || r.Lg) && !r.Err && !r.Em && !early:
 					t.Fatalf("%+v: rejected beside a challenge that came up after the send", r)
-				case res.Outcome == Done && r.O && r.Es:
-					// EF8 (F33): an interim answer (a new document with an HTTP error status) is never done.
+				case res.Outcome == Done && r.Es:
+					// EF8 (F33, SR-D I1): an interim answer (a new document with an HTTP error status) is never done,
+					// on another origin either.
 					t.Fatalf("%+v (early %v): done on an HTTP error status", r, early)
 				case res.Detail == "password_form" && r.Em:
 					// SR-D L1: the site's error message says it refused the password: never password_form.

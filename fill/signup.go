@@ -245,6 +245,10 @@ func decideSignup(r reading, same int, early bool) (Result, bool) {
 		return result(SignupUnclear, d), true
 	}
 	switch {
+	case !r.O && r.Es && early:
+		return Result{}, false // EF8 (SR-D I1): an interim answer on another origin: never signed_up
+	case !r.O && r.Es:
+		return result(SignupUnclear, "error_status"), true
 	case !r.O:
 		return result(SignedUp, "left_origin"), true
 	case r.Err:

@@ -201,6 +201,8 @@ func TestSignupWatch(t *testing.T) {
 			backend.SignedUp, ""},
 		{"an error status to the end", []paseotest.Reading{r("mv", "es")}, paseotest.After{}, backend.SignupUnclear,
 			"error_status"},
+		{"an error status on another origin", []paseotest.Reading{r("away", "es")}, paseotest.After{},
+			backend.SignupUnclear, "error_status"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
