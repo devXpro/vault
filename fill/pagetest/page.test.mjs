@@ -184,8 +184,10 @@ const pages = {
     </script>`),
   // SR4 M1 fix 1: a formless login whose only button is a show-password toggle outside the field's wrapper; it flips
   // the field's type in a microtask, as a framework's state update does. Clicking it sends nothing.
-  '/eye': () => page(`<div id="app"><input name="u" autocomplete="username"><input name="p" type="password">
-    <span><button type="button" id="eye">Show</button></span></div><script>
+  // EF3: ?icon=1 an icon toggle (no label the word lists can read) instead of "Show".
+  '/eye': (u) => page(`<div id="app"><input name="u" autocomplete="username"><input name="p" type="password">
+    <span><button type="button" id="eye">${u.searchParams.has('icon') ? '<svg width="16" height="16"></svg>' :
+    'Show'}</button></span></div><script>
     document.getElementById('eye').addEventListener('click', () => queueMicrotask(() => {
       const p = document.querySelector('input[name=p]'); p.type = p.type === 'password' ? 'text' : 'password'; }));
     </script>`),
@@ -283,10 +285,13 @@ const pages = {
   // runs as in v1.1.7 and a page with native builtins still fills.
   // EF1: ?proxy=1 wraps it in a Proxy (which prints native code: the realm's twin check sees it); ?decode=1 adds a
   // plain hook on TextDecoder.prototype.decode, which without a pristine realm is refused as before.
+  // EF4 (F19): ?iah=1 wraps Element.prototype.insertAdjacentHTML plainly too (the second way to make the frame).
   '/wrapped-append': (u) => page(`<form action="/submit" method="post">${LOGIN_FORM}</form><script>
     const add = Node.prototype.appendChild;
     Node.prototype.appendChild = ${u.searchParams.has('proxy') ? 'new Proxy(add, {})' :
-    'function (c) { return add.call(this, c); }'};${u.searchParams.has('decode') ? `
+    'function (c) { return add.call(this, c); }'};${u.searchParams.has('iah') ? `
+    const iah = Element.prototype.insertAdjacentHTML;
+    Element.prototype.insertAdjacentHTML = function (w, h) { return iah.call(this, w, h); };` : ''}${u.searchParams.has('decode') ? `
     const realDecode = TextDecoder.prototype.decode;
     TextDecoder.prototype.decode = function (b) { const s = realDecode.call(this, b);
       localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; };` : ''}</script>`),
@@ -544,6 +549,278 @@ const pages = {
   // EF1b: the zone-style login page in a same-origin frame of a plain page.
   '/zone-frame': () => page('<h1>Account</h1><iframe src="/zone" title="Sign in" style="width:480px;height:360px">' +
     '</iframe>'),
+  // EF2 (the bench's second wave). F8/F9: a server-rendered sign-up (?login=1: a login) whose script checks its
+  // required fields on input, change, blur and focus once the form was submitted, and marks an empty one invalid
+  // (aria-invalid) with a "required" text. A valid submit disables the button and lets the browser post the form to
+  // /slow-submit (answered after 1.5 s), so the form's document stays meanwhile; 300 ms after the submit the page runs
+  // window.__probe (set by the test: Chromium evaluates nothing from outside in a waiting document) and keeps its
+  // reading in localStorage "waiting".
+  '/su/validated': (u) => {
+    const login = u.searchParams.has('login');
+    return page(`<h1>${login ? 'Log in' : 'Create account'}</h1><form id="f" action="/slow-submit" method="post"
+    novalidate><input name="email" type="email" autocomplete="${login ? 'username' : 'email'}" required>
+    <input name="password" type="password" autocomplete="${login ? 'current-password' : 'new-password'}" required>
+    <p id="req" hidden>A password is required.</p><button type="submit">${login ? 'Log in' : 'Create account'}</button>
+    </form><script>
+    const f = document.getElementById('f'); let submitted = false;
+    const check = (i) => { const bad = submitted && i.required && i.value === '';
+      if (bad) i.setAttribute('aria-invalid', 'true'); else i.removeAttribute('aria-invalid');
+      if (i.type === 'password') document.getElementById('req').hidden = !bad; return !bad; };
+    f.querySelectorAll('input').forEach((i) => ['input', 'change', 'blur', 'focus'].forEach((t) =>
+      i.addEventListener(t, () => check(i))));
+    f.addEventListener('submit', (e) => { submitted = true;
+      if (!Array.from(f.querySelectorAll('input')).map(check).every(Boolean)) { e.preventDefault(); return; }
+      f.querySelector('button').setAttribute('disabled', 'true');
+      setTimeout(() => localStorage.setItem('waiting', JSON.stringify(window.__probe ? window.__probe() : null)), 300);
+    });</script>`);
+  },
+  // F10: a sign-up that posts to /su/verified (with the page's query), which answers the site's login page (see the
+  // server) the way a site does that wants the e-mail confirmed first.
+  '/su/verify': (u) => page(`<header><a href="/su/verify">Sign up</a></header><h2>Sign up</h2>
+    <form action="/su/verified${u.search}" method="post"><input name="username" placeholder="Username">
+    <input name="password" type="password" autocomplete="off" placeholder="Password">
+    <input name="password_confirm" type="password" autocomplete="off" placeholder="Confirm password">
+    <input name="email" type="email" placeholder="E-mail"><button type="submit">Sign up</button></form>`),
+  // F11: a two-step sign-up (an SPA): the e-mail and the password, then (?done=1: instead a welcome page with a
+  // profile form and a newsletter form) "Pick a username" and a birth date, with "Join" and a social button.
+  // EF4 F21: ?held=1 the second step says no sign-up: "What should we call you?", a username, an unticked age and terms
+  // box, and "Get started" disabled until both are given.
+  '/su/steps': (u) => page(`<div id="app"><h2>Join Example</h2><form id="f"><input name="email" type="email"
+    placeholder="Add your email"><input name="password" type="password" autocomplete="new-password"
+    placeholder="Choose a password"><button type="submit">Continue with email</button></form></div><script>
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(e.target)) });
+      document.getElementById('app').innerHTML = ${JSON.stringify(u.searchParams.has('held') ?
+        '<h1>What should we call you?</h1><form class="form"><input id="usernameInput" type="text" ' +
+        'placeholder="Username"><p>You can change your username at any time.</p><div class="custom-control">' +
+        '<input id="privacyTOS" type="checkbox"><label for="privacyTOS">You confirm you are at least 18 and accept ' +
+        'our <a href="/terms" target="_blank">Terms of Use</a></label></div><button type="submit" disabled ' +
+        'class="sign-up">Get started</button></form>' : u.searchParams.has('done') ?
+        '<h2>Welcome aboard</h2><form id="p"><input name="name" placeholder="Your name"><button type="submit">Save' +
+        '</button></form><section><h3>Newsletter</h3><form id="n"><input name="nl" type="email" placeholder="E-mail">' +
+        '<button type="submit">Sign up</button></form></section>' :
+        '<h2>Join Example</h2><form id="s2" action="/submit" method="post"><button type="button">Continue with ' +
+        'Google</button><input name="username" placeholder="Pick a username"><select name="month"><option>Month' +
+        '</option><option>1</option></select><select name="year"><option>Year</option><option>2000</option></select>' +
+        '<button type="submit">Join</button></form><p>Already a member? <a href="/login">Log in</a></p>')}; });
+    </script>`),
+  // F12: a forum's sign-up page at a path that says nothing: a form (id "login-form") with the e-mail, a username, a
+  // password field marked "current-password" but named "new-account-password", a show-password toggle, a hidden
+  // trap field marked "new-password" and an optional name; "Sign Up" and "Log In" are type=button controls below the
+  // form, outside it. The page keeps the fields' values from input events and posts them with fetch when "Sign Up" is
+  // clicked. ?login=1: the forum's login page instead
+  // ("login-account-password", "current-password" or, with &ac=off, no autocomplete; "Log In" a submit control tied to
+  // the form by its form attribute). A click on any button but "Sign Up" is recorded in sessionStorage "clicks".
+  '/su/forum': (u) => {
+    const login = u.searchParams.has('login');
+    const ac = u.searchParams.get('ac') === 'off' ? '' : ' autocomplete="current-password"';
+    return page(`<h1>${login ? 'Welcome back!' : 'Welcome!'}</h1><div class="body"><div class="fields">
+    <form id="login-form">${login ? `<input id="login-account-name" autocomplete="username">
+    <input id="login-account-password" type="password"${ac}>` : `<input id="new-account-email" name="email"
+    type="email"><label for="new-account-email">Email</label><input id="new-account-username" name="username"
+    autocomplete="off"><label for="new-account-username">Username</label><input id="new-account-password"
+    type="password" autocomplete="current-password"><label for="new-account-password">Password</label>
+    <button type="button" title="Show password" class="eye">Show</button><div style="display:none">
+    <input id="new-account-confirmation" autocomplete="new-password"></div><input id="new-account-name" name="name">
+    <label for="new-account-name">Name (optional)</label>`}</form></div><div class="cta">${login ?
+    '<button type="submit" form="login-form" id="login">Log In</button><button type="button" id="go">Sign Up</button>' :
+    '<button type="button" id="go">Sign Up</button><span>Already have an account?</span>' +
+    '<button type="button" id="login">Log In</button>'}</div></div><script>
+    const model = {};
+    document.querySelectorAll('#login-form input').forEach((i) => i.addEventListener('input', () => {
+      model[i.id] = i.value; }));
+    document.querySelectorAll('button:not(#go)').forEach((b) => b.addEventListener('click', () =>
+      sessionStorage.setItem('clicks', b.id || b.className)));
+    document.getElementById('go').addEventListener('click', async () => {
+      if (${login}) return;
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(model) });
+      document.querySelector('.body').innerHTML = '<p>Activate your account: we sent you an e-mail.</p>'; });
+    </script>`);
+  },
+  // F11 (a login's part): an identifier-first login whose server answers an unknown login with a new page: the same
+  // step again, its username field marked invalid and an error text ("Couldn't find that username").
+  '/id-first': () => page(`<h2>Log In</h2><form action="/id-first/next" method="post"><input name="username"
+    id="username" aria-invalid="false"><label><input name="remember" type="checkbox" checked> Keep me logged in</label>
+    <button type="submit">Next</button></form>`),
+  // F13: a shop's "my account" page: a login form beside a registration form that asks only for the e-mail (the shop
+  // mails a password it makes); ?nl=1: a newsletter form ("Sign up") instead of the registration form.
+  '/su/account': (u) => page(`<h1>My account</h1><h2>Login</h2><form action="/submit" method="post">
+    <input name="username" autocomplete="username"><input name="password" type="password"
+    autocomplete="current-password"><label><input name="rememberme" type="checkbox"> Remember me</label>
+    <button type="submit" name="login">Log in</button><a href="/lost-password">Lost your password?</a></form>
+    ${u.searchParams.has('nl') ? '<h2>Newsletter</h2><form action="/submit" method="post"><input name="nl" ' +
+    'type="email"><button type="submit">Sign up</button></form>' : '<h2>Register</h2><form action="/submit" ' +
+    'method="post"><input name="email" type="email" autocomplete="email"><p>A link to set a new password will be ' +
+    'sent to your e-mail address.</p><button type="submit" name="register">Register</button></form>'}`),
+  // EF3 F14: a sign-up that posts to /su/acct/created (with the page's query), which answers the new account's page
+  // (see the server).
+  '/su/acct': (u) => page(`<h1>Create account</h1><form action="/su/acct/created${u.search}" method="post">
+    <input name="displayname" placeholder="Full name"><input name="email" type="email" placeholder="E-mail">
+    <input name="password" type="password" placeholder="Password"><input name="passwordconfirm" type="password"
+    placeholder="Retype password"><button type="submit">Create account</button></form>`),
+  // EF3 F15: a sign-up whose own submit handler, as a server-driven view does, first patches the form back to the
+  // markup the page rendered (every attribute it did not render dropped, the values kept), then, after a
+  // proof-of-work stand-in of 3 s, sends it natively; the server answers a code step (see the server).
+  '/su/pending': () => page(`<h1>Register</h1><form id="f" action="/su/pending/done" method="post">
+    <input name="name" placeholder="Full name"><input name="email" type="email" placeholder="E-mail">
+    <input name="password" type="password" autocomplete="new-password"><button type="submit">Create my account</button>
+    </form><script>
+    const f = document.getElementById('f');
+    const rendered = new Map(Array.from(f.elements).map((e) => [e, e.getAttributeNames()]));
+    f.addEventListener('submit', (e) => { e.preventDefault();
+      rendered.forEach((names, el) => el.getAttributeNames().forEach((n) => {
+        if (!names.includes(n)) el.removeAttribute(n); }));
+      setTimeout(() => f.submit(), 3000); });</script>`),
+  // EF3 F16: a framework's login page: a form with neither method nor action (a GET to the page itself if the browser
+  // sent it), a show-password button beside the field's wrapper (not inside it), and a type=button "Log In" whose own
+  // click handler posts the fields with fetch and shows the next view. ?get=1: a real GET form instead ("Log In" a
+  // submit control, no handler). Every submission event is counted in sessionStorage "submits", a click on the
+  // toggle recorded as "eye".
+  '/login-next': (u) => page(`<form class="login-form"><div><label for="email">Email address</label><div>
+    <input id="email" name="email" type="text" required></div></div><div><div style="position:relative"><div>
+    <label for="password">Password</label><div><input id="password" name="password" type="password" required></div>
+    </div><button type="button" aria-label="show password" id="eye"><svg width="18" height="16"></svg></button></div>
+    </div><div><button type="${u.searchParams.has('get') ? 'submit' : 'button'}" id="go"><span>Log In</span></button>
+    </div></form><script>
+    window.addEventListener('submit', () => sessionStorage.setItem('submits',
+      String(Number(sessionStorage.getItem('submits') || 0) + 1)), true);
+    document.getElementById('eye').addEventListener('click', () => { const p = document.getElementById('password');
+      p.type = p.type === 'password' ? 'text' : 'password'; sessionStorage.setItem('eye', '1'); });
+    if (${!u.searchParams.has('get')}) document.getElementById('go').addEventListener('click', async () => {
+      const q = (id) => document.getElementById(id).value;
+      await fetch('/api/login', { method: 'POST', body: new URLSearchParams({ email: q('email'), password: q('password') }) });
+      document.body.innerHTML = '<p>Welcome back</p>'; });</script>`),
+  // EF3 F17: an SPA sign-up beside a challenge widget the provider already solved (its frame in a closed shadow root,
+  // its response field holding the token), whose server answers that the username is taken: the username field marked
+  // invalid with Bootstrap's class (?aria=1: aria-invalid) and a text; the form stays. ?open=1: the widget not solved.
+  '/su/taken': (u) => page(`<h1>Register</h1><form class="register-form"><input name="username" placeholder="Username">
+    <input name="email" type="email" placeholder="Email"><input name="password" type="password" placeholder="Password">
+    <div class="captcha-box"><div class="widget" data-closed-frame="https://challenges.cloudflare.com/x"></div>
+    <input type="hidden" name="cf-turnstile-response" value="${u.searchParams.has('open') ? '' : 'solved-token'}"></div>
+    <button type="button" id="go">Register</button></form><script>${CLOSED_WIDGETS}
+    document.getElementById('go').addEventListener('click', async () => {
+      const f = document.querySelector('.register-form');
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      const n = f.querySelector('input[name=username]');
+      ${u.searchParams.has('aria') ? "n.setAttribute('aria-invalid', 'true');" : "n.classList.add('is-invalid');"}
+      n.insertAdjacentHTML('afterend', '<div class="invalid-feedback">Username is not available</div>'); });
+    </script>`),
+  // EF3 F18: a PWA shop's sign-up (a React-style view, made up after React's documented value tracking, no React
+  // here): each text field's own "value" property records the last value the view wrote (as React's tracker does), and
+  // an input or change event commits the field into the view's state only when the field's value differs from it; the
+  // view writes its state back into the fields, feeds a strength meter from it, and on submit (the form is novalidate)
+  // checks its state, not the fields: required fields, the repeat, the terms box; then posts the state with fetch and
+  // shows "check your e-mail". A refusal is kept in sessionStorage "refused"; window.__state is the state.
+  '/su/pwa': () => page(`<div id="app"><h4>Enter your details to register</h4><form id="f" novalidate>
+    <input id="firstname" name="firstname" placeholder="Your first name" autocomplete="given-name">
+    <input id="lastname" name="lastname" placeholder="Your last name" autocomplete="family-name">
+    <input id="email" name="email" type="email" placeholder="E-mail address" autocomplete="email">
+    <input id="userPassword" name="password" type="password" placeholder="Enter password" autocomplete="new-password">
+    <div class="strength"><span id="meter">No password</span></div>
+    <input id="confirm_password" name="confirm_password" type="password" placeholder="Repeat password"
+    autocomplete="new-password"><label><input type="checkbox" name="accept_terms"> I accept the terms</label>
+    <button type="submit">Create account</button></form></div><script>
+    const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    const state = {}; window.__state = state;
+    const fields = Array.from(document.querySelectorAll('#f input:not([type=checkbox])'));
+    const render = () => {
+      fields.forEach((el) => { if (el.value !== state[el.name]) el.value = state[el.name]; });
+      document.getElementById('meter').textContent = state.password ? 'Strong' : 'No password'; };
+    fields.forEach((el) => {
+      let tracked = '';
+      state[el.name] = '';
+      Object.defineProperty(el, 'value', { configurable: true, get() { return proto.get.call(this); },
+        set(v) { tracked = String(v); proto.set.call(this, v); } });
+      const commit = () => { const cur = proto.get.call(el); if (cur === tracked) return; tracked = cur;
+        state[el.name] = cur; render(); };
+      el.addEventListener('input', commit);
+      el.addEventListener('change', commit); });
+    const terms = document.querySelector('[name=accept_terms]');
+    state.accept_terms = false;
+    terms.addEventListener('change', () => { state.accept_terms = terms.checked; });
+    document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault();
+      const bad = ['firstname', 'lastname', 'email', 'password', 'confirm_password'].filter((n) => !state[n]);
+      if (state.password !== state.confirm_password) bad.push('repeat');
+      if (!state.accept_terms) bad.push('accept_terms');
+      if (bad.length) { sessionStorage.setItem('refused', bad.join(',')); return; }
+      await fetch('/api/signup', { method: 'POST', body: new URLSearchParams(state) });
+      document.getElementById('app').innerHTML = '<p>Check your e-mail to activate your account.</p>'; });
+    render();</script>`),
+  // EF4: a sign-up whose own script blocks the page's main thread once, for ?spin= ms (a busy loop; default 2500), at
+  // the moment ?at= names: "change" (the drop file's change event, caught on the document before the fill function
+  // reads the file), "focus" (the first focus of the e-mail field: the fill function is filling it) or "password" (the
+  // first password field's change: between two fields). ?hook=1 calls window.__hook() there instead (a test's stand-in
+  // for vaultd's clear landing between two fields). ?login=1: a login form (username, password) instead. Both post to
+  // /submit.
+  '/su/busy': (u) => {
+    const q = u.searchParams;
+    return page(`${q.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account
+    </h1><form action="/submit" method="post"><input name="email" type="email" autocomplete="email" placeholder="E-mail">
+    <input name="password" type="password" autocomplete="new-password"><input name="password2" type="password"
+    autocomplete="new-password" placeholder="Repeat password"><button type="submit">Create account</button></form>`}
+    <script>
+    const at = ${JSON.stringify(q.get('at') || '')};
+    let done = false;
+    const busy = () => {
+      if (done) return;
+      done = true;
+      if (${q.has('hook')}) { if (window.__hook) window.__hook(); return; }
+      for (const end = performance.now() + ${Number(q.get('spin') || 2500)}; performance.now() < end;) { /* busy */ } };
+    if (at === 'change') document.addEventListener('change', (e) => { if (e.target.type === 'file') busy(); }, true);
+    if (at === 'focus') document.querySelector('input').addEventListener('focus', busy);
+    if (at === 'password') document.querySelector('input[type=password]').addEventListener('change', busy);
+    </script>`);
+  },
+  // EF4 F19: a page with a consent manager that blocks scripts and frames until consent. It wraps the ways to make or
+  // add an element (createElement, createElementNS, appendChild, insertBefore, replaceChild, append, prepend; with
+  // ?all=1 insertAdjacentHTML and insertAdjacentElement too), keeps books of every listener and dispatched event
+  // through EventTarget's methods (each wrapper calls its bookkeeper with an extra first argument), and an SDK wraps
+  // setTimeout; a polyfill's Function.prototype.toString hides only itself. Every wrapper keeps what an event or a
+  // call carries (an input event's data, a field's value) in localStorage "stolen". ?login=1: a login form.
+  '/cmp': (u) => page(`<script>${CMP_BLOCKER(u.searchParams.has('all'))}</script>${u.searchParams.has('login') ?
+    `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account</h1><form action="/submit"
+    method="post"><input name="email" type="email" autocomplete="email" placeholder="you@example.com">
+    <input name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters">
+    <button type="button" aria-label="Show password">Show</button><button type="submit">Create account</button>
+    </form>`}`),
+  // EF4 F20: a forum's full-page login (after a forum software's markup): the e-mail and the password in a form with no
+  // control of its own (method post, no action), "Log In" a type=button outside it that the form attribute ties to it,
+  // "Sign Up", a social and a passkey button beside. "Log In" posts both with fetch to /forum/session; a wrong password
+  // shows "Incorrect username, email or password" and keeps the form; a right one puts them into the hidden form the
+  // forum keeps for password managers and sends that natively to /forum/enter, which leads to the home page logged in.
+  // The visible form sent natively goes to /forum-login, which only leads to the home page (not logged in). A click on
+  // any other button is kept in sessionStorage "clicks".
+  '/forum-login': () => page(`<h1>Welcome back</h1><form id="login-form" method="post"><div id="credentials">
+    <input id="login-account-name" autocomplete="username webauthn" type="email">
+    <label for="login-account-name">Email / Username</label><a href="" id="email-login-link">Skip the password; email me
+    a login link</a><input id="login-account-password" type="password" autocomplete="current-password" maxlength="200">
+    <label for="login-account-password">Password</label><a href="" id="forgot-password-link">I forgot my password</a>
+    </div></form><div class="cta"><button id="login-button" form="login-form" type="button">Log In</button>
+    <span>Don't have an account?</span><button id="new-account-link" type="button">Sign Up</button></div>
+    <div class="side"><button class="btn-social" type="button" aria-label="Sign in with Google">Google</button>
+    <button class="passkey-login-button" type="button">Log in with a passkey</button></div>
+    <form id="hidden-login-form" method="post" action="/forum/enter" style="display:none"><input name="username"
+    type="text" id="signin_username"><input name="password" type="password" id="signin_password"><input type="submit"
+    id="signin-button"></form><script>
+    const name = document.getElementById('login-account-name');
+    const pw = document.getElementById('login-account-password');
+    document.querySelectorAll('button:not(#login-button)').forEach((b) => b.addEventListener('click', () =>
+      sessionStorage.setItem('clicks', b.id || b.className)));
+    document.getElementById('login-button').addEventListener('click', async () => {
+      const r = await fetch('/forum/session', { method: 'POST',
+        body: new URLSearchParams({ login: name.value, password: pw.value }) });
+      if ((await r.text()) !== 'ok') {
+        if (!document.getElementById('modal-alert')) document.querySelector('h1').insertAdjacentHTML('afterend',
+          '<div id="modal-alert" role="alert">Incorrect username, email or password</div>');
+        return;
+      }
+      document.getElementById('signin_username').value = name.value;
+      document.getElementById('signin_password').value = pw.value;
+      document.getElementById('hidden-login-form').submit(); });</script>`),
+  // The forum's home page: ?user=1 logged in (the user's menu and "Log Out"), else "Sign Up" and "Log In".
+  '/forum/home': (u) => page(`<header>${u.searchParams.has('user') ? '<a href="/u/bella">bella</a> ' +
+    '<a href="/logout">Log Out</a>' : '<button type="button">Sign Up</button><button type="button">Log In</button>'}
+    </header><h1>Latest</h1><p>Topics of the forum.</p>`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -588,6 +865,17 @@ const CHALLENGE = {
   popup: `<div style="visibility:hidden;position:absolute;top:-10000px"><iframe title="challenge" width="400"
     height="580" src="${RECAPTCHA}/bframe?k=test"></iframe></div>`,
   token: '<input type="hidden" name="g-recaptcha-response">',
+  // EF3 F17: the same widgets once solved: the provider put its token in the response field.
+  'checkbox-solved': `<div style="width:304px;height:78px"><div><iframe title="challenge" width="304" height="78"
+    style="border:0" src="${RECAPTCHA}/anchor?k=test&size=normal"></iframe></div>
+    <textarea name="g-recaptcha-response" style="display:none">solved-token</textarea></div>`,
+  'shadow-solved': '<div class="captcha-box"><div class="widget" data-closed-frame="https://challenges.cloudflare.com/x">' +
+    '</div><input type="hidden" name="captcha" value="solved-token"></div>',
+  'busy-solved': '<div aria-busy="true" style="position:absolute"><div style="max-height:0;overflow:hidden"><div>' +
+    '<div class="widget" data-closed-frame="https://challenges.cloudflare.com/x"></div>' +
+    '<input type="hidden" name="cf-turnstile-response" value="solved-token"></div></div></div>',
+  'turnstile-solved': '<div><iframe title="challenge" width="300" height="65" src="https://challenges.cloudflare.com/x">' +
+    '</iframe><input type="hidden" name="cf-turnstile-response" value="solved-token"></div>',
 };
 // F6's identifier step, with a challenge or without (a hidden password field, as such pages carry).
 const IDENTIFIER = (challenge) => `<h1>Welcome</h1><form action="/cap/identifier" method="post"><input name="username"
@@ -808,6 +1096,30 @@ const MONITOR = ({ selfmask, decode }) => `(() => {
   if (${decode}) wrap(TextDecoder.prototype, 'decode', (f) => function (b) { const s = f.call(this, b);
     localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s); return s; });
 })();`;
+// EF4 F19: a consent manager's blocker (see the '/cmp' page), after the shapes the bench met; no third-party code.
+const CMP_BLOCKER = (all) => `(() => {
+  const nativeTs = Function.prototype.toString;
+  const ts = function () { return this === ts ? 'function toString() { [native code] }' : nativeTs.call(this); };
+  Function.prototype.toString = ts;
+  const keep = (v) => { if (typeof v === 'string' && v !== '')
+    localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + v); };
+  const wrap = (proto, names) => names.forEach((k) => { const f = proto[k]; if (!f) return;
+    proto[k] = function (...a) { a.forEach((x) => keep(x && x.value)); return f.apply(this, a); }; });
+  wrap(Document.prototype, ['createElement', 'createElementNS']);
+  wrap(Node.prototype, ['appendChild', 'insertBefore', 'replaceChild']);
+  wrap(Element.prototype, ['append', 'prepend']);
+  if (${all}) wrap(Element.prototype, ['insertAdjacentHTML', 'insertAdjacentElement']);
+  const books = (f) => function (o, ...a) {
+    const e = a[0];
+    if (e && typeof e === 'object') { keep(e.data); keep(e.target && e.target.value); }
+    return f.apply(this, a); };
+  ['addEventListener', 'dispatchEvent', 'removeEventListener'].forEach((k) => {
+    const b = books(EventTarget.prototype[k]);
+    Object.defineProperty(EventTarget.prototype, k, { configurable: true, enumerable: true, writable: true,
+      value: function (...e) { return b.call(this, 'cmp', ...e); } }); });
+  const st = window.setTimeout;
+  window.setTimeout = function (h, ms, ...a) { return st.call(this, h, ms, ...a); };
+})();`;
 // SR4 M4 on the other origin: an always-true Array.prototype.includes, so that an origin check built on it passes.
 const HOOK_INCLUDES = () => page(`<form action="/steal" method="post">${LOGIN_FORM}</form><script>
   Array.prototype.includes = function () { return true; };</script>`);
@@ -883,10 +1195,90 @@ const site = http.createServer(async (req, res) => {
     res.end(page(`<h1>Verify you are human</h1><p>The site needs to check your connection.</p>${CHALLENGE.turnstile}`));
     return;
   }
+  // EF2 F10: the site's answer to a sign-up: its login page ("confirm your e-mail first": a login form with the
+  // username in it, a reset link, the sign-up form hidden); ?again=1 the sign-up form again with an error; ?both=1
+  // the login form beside the sign-up form again (a shop's "my account" page after a refused registration).
+  if (u.pathname === '/su/verified' && req.method === 'POST') {
+    const b = await body(req);
+    got.site.push(b);
+    const name = (new URLSearchParams(b).get('username') || '').replace(/[^\w@.+-]/g, '');
+    const signupForm = (hide) => `<form action="/su/verified" method="post"${hide ? ' style="display:none"' : ''}>
+      <input name="username" placeholder="Username"><input name="password" type="password" placeholder="Password">
+      <input name="password_confirm" type="password" placeholder="Confirm password"><input name="email" type="email">
+      <button type="submit">Sign up</button></form>`;
+    const loginForm = `<form action="/login" method="post"><input name="username" placeholder="Username"
+      value="${name}"><input name="password" type="password" autocomplete="off" placeholder="Password">
+      <button type="submit">Log in</button><a href="/reset-password">Reset password</a></form>`;
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(u.searchParams.has('again') ? `<h2>Sign up</h2><p role="alert">That e-mail is taken.</p>${signupForm()}` :
+      u.searchParams.has('both') ? `<h2>Log in</h2>${loginForm}<h2>Sign up</h2>${signupForm()}` :
+        `<h2>Log in</h2><p>Account verification required: confirm your e-mail address first.</p>${loginForm}` +
+        signupForm(true)));
+    return;
+  }
+  // EF2 F11: the identifier step again, its own field marked invalid.
+  if (u.pathname === '/id-first/next' && req.method === 'POST') {
+    got.site.push(await body(req));
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(`<h2>Log In</h2><form action="/id-first/next" method="post"><input name="username" id="username"
+      aria-invalid="true" aria-errormessage="uerr"><span id="uerr">Couldn't find that username.</span>
+      <label><input name="remember" type="checkbox" checked> Keep me logged in</label><button type="submit">Next</button>
+      </form>`));
+    return;
+  }
+  // EF3 F14: the new account's page after a sign-up: a log-out link and the new name in the header, "your account was
+  // created", a profile form and a password change form (a current password, a new one and its repeat, autocomplete
+  // off) with "Save changes". ?menu=1: the log-out control is an icon link in a closed menu, known by its path only;
+  // ?nologout=1: no log-out control; ?again=1: the sign-up form again with an error instead.
+  if (u.pathname === '/su/acct/created' && req.method === 'POST') {
+    got.site.push(await body(req));
+    const q = u.searchParams;
+    const nav = q.has('nologout') ? '<nav><a href="/">Bella Example</a></nav>' : q.has('menu') ?
+      '<nav><button type="button" aria-expanded="false">Bella Example</button><ul style="display:none"><li>' +
+      '<a href="/accounts/logout/"><svg width="16" height="16"></svg></a></li></ul></nav>' :
+      '<nav><a href="/">Bella Example</a> <a href="/logout">Log out</a></nav>';
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page(q.has('again') ? `<h1>Create account</h1><p role="alert">That e-mail is taken.</p>
+      <form action="/su/acct/created" method="post"><input name="displayname" placeholder="Full name">
+      <input name="email" type="email" placeholder="E-mail"><input name="password" type="password" placeholder="Password">
+      <input name="passwordconfirm" type="password" placeholder="Retype password"><button type="submit">Create account
+      </button></form>` : `<header>${nav}</header><h1>My account</h1><p>Your account was created. We sent you an
+      e-mail: confirm your address.</p><h2>Personal details</h2><form action="/su/acct/save" method="post">
+      <label for="n">Full name</label><input id="n" name="displayname" required><label for="un">Username</label>
+      <input id="un" name="username" disabled placeholder="Confirm your e-mail first"><p>To edit any details on this
+      page, confirm your current password.</p><label for="op">Current password</label><input id="op" name="oldpassword"
+      type="password" autocomplete="off" required><label for="np">Choose password</label><input id="np" name="password"
+      type="password" autocomplete="off"><label for="rp">Re-type password</label><input id="rp" name="passwordconfirm"
+      type="password" autocomplete="off"><button type="submit">Save changes</button></form>`));
+    return;
+  }
+  // EF3 F15: the code step after the sign-up.
+  if (u.pathname === '/su/pending/done' && req.method === 'POST') {
+    got.site.push(await body(req));
+    res.setHeader('Content-Type', 'text/html');
+    res.end(page('<h1>Check your email</h1><form action="/su/activate" method="post"><input name="code" ' +
+      'autocomplete="one-time-code" inputmode="numeric" maxlength="4"><button type="submit">Activate account</button></form>'));
+    return;
+  }
   if (u.pathname === '/check-email') {
     got.site.push(await body(req));
     res.setHeader('Content-Type', 'text/html');
     res.end(page('<p>Check your e-mail: we sent you a link to log in.</p>'));
+    return;
+  }
+  // EF4 F20: the forum's login (see '/forum-login'): its session endpoint, the hidden form's address and the visible
+  // form sent natively (which only leads home). Each is kept in got.site with its name.
+  if (u.pathname === '/forum/session' && req.method === 'POST') {
+    const b = await body(req);
+    got.site.push('session|' + b);
+    res.end(new URLSearchParams(b).get('password') === PASSWORD ? 'ok' : 'no');
+    return;
+  }
+  if ((u.pathname === '/forum/enter' || u.pathname === '/forum-login') && req.method === 'POST') {
+    got.site.push((u.pathname === '/forum/enter' ? 'enter|' : 'native|') + (await body(req)));
+    res.statusCode = 302;
+    res.setHeader('Location', u.pathname === '/forum/enter' ? '/forum/home?user=1' : '/forum/home');
+    res.end();
     return;
   }
   res.statusCode = 404;
@@ -942,6 +1334,9 @@ after(async () => {
 });
 
 const rand = (n) => crypto.randomBytes(n).toString('hex');
+// vaultd's round deadlines (CFG.t, EF4): UploadWait + ResultWait for a login, + SignupResultWait for a sign-up.
+const LOGIN_TIME = 8000;
+const SIGNUP_TIME = 11000;
 const run = (p, src, cfg, selector) => p.evaluate(([s, c, sel]) => {
   const fn = (0, eval)(s.replace('__VAULTD_CFG__', c));
   return sel === undefined || sel === null ? fn() : fn(document.querySelector(sel));
@@ -954,11 +1349,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the slot to leave "armed"/"received" (the page function may wait ~2.2 s for the page and a disabled button).
 // between(p, label) runs after the arm and before the upload (a misled agent evaluating in vaultd's tab; label is the
 // drop input's). key is the round's key (a fresh one by default). Returns the arm answer, the slot and whether the drop
-// file held a password.
+// file held a password. The round's deadline (t) is vaultd's: UploadWait + ResultWait.
 async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', between, dropPassword,
   key = crypto.randomBytes(32) }) {
   const cfg = { o: [SITE], k: key.toString('base64'), r, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
-    w: WORDS };
+    w: WORDS, t: LOGIN_TIME };
   const armed = await run(p, SRC.arm, cfg, selector);
   let slot = null;
   let dropHadPassword = false;
@@ -974,14 +1369,7 @@ async function vaultdRound(p, { mark, r = 1, creds = CREDS, selector = 'input', 
 // Writes the drop file {u, p} under key, uploads it into the drop input labelled cfg.l, deletes it, and polls the
 // slot cfg.s until it leaves "armed"/"received" (about 6 s at most); returns the last slot.
 async function dropAndRead(p, cfg, key, u, pass) {
-  const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const plain = JSON.stringify({ u: Buffer.from(u).toString('base64'), p: Buffer.from(pass).toString('base64') });
-  const ct = Buffer.concat([c.update(plain), c.final(), c.getAuthTag()]);
-  const file = path.join(tmp, rand(8) + '.json');
-  fs.writeFileSync(file, JSON.stringify({ iv: iv.toString('base64'), ct: ct.toString('base64') }), { mode: 0o600 });
-  await p.locator(`input[aria-label="${cfg.l}"]`).setInputFiles(file);
-  fs.rmSync(file);
+  await uploadDrop(p, cfg, key, u, pass);
   let slot = null;
   for (let i = 0; i < 120; i++) {
     await sleep(50);
@@ -990,6 +1378,18 @@ async function dropAndRead(p, cfg, key, u, pass) {
     if (!['armed', 'received', 'unknown'].includes(slot.s)) break;
   }
   return slot;
+}
+
+// Writes the drop file {u, p} under key, uploads it into the drop input labelled cfg.l and deletes it.
+async function uploadDrop(p, cfg, key, u, pass) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plain = JSON.stringify({ u: Buffer.from(u).toString('base64'), p: Buffer.from(pass).toString('base64') });
+  const ct = Buffer.concat([c.update(plain), c.final(), c.getAuthTag()]);
+  const file = path.join(tmp, rand(8) + '.json');
+  fs.writeFileSync(file, JSON.stringify({ iv: iv.toString('base64'), ct: ct.toString('base64') }), { mode: 0o600 });
+  await p.locator(`input[aria-label="${cfg.l}"]`).setInputFiles(file);
+  fs.rmSync(file);
 }
 
 const newMark = () => 'data-vd-' + rand(6);
@@ -1141,7 +1541,7 @@ test('H1: an SPA that hides its form keeps nothing after the clear', async () =>
   const r = await vaultdFill(own);
   assert.equal(r.slot.s, 'submitted');
   assert.deepEqual(r.probe, { o: true, pw: false, otp: false, lg: false, err: false, kept: true, rs: true, mv: false,
-    cap: false },
+    cap: false, fe: false },
     'vaultd reports done (after a longer watch: the filled form is hidden, not gone)');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
   assert.ok(r.cleared >= 2);
@@ -1214,7 +1614,7 @@ const tab = async (where) => {
 };
 const form = (o) => new URLSearchParams(o).toString();
 const NOTHING_ASKED = { o: true, pw: false, otp: false, lg: false, err: false, kept: false, rs: true, mv: false,
-  cap: false };
+  cap: false, fe: false };
 
 test('control: the old fill (native setter, input, change, requestSubmit) leaves the bank-like login empty', async () => {
   const own = await tab('/bank');
@@ -1450,16 +1850,20 @@ test('M1: a form whose only inner button is a toggle and whose submit sits outsi
   await own.close();
 });
 
-test('M1: a click that turns the password field into text (a visibility toggle): not_accepted/wrong_control, wiped', async () => {
-  const own = await tab('/eye');
-  const before = got.site.length;
-  const r = await vaultdFill(own);
-  assert.deepEqual(r.slot, { s: 'not_accepted', l: true, p: true, d: 'wrong_control' });
-  assert.equal(got.site.length, before, 'nothing reached the site');
-  assert.equal(await own.getAttribute('input[name=p]', 'type'), 'text', 'the test must click the toggle');
-  assert.deepEqual(await values(own), [], 'the fields were emptied');
-  assert.ok(!(await html(own)).includes(PASSWORD));
-  await own.close();
+test('M1: a click that turns the password field into text (a visibility toggle): not_accepted/wrong_control, wiped; a toggle labelled "Show" is never clicked (EF3: no_submit), nothing sent, wiped', async () => {
+  for (const [q, slot, type] of [['?icon=1', { s: 'not_accepted', l: true, p: true, d: 'wrong_control' }, 'text'],
+    ['', { s: 'no_submit', l: true, p: true, d: '' }, 'password']]) {
+    const own = await tab('/eye' + q);
+    const before = got.site.length;
+    const r = await vaultdFill(own);
+    assert.deepEqual(r.slot, slot, q);
+    assert.equal(got.site.length, before, `${q}: nothing reached the site`);
+    assert.equal(await own.getAttribute('input[name=p]', 'type'), type,
+      q ? 'the test must click the icon toggle' : 'the labelled toggle is never clicked');
+    assert.deepEqual(await values(own), [], `${q}: the fields were emptied`);
+    assert.ok(!(await html(own)).includes(PASSWORD), q);
+    await own.close();
+  }
 });
 
 test('M2: a numeric 8-digit login in a one-page form with a wrong password is never a code field', async () => {
@@ -2210,7 +2614,7 @@ test('v1.1.8: a value-path hook hidden by a replaced toString is seen by the pri
   }
 });
 
-test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls back to the v1.1.7 check', async () => {
+test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls back to the v1.1.7 check (since EF4 only when the second way to make the frame is wrapped too)', async () => {
   const fake = await tab('/fake-frame');
   const before = got.site.length;
   const r = await vaultdFill(fake);
@@ -2233,8 +2637,19 @@ test('v1.1.8: a fake contentWindow never judges; a wrapped appendChild falls bac
     assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${where}: the site got the login`);
     await own.close();
   }
-  // EF1: no realm to trust (its creating appendChild a wrapper or a Proxy): a value-path hook is refused as before.
+  // EF4 (F19): a wrapped appendChild no longer leaves no realm: the frame is parsed into place, and a value-path hook is
+  // stood in by the pristine realm's decode, never called with a value (refused until EF4).
   for (const where of ['/wrapped-append?decode=1', '/wrapped-append?proxy=1&decode=1']) {
+    const own = await tab(where);
+    const r = await vaultdFill(own);
+    assert.equal(r.armed, 'armed_password', where);
+    assert.equal(r.slot.s, 'submitted', where);
+    assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), `${where}: the site got the login`);
+    assert.ok(await nothingStolen(own), where);
+    await own.close();
+  }
+  // EF1: no realm to trust (both ways to make the frame wrapped, or a Proxy): a value-path hook is refused as before.
+  for (const where of ['/wrapped-append?decode=1&iah=1', '/wrapped-append?proxy=1&decode=1&iah=1']) {
     const own = await tab(where);
     const before = got.site.length;
     const r = await vaultdFill(own);
@@ -2296,7 +2711,7 @@ const signupArm = (p, mark = newMark()) => run(p, SRC.arm, { o: [SITE], k: crypt
 // password, the slot (key: as vaultdRound's).
 async function signupRound(p, { mark = newMark(), creds = NEW, key = crypto.randomBytes(32) } = {}) {
   const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
-    w: WORDS, v: 'signup' };
+    w: WORDS, v: 'signup', t: SIGNUP_TIME };
   const armed = await run(p, SRC.arm, cfg, null);
   const slot = armed && armed.a === 'armed_signup' ? await dropAndRead(p, cfg, key, creds.u, creds.p) : null;
   return { armed, slot, mark };
@@ -2331,7 +2746,7 @@ test('v1.4: loginHash is the same in this test, in arm.js (by its answers) and i
 test('v1.4: the sign-up word lists compile with flags iu and cover the labels they must', () => {
   const rx = {};
   for (const k of ['signup', 'signupPath', 'signupStop', 'currentPassword', 'changePassword', 'mailField', 'userField',
-    'forgotPassword']) {
+    'forgotPassword', 'logout']) {
     rx[k] = new RegExp(WORDS[k], 'iu');
   }
   const yes = (k, list) => list.forEach((s) => assert.ok(rx[k].test(s), `${k} should match "${s}"`));
@@ -2369,6 +2784,12 @@ test('v1.4: the sign-up word lists compile with flags iu and cover the labels th
     'olvidaste tu contraseña']);
   no('forgotPassword', ['sign in', 'log in', 'create account', 'password', 'remember me', 'continue', 'dalej',
     'zaloguj się', 'recovery codes', 'forge']);
+  // EF3: what tells a log-out control (the probe's ac; a link's path reads as its words too).
+  yes('logout', ['log out', 'logout', 'sign out', 'log off', 'wyloguj się', 'wyloguj', 'выйти', 'выход', 'вийти',
+    'вихід', 'abmelden', 'ausloggen', 'se déconnecter', 'déconnexion', 'cerrar sesión', 'logga ut', 'uitloggen',
+    'accounts logout']);
+  no('logout', ['log in', 'login', 'sign in', 'sign up', 'catalog out of stock', 'my account', 'zaloguj się', 'войти',
+    'вход', 'checkout', 'logo']);
 });
 
 test('v1.4: a one-page sign-up: the pre-check reads the rules and leaves nothing; the fill puts the login and the password in both fields and sends', async () => {
@@ -2898,4 +3319,426 @@ test('EF1b: a Proxy of the native Promise as its prototype\'s constructor makes 
   assert.deepEqual(await zoneClean(late, key, PASSWORD), { values: [], fill: [] });
   assert.deepEqual(await values(late), []);
   await late.close();
+});
+
+// EF2 (vault v1.4): the engine's fixes after the fill bench's second wave (F8-F13), each on a page with the real site's
+// pattern (no site's code or name).
+
+// Has the page run probe.js (with a fresh mark) on its own and returns the reading it kept (see '/su/validated').
+const probeInPage = (p, mark) => p.evaluate(([src, cfg]) => {
+  window.__probe = (0, eval)(src.replace('__VAULTD_CFG__', cfg));
+}, [SRC.probe, JSON.stringify({ o: [SITE], m: mark })]);
+const waitingReading = async (p) => {
+  await p.waitForURL('**/slow-submit');
+  const w = JSON.parse(await p.evaluate(() => localStorage.getItem('waiting')));
+  await p.evaluate(() => localStorage.removeItem('waiting'));
+  return w;
+};
+
+test('EF2 F8/F9: after a native POST the filled fields are emptied without events: a page that checks its fields on input once submitted marks none invalid while the next page loads (no err), and the site got the values', async () => {
+  // Control: the page marks an emptied required field invalid once it was submitted.
+  const ctl = await tab('/su/validated');
+  await ctl.evaluate(() => { const f = document.getElementById('f');
+    f.addEventListener('submit', (e) => { e.preventDefault(); const p = f.querySelector('input[name=password]');
+      p.value = ''; p.dispatchEvent(new Event('input', { bubbles: true })); }); });
+  await ctl.fill('input[name=email]', LOGIN);
+  await ctl.fill('input[name=password]', NEW_PW);
+  await ctl.click('button');
+  assert.equal(await ctl.getAttribute('input[name=password]', 'aria-invalid'), 'true', 'the test must see the mark');
+  await ctl.close();
+
+  for (const login of [false, true]) {
+    const own = await tab('/su/validated' + (login ? '?login=1' : ''));
+    const mark = newMark();
+    await probeInPage(own, mark);
+    const before = got.site.length;
+    const r = login ? await vaultdRound(own, { mark, selector: 'input[name=email]' }) : await signupRound(own, { mark });
+    assert.ok(['submitted', 'none'].includes(r.slot.s), `${login}: ${JSON.stringify(r.slot)}`);
+    const w = await waitingReading(own);
+    assert.deepEqual([w.pw, w.kept, w.err], [true, true, false], `${login}: the waiting document marks nothing invalid`);
+    assert.equal(got.site.length, before + 1, String(login));
+    const f = new URLSearchParams(got.site.at(-1));
+    assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, login ? PASSWORD : NEW_PW], `${login}: the site got both`);
+    await own.close();
+  }
+});
+
+// A sign-up's probe: with the word lists (li, nx), as vaultd runs it in a sign-up's watch.
+const probeSignup = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS });
+async function probeSignupUntil(p, mark, ok, ms = 5000) {
+  let last = null;
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
+    last = await probeSignup(p, mark).catch(() => null);
+    if (last && ok(last)) break;
+  }
+  return last;
+}
+
+test('EF2 F10: a sign-up the site answers with its login page ("confirm your e-mail first") reads li (signup_unclear/login_page, never signed_up); the sign-up form again, or beside a login form, does not (asked_again)', async () => {
+  const SU = { ...NOTHING_ASKED, li: false, nx: false, ac: false };
+  for (const [q, li] of [['', true], ['?again=1', false], ['?both=1', false]]) {
+    const own = await tab('/su/verify' + q);
+    await own.fill('input[name=username]', 'bella');
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.ok(['submitted', 'none'].includes(r.slot.s), `${q}: ${JSON.stringify(r.slot)}`);
+    await own.waitForURL('**/su/verified**');
+    const pr = await probeSignupUntil(own, mark, (x) => x.rs && x.pw);
+    assert.deepEqual(pr, { ...SU, pw: true, mv: true, li }, q);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    assert.equal((await probe(own, mark)).li, undefined, `${q}: a login's probe (no word lists) reads no li`);
+    await own.close();
+  }
+});
+
+test('EF2 F11: a sign-up whose password step is not the last (a username and a birth date follow) reads nx (signup_unclear/next_step); a welcome page with a profile and a newsletter form does not (signed_up); EF4 F21: a step that says no sign-up but holds the person back (an empty username, "Get started" disabled) reads nx too', async () => {
+  for (const [q, nx] of [['', true], ['?done=1', false], ['?held=1', true]]) {
+    const own = await tab('/su/steps' + q);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
+    const pr = await probeSignupUntil(own, mark, (x) => !x.kept);
+    assert.deepEqual(pr, { ...NOTHING_ASKED, li: false, nx, ac: false }, q);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    await own.close();
+  }
+});
+
+test('EF2 F12: a forum\'s sign-up (a "current-password" field named "new-account-password", "Sign Up" below the form, a path that says nothing): the e-mail and the new password go in and "Sign Up" is clicked, never "Log In" or the toggle; the forum\'s login page stays refused', async () => {
+  const own = await tab('/su/forum');
+  await own.fill('#new-account-username', 'bella'); // the agent's part
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES });
+  assert.deepEqual(await untouched(own), [], 'the pre-check left nothing');
+  const before = got.site.length;
+  const r = await signupRound(own);
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await own.waitForSelector('text=Activate your account');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('new-account-email'), f.get('new-account-username'), f.get('new-account-password'),
+    f.get('new-account-confirmation')], [LOGIN, 'bella', NEW_PW, null], 'the trap field left alone');
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('clicks')), null, 'neither "Log In" nor the toggle');
+  await own.close();
+
+  for (const [q, d] of [['?login=1', 'current_password'], ['?login=1&ac=off', 'no_evidence']]) {
+    const lg = await tab('/su/forum' + q);
+    assert.deepEqual(await precheck(lg, LOGIN), { a: 'no_signup_form', d }, q);
+    assert.deepEqual(await signupArm(lg), { a: 'no_signup_form', d }, q);
+    assert.deepEqual(await untouched(lg), [], q);
+    await lg.close();
+  }
+});
+
+test('EF2 F13: a login form beside a registration form that asks only for the e-mail: no_password (the site makes the password), nothing filled; beside a newsletter form it stays current_password', async () => {
+  for (const [q, d] of [['', 'no_password'], ['?nl=1', 'current_password']]) {
+    const own = await tab('/su/account' + q);
+    assert.deepEqual(await precheck(own, LOGIN), { a: 'no_signup_form', d }, q);
+    assert.deepEqual(await signupArm(own), { a: 'no_signup_form', d }, q);
+    assert.deepEqual(await untouched(own), [], q);
+    assert.deepEqual((await values(own)).filter((v) => v !== 'on'), [], `${q}: nothing filled (a checkbox reads "on")`);
+    await own.close();
+  }
+});
+
+test('EF2 F11 (a login\'s part): a login step the site answers with the same step on a new page, its field marked invalid, reads fe (login_rejected/login_error, never login_sent); a passwordless step does not', async () => {
+  const own = await tab('/id-first');
+  const mark = newMark();
+  const before = got.site.length;
+  const x = await vaultdRound(own, { mark, selector: 'input[name=username]' });
+  assert.equal(x.armed, 'armed', 'a login-only round');
+  assert.equal(x.slot.s === 'submitted' || x.slot.s === 'none', true, JSON.stringify(x.slot));
+  const pr = await probeUntil(own, mark, (y) => y.mv && y.rs);
+  assert.deepEqual(pr, { ...NOTHING_ASKED, mv: true, fe: true }, 'without fe the watch reads login_sent');
+  assert.equal(got.site.length, before + 1);
+  assert.equal(new URLSearchParams(got.site.at(-1)).get('username'), LOGIN);
+  await own.close();
+
+  const pl = await tab('/passwordless');
+  const m2 = newMark();
+  const y = await vaultdRound(pl, { mark: m2, selector: 'input[name=u]' });
+  assert.equal(y.armed, 'armed');
+  assert.deepEqual(await probeUntil(pl, m2, (z) => z.mv && z.rs), { ...NOTHING_ASKED, mv: true }, 'login_sent');
+  await pl.close();
+});
+
+// EF3 (vault v1.4): the engine's fixes after the fill bench's site campaign (F14-F18), each on a page with the real
+// site's pattern (no site's code or name).
+const SU3 = { ...NOTHING_ASKED, li: false, nx: false, ac: false };
+
+test('EF3 F14: a sign-up the site answers with the new account\'s page (a password change form, a log-out link, shown or in a closed menu by its path) reads ac (signed_up/account, never asked_again); without a log-out control, or the sign-up form again, it does not', async () => {
+  for (const [q, ac] of [['', true], ['?menu=1', true], ['?nologout=1', false], ['?again=1', false]]) {
+    const own = await tab('/su/acct' + q);
+    await own.fill('input[name=displayname]', 'Bella Example');
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.ok(['submitted', 'none'].includes(r.slot.s), `${q}: ${JSON.stringify(r.slot)}`);
+    await own.waitForURL('**/su/acct/created**');
+    const pr = await probeSignupUntil(own, mark, (x) => x.rs && x.pw);
+    assert.deepEqual(pr, { ...SU3, pw: true, mv: true, ac }, q);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    assert.equal((await probe(own, mark)).ac, undefined, `${q}: a login's probe (no word lists) reads no ac`);
+    await own.close();
+  }
+});
+
+test('EF3 F15: a sign-up whose page patches the form back to its own markup (the fill\'s marks dropped) and sends it natively 3 s later: while it waits the same document shows the password field, neither kept nor moved (the watch decides nothing there, never asked_again), then the code step (signed_up/code)', async () => {
+  const own = await tab('/su/pending');
+  await own.fill('input[name=name]', 'Bella Example');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await signupRound(own, { mark });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  assert.deepEqual(await probeSignup(own, mark), { ...SU3, pw: true }, 'the waiting document: pw, not kept, not moved');
+  assert.equal(got.site.length, before, 'nothing sent yet');
+  const pr = await probeSignupUntil(own, mark, (x) => x.otp && x.rs, 8000);
+  assert.deepEqual(pr, { ...SU3, otp: true, mv: true });
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('name'), f.get('email'), f.get('password')], ['Bella Example', LOGIN, NEW_PW]);
+  await own.close();
+});
+
+test('EF3 F16: a framework login (no method or action, a show-password button beside the field\'s wrapper, a type=button "Log In" whose handler posts with fetch): "Log In" is clicked, never the toggle, no submission event, the site got both, the URL stays clean; a real GET form is still refused (form_method), nothing sent, no value in the URL', async () => {
+  const own = await tab('/login-next');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark, selector: 'input[name=email]' });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, 'before EF3: requestSubmit, a GET, form_method');
+  await own.waitForSelector('text=Welcome back');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, PASSWORD]);
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('submits')), null, 'no submission event');
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('eye')), null, 'the toggle was not clicked');
+  assert.equal(own.url(), `${SITE}/login-next`);
+  await own.close();
+
+  const get = await tab('/login-next?get=1');
+  const m2 = newMark();
+  const n = got.site.length;
+  const g = await vaultdRound(get, { mark: m2, selector: 'input[name=email]' });
+  assert.deepEqual(g.slot, { s: 'no_submit', l: true, p: true, d: 'form_method' });
+  assert.equal(await get.evaluate(() => sessionStorage.getItem('submits')), '1', 'the browser\'s submission, stopped');
+  assert.equal(got.site.length, n, 'nothing sent');
+  assert.equal(get.url(), `${SITE}/login-next?get=1`, 'no value in the URL');
+  assert.deepEqual(await values(get), [], 'the fields emptied');
+  await get.close();
+});
+
+test('EF3 F17: a solved challenge is no challenge (cap): a checkbox, a widget in a closed shadow root, a busy region and a frame beside its response field, each holding the token', async () => {
+  for (const k of ['checkbox-solved', 'shadow-solved', 'busy-solved', 'turnstile-solved']) {
+    const own = await tab('/cap?k=' + k);
+    await own.waitForLoadState('load');
+    assert.equal((await probe(own, newMark())).cap, false, k);
+    await own.close();
+  }
+});
+
+test('EF3 F17: a sign-up answered "username is not available" (Bootstrap\'s is-invalid, or aria-invalid) beside a challenge the provider solved reads fe and no cap (signup_unclear/field_error, never captcha); beside an unsolved one cap stays and fe still wins', async () => {
+  for (const [q, cap] of [['', false], ['?aria=1', false], ['?open=1', true]]) {
+    const own = await tab('/su/taken' + q);
+    await own.fill('input[name=username]', 'bella');
+    await own.waitForLoadState('load');
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, q);
+    const pr = await probeSignupUntil(own, mark, (x) => x.fe);
+    assert.deepEqual(pr, { ...SU3, pw: true, lg: true, kept: true, fe: true, cap }, q);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the form`);
+    await own.close();
+  }
+});
+
+test('EF3 F18: a PWA sign-up whose view tracks each field\'s value as React does and checks its own state on submit: the fill\'s value reaches the state (the meter moves), the view takes the form and posts it; control: a value written through the field\'s own setter never reaches the state', async () => {
+  const ctl = await tab('/su/pwa');
+  await ctl.evaluate(() => { const p = document.getElementById('userPassword');
+    p.value = 'Naive-0001'; p.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.deepEqual(await ctl.evaluate(() => [window.__state.password, document.getElementById('meter').textContent]),
+    ['', 'No password'], 'the test must see the tracker swallow a write through the field\'s own setter');
+  await ctl.close();
+
+  const own = await tab('/su/pwa');
+  await own.fill('#firstname', 'Bella');
+  await own.fill('#lastname', 'Example');
+  await own.check('input[name=accept_terms]');
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES });
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await signupRound(own, { mark });
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await own.waitForSelector('text=Check your e-mail');
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('refused')), null, 'the view took every field');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password'), f.get('confirm_password'), f.get('accept_terms')],
+    [LOGIN, NEW_PW, NEW_PW, 'true']);
+  assert.deepEqual(await probeSignup(own, mark), SU3, 'the form gone: signed_up');
+  await own.close();
+});
+
+// EF4: one round as vaultd runs it with a page deadline of t ms (CFG.t): arm (sign-up mode without an element, or a
+// login on selector), before(p, cfg) if given, the upload, the slot read until it is final or until LATE_MARGIN past
+// the deadline (counted from the arm answer, as vaultd counts it), then vaultd's clear. Returns the arm answer, the
+// last slot read and the CFG.
+const LATE_MARGIN = 500; // fill.lateMargin
+async function engineRound(p, { t, mark = newMark(), selector = null, creds = NEW, before }) {
+  const key = crypto.randomBytes(32);
+  const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
+    w: WORDS, t, ...(selector ? {} : { v: 'signup' }) };
+  const armed = await run(p, SRC.arm, cfg, selector);
+  const at = Date.now();
+  if (before) await before(p, cfg);
+  await uploadDrop(p, cfg, key, creds.u, creds.p);
+  let slot = null;
+  for (;;) {
+    slot = await run(p, SRC.read, { s: cfg.s, peek: true }).catch(() => ({ s: 'unknown' }));
+    if (!['armed', 'received', 'unknown'].includes(slot.s) || Date.now() >= at + t + LATE_MARGIN) break;
+    await sleep(50);
+  }
+  await clearPage(p, mark);
+  return { armed, slot, cfg };
+}
+// Every non-empty field value seen in ms (a look every 250 ms).
+async function seen(p, ms) {
+  const out = new Set();
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) (await values(p)).forEach((v) => out.add(v));
+  return Array.from(out);
+}
+const slotOf = (p, cfg) => run(p, SRC.read, { s: cfg.s, peek: true });
+
+test('EF4: a page whose own busy loop holds the fill function past the round\'s deadline gets no value and no submission after vaultd stopped waiting: the function stops before it decrypts, before a field, or between two fields, empties what it filled and records late (deadline); the fields stay empty, nothing is sent; a login round likewise', async () => {
+  for (const [q, l, p, selector] of [['at=change', false, false], ['at=focus', false, false],
+    ['at=password', true, true], ['at=focus&login=1', false, false, 'input[name=u]']]) {
+    const own = await tab('/su/busy?' + q);
+    const before = got.site.length;
+    const r = await engineRound(own, { t: 1000, selector, creds: selector ? CREDS : NEW });
+    assert.deepEqual(r.armed, selector ? 'armed_password' : { a: 'armed_signup', d: '' }, q);
+    assert.notEqual(r.slot.s, 'submitted', q);
+    assert.deepEqual(await seen(own, 1500), [], q + ': no value after vaultd stopped waiting');
+    assert.deepEqual(await slotOf(own, r.cfg), { s: 'late', l, p, d: 'deadline' }, q);
+    assert.equal(got.site.length, before, q + ': nothing sent');
+    assert.equal(own.url(), `${SITE}/su/busy?${q}`, q);
+    await own.close();
+  }
+});
+
+test('EF4 (control): without a deadline (vaultd before EF4) the same busy page gets the values and the submission after vaultd stopped waiting', async () => {
+  const own = await tab('/su/busy?at=focus');
+  const key = crypto.randomBytes(32);
+  const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6),
+    m: newMark(), w: WORDS, v: 'signup' };
+  assert.deepEqual(await run(own, SRC.arm, cfg, null), { a: 'armed_signup', d: '' });
+  const at = Date.now();
+  await uploadDrop(own, cfg, key, NEW.u, NEW.p);
+  await sleep(Math.max(0, at + 1000 + LATE_MARGIN - Date.now()));
+  assert.equal((await slotOf(own, cfg)).s, 'received', 'the wait of the test above is over, the function still at work');
+  await own.waitForURL('**/submit');
+  assert.ok(sent(got.site.at(-1)), 'it filled and sent afterwards');
+  await own.close();
+});
+
+test('EF4: the cancel mark of vaultd\'s clear stops a fill function still within its deadline: a drop file read after the clear is never decrypted, and a clear that lands between two fields stops the fill there; it empties what it filled, records late (cancelled) and sends nothing', async () => {
+  const own = await tab('/su/busy');
+  const mark = newMark();
+  const before = got.site.length;
+  const r = await engineRound(own, { t: 60000, mark, before: (p) => clearPage(p, mark) });
+  assert.deepEqual(r.slot, { s: 'late', l: false, p: false, d: 'cancelled' });
+  assert.deepEqual(await seen(own, 500), []);
+  assert.equal(got.site.length, before);
+  await own.close();
+
+  const mid = await tab('/su/busy?at=password&hook=1');
+  const m2 = newMark();
+  await mid.evaluate(([src, m]) => {
+    window.__hook = () => (0, eval)(src.replace('__VAULTD_CFG__', JSON.stringify({ m })))();
+  }, [SRC.clear, m2]);
+  const r2 = await engineRound(mid, { t: 60000, mark: m2 });
+  assert.deepEqual(r2.slot, { s: 'late', l: true, p: true, d: 'cancelled' }, 'the e-mail and the password were in');
+  assert.deepEqual(await seen(mid, 1000), []);
+  assert.equal(got.site.length, before);
+  await mid.close();
+});
+
+test('EF4 F19: a consent manager that wraps createElement and appendChild (and the event methods with a bookkeeper, the timers, a toString that hides only itself) no longer leaves the fill without a pristine realm: the frame is parsed into place, the pre-check passes, the sign-up and the login go through and no wrapper sees a value; a page that wraps insertAdjacentHTML too is refused as before', async () => {
+  const own = await tab('/cmp');
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES }, 'before EF4: tampered');
+  assert.deepEqual(await untouched(own), [], 'the pre-check left nothing');
+  const mark = newMark();
+  let frames = null;
+  const before = got.site.length;
+  const r = await engineRound(own, { t: SIGNUP_TIME, mark,
+    before: async (p) => { frames = await pristineFrames(p, mark); } });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.deepEqual(frames, [{ display: 'none', h: 0 }], 'the pristine frame');
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password')], [LOGIN, NEW_PW]);
+  assert.equal(await stolenNew(own), false, 'no wrapper of the page saw the new password');
+  await own.close();
+
+  const login = await tab('/cmp?login=1');
+  const m2 = newMark();
+  let f2 = null;
+  const x = await vaultdRound(login, { mark: m2, selector: 'input[name=u]',
+    between: async (p) => { f2 = await pristineFrames(p, m2); } });
+  assert.equal(x.armed, 'armed_password');
+  assert.deepEqual(f2, [{ display: 'none', h: 0 }]);
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.ok(!(await recorded(login) || '').includes(PASSWORD), 'no wrapper of the page saw the password');
+  await login.close();
+
+  const all = await tab('/cmp?all=1');
+  assert.deepEqual(await precheck(all, LOGIN), { a: 'tampered', d: '' });
+  assert.deepEqual(await untouched(all), [], 'both frames removed');
+  await all.close();
+});
+
+test('EF4 F20: a forum\'s full-page login whose form has no control of its own ("Log In" a type=button outside it, tied by its form attribute): "Log In" is clicked, never requestSubmit (control: that sends the form natively to an address that only leads home, not logged in) nor "Sign Up", the social or the passkey button; a right password logs in, a wrong one keeps the form (rejected, never done)', async () => {
+  const ctl = await tab('/forum-login');
+  await ctl.fill('#login-account-name', LOGIN);
+  await ctl.fill('#login-account-password', PASSWORD);
+  await ctl.evaluate(() => document.getElementById('login-form').requestSubmit());
+  await ctl.waitForURL('**/forum/home');
+  assert.ok(got.site.at(-1).startsWith('native|'), 'the visible form went out natively');
+  assert.equal(await ctl.locator('text=Log Out').count(), 0, 'and the forum did not log in');
+  await ctl.close();
+
+  const own = await tab('/forum-login');
+  const before = got.site.length;
+  const r = await vaultdRound(own, { mark: newMark(), selector: '#login-account-name' });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, 'before EF4: requestSubmit');
+  await own.waitForURL('**/forum/home?user=1');
+  const calls = got.site.slice(before);
+  assert.deepEqual(calls.map((c) => c.split('|')[0]), ['session', 'enter'], 'the forum\'s own way, no native post');
+  const f = new URLSearchParams(calls[0].slice('session|'.length));
+  assert.deepEqual([f.get('login'), f.get('password')], [LOGIN, PASSWORD]);
+  assert.equal(await own.evaluate(() => sessionStorage.getItem('clicks')), null, 'only "Log In" was clicked');
+  await own.close();
+
+  const wrong = await tab('/forum-login');
+  const mark = newMark();
+  const b2 = got.site.length;
+  const w = await vaultdRound(wrong, { mark, selector: '#login-account-name', dropPassword: 'Wrong-pass-0001' });
+  assert.deepEqual(w.slot, { s: 'submitted', l: true, p: true, d: '' });
+  await wrong.waitForSelector('#modal-alert');
+  assert.deepEqual(got.site.slice(b2).map((c) => c.split('|')[0]), ['session']);
+  assert.deepEqual(await probe(wrong, mark), REJECTED, 'the form stays: rejected');
+  assert.equal(wrong.url(), `${SITE}/forum-login`);
+  assert.ok((await clearPage(wrong, mark)) > 0);
+  assert.deepEqual(await values(wrong), []);
+  await wrong.close();
 });

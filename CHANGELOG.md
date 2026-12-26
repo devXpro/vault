@@ -64,6 +64,41 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   made with the intrinsic `Promise`, the key and the plain text come from that realm's `crypto.subtle` (also for a
   form in a frame), and each of those promises is checked right before its `await`; a `Proxy` put in place of the
   intrinsic's `constructor` is still refused (THREATS 4.2, "The awaits").
+- **The fill engine after the bench's second wave** (EF2): after a native POST the filled fields are emptied without
+  events (a page that checks its fields once submitted marked the emptied password invalid while the next page
+  loaded, and the browser module read that as `signup_unclear`/`field_error` or `rejected` for a sign-up or a login
+  the site took); a sign-up the site answers with its login page ("confirm your e-mail, then log in", or "that e-mail
+  is registered") is `signup_unclear`, detail `login_page` (no longer `asked_again`), and one whose password step is
+  followed by another step (a username, a birth date) is `signup_unclear`, detail `next_step`, never `signed_up`; a forum's sign-up form (a `current-password` field named
+  `new-account-password`, its "Sign Up" below the form) is filled and sent; a login form beside a registration form
+  that asks for no password is `no_signup_form`, detail `no_password` (the site makes the password); a login step the
+  site answers with the same step on a new page, its login field marked invalid ("couldn't find that username"), is
+  `login_rejected`, detail `login_error`, no longer `login_sent`.
+- **The fill engine after the bench's site campaign** (EF3): a sign-up the site answers with the new account's page (a
+  password change form beside a log-out control) is `signed_up`, detail `account`, no longer `asked_again`; while the
+  same document still shows a password field the sign-up's watch waits for the next page or its end (a page that
+  re-renders its form before it sends it, read in the browser module's waiting document, ended `asked_again` 2.5 s
+  after the send while the site went on to its code step); a field of the agent's part marked invalid beside the form
+  ("username is not available", also Bootstrap's class `is-invalid`, which now marks a field invalid for every
+  reading) is `signup_unclear`, detail `field_error`, also beside a challenge; a challenge whose response field holds
+  the provider's token (solved) is no challenge any more; a login form whose only send control is a `type=button`
+  "Log in" beside a show-password button (outside the field's wrapper) clicks "Log in" instead of submitting the form
+  by GET (`no_login_form`/`form_method`, nothing sent): a button labelled show, hide, back or cancel is never the form's
+  only control.
+- **A late page function never fills** (EF4): every round of a fill has a deadline (a login's 8 s, a sign-up's 11 s
+  from the arm: a sign-up waits 8 s for the page function's result, a login 5 s) and `vaultd` waits for the result
+  until it has passed; its clear sets a cancel mark. The page function checks both before it decrypts, before each
+  field and right before it sends, and once either has passed it empties what it filled and stops; `vaultd` reports
+  that as `timeout`, detail `page_late` (a sign-up's record goes: nothing was sent). Until now a page busy with its own
+  work (or another heavy tab of the site) could hold the function past the wait, and it filled and sent the form after
+  `vaultd` had reported `signup_unclear` and emptied the agent's tab.
+- **The fill engine after the campaign's next findings** (EF4): a page whose consent manager wraps `createElement` and
+  `appendChild` (it blocks scripts and frames until consent) gets its pristine realm by a frame parsed into place, so
+  its wrapped event methods and timers no longer refuse the fill (`page_builtins`); a login form with no control of its
+  own is sent by the control its `form` attribute ties to it ("Log In" beside a forum's form), no longer by
+  `requestSubmit()`, which sent it natively to an address that only leads home (`done` for a right and a wrong
+  password alike); a sign-up's second step that says no sign-up but keeps its submit control disabled until a username
+  is given is `signup_unclear`, detail `next_step`, no longer `signed_up`.
 - **Paseo plugin 1.5.0:** `vaultd`'s sign-up pre-check and mode, the fill engine above.
 
 ## [1.4.0] - 2026-12-25

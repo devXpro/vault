@@ -46,6 +46,9 @@ type After struct {
 type Reading struct {
 	O, Pw, Otp, Lg, Err, Kept, Rs, Mv bool
 	Cap                               bool // a challenge shows (v1.4)
+	Fe                                bool // a text field the fill did not fill marked invalid (v1.4, EF2)
+	Li, Nx                            bool // the site's login form only; a further sign-up step (v1.4, EF2)
+	Ac                                bool // the new account's page: a password change form, a log-out control (EF3)
 	Fail                              bool // the call answers a Paseo error: no reading
 }
 
@@ -178,6 +181,7 @@ type Fake struct {
 	ProbesBefore int
 	ProbesAfter  []int
 	ProbeMarks   []string // the mark each probe call was given
+	ProbeWords   []bool   // whether each probe call was given the word lists (a sign-up's watch)
 	// The login opener in vaultd's current tab: open.js calls with c:false and with c:true, and every CFG it got.
 	OpenChecks int
 	OpenClicks int
@@ -469,7 +473,7 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 		}
 		f.tabs[tid] = u
 		f.idx, f.armed, f.dropLabel = 0, nil, ""
-		f.sent, f.probePos, f.ProbesBefore, f.ProbesAfter, f.ProbeMarks = 0, 0, 0, nil, nil
+		f.sent, f.probePos, f.ProbesBefore, f.ProbesAfter, f.ProbeMarks, f.ProbeWords = 0, 0, 0, nil, nil, nil
 		f.popupOpen, f.polls, f.OpenChecks, f.OpenClicks, f.OpenCfgs = false, 0, 0, 0, nil
 		return map[string]any{"command": "new_tab", "browserId": tid, "workspaceId": f.WorkspaceID, "url": u}, ""
 	}
@@ -524,7 +528,8 @@ func (f *Fake) tool(name string, args map[string]any) (any, string) {
 				return nil, "browser_timeout"
 			}
 			res = map[string]any{"o": r.O, "pw": r.Pw, "otp": r.Otp, "lg": r.Lg, "err": r.Err, "kept": r.Kept,
-				"rs": r.Rs, "mv": r.Mv, "cap": r.Cap}
+				"rs": r.Rs, "mv": r.Mv, "cap": r.Cap, "fe": r.Fe, "li": r.Li, "nx": r.Nx,
+				"ac": r.Ac}
 		default:
 			ref, _ := args["ref"].(string)
 			res = f.evaluate(fn, ref)
@@ -675,6 +680,8 @@ func (f *Fake) armSignup(cfg map[string]any) any {
 func (f *Fake) nextReading(cfg map[string]any) Reading {
 	m, _ := cfg["m"].(string)
 	f.ProbeMarks = append(f.ProbeMarks, m)
+	_, w := cfg["w"].(map[string]any)
+	f.ProbeWords = append(f.ProbeWords, w)
 	var script []Reading
 	if f.sent == 0 {
 		f.ProbesBefore++

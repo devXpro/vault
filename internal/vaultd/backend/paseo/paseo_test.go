@@ -46,6 +46,7 @@ func shorten(b *paseo.Backend) {
 		200*time.Millisecond, 5*time.Millisecond, 200*time.Millisecond
 	b.OpenWait = 200 * time.Millisecond
 	b.PageGrace = 100 * time.Millisecond
+	b.SignupResultWait = 200 * time.Millisecond
 }
 
 func fill(t *testing.T, b *paseo.Backend, target string) backend.FillResult {
@@ -210,6 +211,8 @@ func TestOutcomes(t *testing.T) {
 		}, nil, backend.WrongSite, "next_step_origin"},
 		{"page never reads the file", func(f *paseotest.Fake) { f.NoRead = true }, nil, backend.Timeout,
 			"page_result"},
+		{"page function outlived its deadline (EF4)", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "late", "deadline" },
+			nil, backend.Timeout, "page_late"},
 		{"field value reset", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "not_accepted", "value_reset" },
 			nil, backend.NotAccepted, "value_reset"},
 		{"submit stays disabled", func(f *paseotest.Fake) { f.Refuse, f.RefuseCode = "not_accepted", "button_disabled" },
@@ -464,6 +467,14 @@ func r(marks ...string) paseotest.Reading {
 			rd.Mv = true
 		case "cap":
 			rd.Cap = true
+		case "fe":
+			rd.Fe = true
+		case "li":
+			rd.Li = true
+		case "nx":
+			rd.Nx = true
+		case "ac":
+			rd.Ac = true
 		}
 	}
 	return rd
@@ -526,6 +537,16 @@ func TestWatch(t *testing.T) {
 			backend.Captcha, "login_step", -10, 1, true},
 		{"login step, an error and a challenge", loginStep, [][]paseotest.Reading{{r("lg", "err", "kept", "cap")}},
 			backend.LoginRejected, "login_error", 2, 1, false},
+		// v1.4 (the bench's F11): the login step again on a new page whose own login field is marked invalid ("couldn't
+		// find that username"): login_rejected, never login_sent; a password step or a code still wins.
+		{"login step again with an error", loginStep, [][]paseotest.Reading{{r("fe", "mv")}},
+			backend.LoginRejected, "login_error", 2, 1, false},
+		{"login step again with an error, a challenge", loginStep, [][]paseotest.Reading{{r("fe", "mv", "cap")}},
+			backend.LoginRejected, "login_error", 2, 1, false},
+		{"login step, an invalid field beside the password step", twoSteps, [][]paseotest.Reading{{r("pw", "fe")}, nil},
+			backend.Done, "", 2, 2, true},
+		{"login step, an invalid field beside a code", loginStep, [][]paseotest.Reading{{r("otp", "fe")}},
+			backend.NeedsCode, "", 2, 1, true},
 		{"login step, a challenge, then the password step", twoSteps,
 			[][]paseotest.Reading{append(times(4, r("cap")), r("pw")), nil}, backend.Done, "", 2, 2, true},
 		{"login step, a challenge, then a code", loginStep, [][]paseotest.Reading{append(times(4, r("cap")), r("otp"))},
@@ -625,9 +646,12 @@ func TestWatch(t *testing.T) {
 			if f.Cleared != 1 {
 				t.Fatalf("cleared %d times", f.Cleared)
 			}
-			for _, m := range f.ProbeMarks {
+			for i, m := range f.ProbeMarks {
 				if m != f.ClearMarks[0] {
 					t.Fatalf("a probe got mark %q, the fill's is %q", m, f.ClearMarks[0])
+				}
+				if f.ProbeWords[i] {
+					t.Fatal("a login's probe got the word lists (a sign-up's watch only)")
 				}
 			}
 			noLeak(t, f)

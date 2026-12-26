@@ -115,8 +115,8 @@ read files in its workspace.
   `String.prototype.charCodeAt` and `Uint8Array` (base64 decoding), the value getter and setter, `dispatchEvent`, the
   event constructors and the event getters it reads, `click`, `focus`, `blur`, `setTimeout`, the attribute methods,
   the form getters, `URL` and its `origin` getter, `checkValidity`, `requestSubmit`,
-  `Reflect.apply`, `Object.getOwnPropertyDescriptor`, and `DataTransfer` with its `setData` (the paste's clipboard
-  data: a value goes in there). It calls them only through the
+  `Reflect.apply`, `Object.getOwnPropertyDescriptor`, `DataTransfer` with its `setData` (the paste's clipboard
+  data: a value goes in there), and `Date.now` (the round's deadline, v1.4 EF4). It calls them only through the
   `Reflect.apply` it took, so a replacement made **after** the arm (`Function.prototype.call`, a prototype's method or
   setter, a global) is never called with a value. `clear.js`, which runs after the fill, calls the value getter and
   setter through `.call`: a replaced `Function.prototype.call` there receives the field and the empty string, never a
@@ -132,7 +132,14 @@ read files in its workspace.
   read through them) are native by that judge and print the same text as the frame's own (v1.4: a `Proxy` or a bound
   function prints native code without the function's name), the frame's window is the form window's child at an index
   (a script cannot redefine a `WindowProxy` index), its `frameElement` is the element just made and its document an
-  empty `about:blank`; otherwise the page's `toString` judges, exactly as before v1.1.8. It marks the frame with the
+  empty `about:blank`. When the page wrapped `createElement` or `appendChild` (v1.4, EF4: a consent manager that
+  blocks scripts and frames until consent wraps every way to make or add an element it knows of, and the page was
+  refused whole, the bench's F19), that frame is removed and a second one is parsed into place with
+  `insertAdjacentHTML`, trusted on the same terms with `insertAdjacentHTML` and the `lastElementChild` getter in place
+  of the first two; a page that wraps those too gives no realm. Otherwise the page's `toString` judges, exactly as
+  before v1.1.8. Either way the only page code that can run between the frame's insertion and its reads is what any
+  insertion of a frame runs: a `load` listener the page put on the document in the capture phase hears the new frame's
+  load synchronously, and could tamper with its realm (the residual below of a script that ran first). It marks the frame with the
   frame's own `setAttribute` (v1.4: with the page's, which is on no value path, a shop's script-address rewriter kept
   the realm from being built and had the whole page refused, the bench's F7).
   **The pristine builtins (v1.4).** Every builtin the page replaced (not native by the judge, or printing another
@@ -218,8 +225,10 @@ read files in its workspace.
   value there) and every `data-*` attribute but the mark (input-mask helpers keep the previous value there); the page
   function's own wipe and its `pagehide` emptying do the same. The page function already strips those copies right
   after its click (they are never submitted), and after a native POST it lets through it empties the filled fields at
-  once (the browser built the form's entry list during the click), so a classic login's waiting document holds no
-  value while the site answers. **The strip holds at the hand-over, not after:** a framework that re-renders later (a
+  once (the browser built the form's entry list during the click), without events since v1.4 (EF2: the page's
+  validators would read them as the person's and mark the fields invalid while the next page loads, which a receiver
+  reading that document took for the site's answer), so a classic login's waiting document holds no value while the
+  site answers; the page's own state is not told (page memory, below). **The strip holds at the hand-over, not after:** a framework that re-renders later (a
   `disabled={submitting}` that flips when the request completes) can write the value back into the field and its
   `value` attribute from page memory (below). Then it closes the tab, except
   after `done`, `needs_code`, `login_sent` and `captcha`: the tab stays open, emptied, and the agent gets it (D4). **The agent now drives the
@@ -822,7 +831,8 @@ and the record after Face ID, and the receiver fills the sign-up form in the age
   unconfirmed record.** A new attempt for the same site and login replaces an unconfirmed one only when the site took
   the new password (`signed_up`); until then both are kept and marked "unconfirmed", so no password the site may hold
   is lost. After the approval, every end that may have sent the form keeps the record (`unclear`); only ends that
-  sent nothing delete it (a sign-up's `timeout` is one: a receiver reports it only before anything was filled).
+  sent nothing delete it (a sign-up's `timeout` is one: a receiver reports it only before anything was filled, or
+  when the page function said it stopped before sending, `page_late`, v1.4 EF4).
   An approval on another phone than the one the receiver pinned ends `device_changed` before anything is written or
   handed out. An unclear sign-up for an account the person already has (the commonest cause) leaves their stored
   login working unless its site text is the sign-up's origin exactly (PROTOCOL §4.3); `needs_code` after a login with
@@ -864,10 +874,20 @@ tab (4.19) can arrange it. What still holds:
   logins; the pre-check carries a 32-bit hash of the login, not the login.
 - **The form is sent at once**, in the same task as the fill (after the short pause of a person's paste), and every
   field the fill touched and every password field of the tab is emptied afterwards (`clear.js`); a classic POST
-  empties the filled fields right after the click and again when the document is left (`pagehide`). The password is
+  empties the filled fields right after the click (without events, EF2) and again when the document is left
+  (`pagehide`). The password is
   in the agent's page for about a second when the form goes away, and up to the end of the watch (at most 15 s) when
   the site keeps it on the page (an error, "e-mail taken"): an agent polling its tab during that window reads it
-  directly, as in 4.2's timing note.
+  directly, as in 4.2's timing note. **A late page function fills nothing** (v1.4, EF4): the round has a deadline
+  the page function counts from its arm by `Date.now` (3 + 8 s for a sign-up), `vaultd` waits for its slot until that
+  has passed, and its clear sets a cancel mark; before it decrypts, before each field and right before it sends, the
+  function checks both and, once either has passed, empties what it filled and stops. Until EF4 a page whose own work
+  (or another heavy tab of the site in the same process) held the function past `vaultd`'s wait had it fill and send
+  after `vaultd` had reported and emptied the tab, leaving the password in the agent's page. Residuals: a field filled
+  right before the deadline holds the value until the function's next check (one field's paste, a fraction of a
+  second) or the clear; the deadline rests on the page's clock (the pristine realm's `Date.now` when the page replaced
+  its own), so a system clock set back during a fill lengthens it, and the cancel mark then still stops the function
+  once the clear has run.
 - The tab stays the agent's, emptied. When it could not be emptied, or its URL carries the password (a page script
   sent the form by GET), it is closed. **Page memory** (4.2) applies here, and more so: there is no hand-over
   boundary, the agent keeps the very tab, and after `signup_unclear` (the common case: an error, "e-mail taken") the
@@ -876,9 +896,12 @@ tab (4.19) can arrange it. What still holds:
   or the 15 s above.
 - The sign-up mode fills only a sign-up form (the sign-up rule): never a form with a `current-password` field (by
   its autocomplete or its words; a field the page marks `new-password` only by the words a person reads, never its
-  id or name: the bench's F5), three or more password fields, a password field already filled, a form posting to
+  id or name: the bench's F5; one marked `current-password` whose id or name reads as a sign-up likewise, a forum's
+  sign-up form: F12), three or more password fields, a password field already filled, a form posting to
   another origin, or one whose submit controls all read as a log-in; never the login field when it holds another
-  login (`login_mismatch`).
+  login (`login_mismatch`). A sign-up control outside the form is clicked only for a field that says it is a new
+  one, only when it is the one such control near the form and belongs to no other form, and never beside a log-in
+  control tied to the form (F12); the form's action is still checked and its native submission still watched.
 
 Accepted: the password is a fresh, random one of a **new** account, made by the phone for this sign-up only; it opens
 nothing else, and the person approved the sign-up on the phone. If in doubt, change it through Vault (the phone makes
@@ -894,11 +917,28 @@ it is on the record's own origin, so nothing leaves the site. The reverse stays 
 mark is `new-password`, with a neutral heading and button and no forgotten-password link, has the shape of a
 one-field registration form and is refused (`no_login_form`, `signup`), nothing filled.
 
-Two smaller residuals: the outcome is judged from outside (password fields gone: `signed_up`; still there, or a
-challenge on the page: `signup_unclear`), so a site that shows its login page right after a successful sign-up reads
-as `signup_unclear` (the record is kept either way), and a challenge the probe does not know (a site's own picture
-puzzle, a provider's frame on an address it does not list) can leave a sign-up that waits for it reading as
-`signed_up`; and once the values reached the page a sign-up never ends with a "nothing sent"
+Smaller residuals: the outcome is judged from outside (password fields gone: `signed_up`; the sign-up's fields
+still there, the site's login page, a further sign-up step, or a challenge on the page: `signup_unclear`). A site that
+shows its login page right after the sign-up cannot be told from outside whether it made the account ("confirm your
+e-mail, then log in") or refused it ("that e-mail is registered, log in"), so it reads `signup_unclear`, detail
+`login_page` (v1.4, EF2), never `signed_up`: `signed_up` replaces the unconfirmed records of the same site and login
+(PROTOCOL §7.4) and could drop the one password an earlier attempt got the site to take. Both records stay marked
+until a login with one of them reads `done`; the cost is a record that stays unconfirmed after a sign-up that worked. A
+step after the password step is told by its words (a sign-up heading or control beside a username or a select), or
+(v1.4, EF4, the bench's F21) by an empty field beside submit controls the page keeps disabled until it is filled: a
+welcome page that reads as a sign-up and asks for a name reads `signup_unclear` (`next_step`, the record kept), and
+so does a page after a sign-up that worked that shows an empty text field beside a disabled submit control (a voucher
+box: the record stays unconfirmed until a login proves it); a further step that reads as nothing and lets the person
+go on stays `signed_up`. The new account's page (v1.4, EF3: a password change form
+beside a log-out control) reads `signed_up`, detail `account`: it is told by the page, not by the session behind it,
+so a site that answers a sign-up it refused with the account page of a session that was already logged in on that
+browser (another account) would read `signed_up` and replace the unconfirmed records of the same site and login; an
+agent's tab on a sign-up page rarely holds such a session (a site shows its sign-up form to a person who is logged
+out), and the probe wants both the change form and the log-out control. A challenge whose response field holds a
+token counts as solved (EF3; the probe reads whether the field is empty, never its value): a provider that fills the
+field before the person passed would leave a sign-up that waits for it reading as `signed_up`, as for a challenge the
+probe does not know (a site's own picture puzzle, a provider's frame on an address it does not list). And once the
+values reached the page a sign-up never ends with a "nothing sent"
 outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
 record (`signup_unclear`) rather than lose a password the site may hold.
 

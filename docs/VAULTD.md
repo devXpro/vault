@@ -131,7 +131,8 @@ fill ended`). The page functions' text, snapshots, Paseo's error texts and the o
 A fill has 45 s from the envelope ([PROTOCOL.md](PROTOCOL.md) §9.6): at most 10 s for the login page in `vaultd`'s tab
 (it goes on at once when Paseo's snapshot shows a text box, else 3 s after the page reached an allowed origin, v1.1.5)
 and 10 s more for it to finish loading, 500 ms of quiet, then the login opener (v1.1.4), then a round (the page function fills like a password
-manager, checks that the values took and clicks the form's submit control; up to 5 s for its result), then a watch of
+manager, checks that the values took and clicks the form's submit control; it has a deadline of 8 s from its arm, a
+sign-up's 11 s, and `vaultd` waits for its result until that has passed: v1.4 EF4), then a watch of
 the page from outside of at most 15 s (a probe every 500 ms, an early end when two readings agree), then maybe the
 password round and its watch. A watch ends 3 s before the deadline, so the clear, the hand-over and the report still
 fit; vault waits 75 s for the report. The round's type is what the page function answers when it is armed: `armed`
@@ -175,7 +176,8 @@ form in a cross-origin frame is still out of reach: `no_login_form`.
 (no tab of `vaultd`'s, no login opener, no hand-over): `arm.js` in sign-up mode puts the login into the form's login
 field when it is empty and the password into the new-password field and its repeat, after checking it against their
 `minlength`, `maxlength` and `pattern`, and sends the form at once; the watch then says `signed_up` (the password
-fields are gone) or `signup_unclear` (still there, or it could not tell); the tab is emptied and stays the agent's.
+fields are gone, or the site shows the new account's page, EF3) or `signup_unclear` (still there, or it could not
+tell); the tab is emptied and stays the agent's.
 Refusals: `no_signup_form` (no sign-up form: a `current-password` field, three password fields, a filled password
 field, a login form…), `login_mismatch`, `password_rules`. Before the key of a sign-up request is published, the
 backend's `Precheck` (at most 5 s, no value in the page; at most two at once) runs the same rule on the agent's tab
@@ -264,13 +266,53 @@ page (the global `Promise` replaced, the native `then` patched, timers and liste
 zone.js's documented behaviour, no third-party code) where a login, a sign-up and a login in a frame go through and
 no wrapper of the page ever sees a value, the plain text or the drop file's key, and a `Proxy` as the intrinsic
 `Promise`'s `constructor` (at the arm, in the pre-check, or set by an agent after the arm) is refused; `internal/interop`
-runs a `captcha` report end to end (the tab handed to the assistant).
+runs a `captcha` report end to end (the tab handed to the assistant). The bench's second wave (`EF2`) adds: a
+server-rendered sign-up and login whose script marks an emptied required field invalid once submitted, posting to a
+slow endpoint, where the page's own run of `probe.js` in the waiting document reads no `err` (the filled fields are
+emptied without events after a native POST) and the site gets the values; a sign-up the site answers with its login
+page (`li`: `signup_unclear`, `login_page`), with the sign-up form again or beside a login form (no `li`); a sign-up whose password step is followed by
+a username and a birth date (`nx`), and a welcome page with a profile and a newsletter form (no `nx`); an
+identifier-first login the site answers with the same step on a new page, its field marked invalid (`fe`), beside a
+passwordless step (no `fe`); a forum's
+sign-up (a `current-password` field named `new-account-password`, "Sign Up" below the form, a path that says nothing)
+filled and sent by that control, never "Log In" or the toggle, its login page still refused; and a login form beside
+an e-mail-only registration form (`no_password`) or a newsletter form (`current_password`). The same pages' old and new
+page functions were also run in Camoufox (the browser module's engine, main-world evaluation), outside the repo.
+The site campaign (`EF3`) adds: a sign-up the site answers with the new account's page (`ac`: a password change form
+beside a log-out link, shown or as a path in a closed menu), without a log-out control or with the sign-up form again
+(no `ac`); a sign-up whose page patches the form back to its own markup (the fill's marks dropped) and sends it 3 s
+later, where the waiting document reads the password field neither kept nor moved, then the code step; a framework
+login whose type=button "Log In" sits beside a show-password button outside the field's wrapper (clicked, never the
+toggle, no submission event, the URL clean), beside a real GET form (still `form_method`, nothing sent); solved
+challenges (a token in the response field: no `cap`) and a sign-up answered "username is not available" by Bootstrap's
+`is-invalid` or `aria-invalid` beside a solved and an unsolved challenge (`fe`); and a PWA sign-up whose view tracks
+each field's value as React does and checks its own state on submit (the fill's values reach the state, the form goes
+out), with a control that a write through the field's own setter does not.
+`EF4` adds: a page whose own busy loop holds the fill function past its round's deadline, at the drop file's change
+event, in a field's focus and between two fields, in sign-up and in login mode (the function stops before it decrypts,
+before a field or between two fields, records `late`, the fields stay empty, nothing is sent), with a control that
+without the deadline the same page gets the values and the submission after the wait; the clear's cancel mark before
+the drop file is read and between two fields (`late`/`cancelled`); a consent manager that wraps `createElement`,
+`appendChild` and the other ways to add an element, the event methods (with a bookkeeper that keeps what an event
+carries), the timers and `toString` (the pristine frame parsed into place, the pre-check passes, the sign-up and the
+login go through, no wrapper sees a value; with `insertAdjacentHTML` wrapped too, refused as before); a forum's
+full-page login whose "Log In" is a `type=button` tied to the form by its `form` attribute (clicked, the forum's own way
+in, no native submission; a wrong password keeps the form: rejected), with a control that `requestSubmit()` sends the
+form natively to an address that only leads home, not logged in; and a second sign-up step that says no sign-up but
+keeps its submit control disabled until a username is given (`nx`). Pages like the deadline and cancel-mark ones were
+also run in Camoufox, outside the repo.
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
 after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot
-parser, the word lists and the login hash's vectors, and the page wait that takes a failed snapshot again
-(`TestWaitPageRetriesSnapshot`); the Paseo backend's tests above run the engine over the Paseo driver (the watch's
-tables include the challenge rows).
+parser, the word lists and the login hash's vectors, the page wait that takes a failed snapshot again
+(`TestWaitPageRetriesSnapshot`), and every probe reading of a sign-up's watch ending `signed_up`, `signup_unclear` or
+a further reading, never `signed_up` beside a challenge on the site's origin without a code, never decided early on
+the same document while it shows a password field (but a field of the fill's marked invalid, the site's login form or
+the account page), `field_error` for a field of the agent's part marked invalid, `signed_up`/`account` for the
+account page (`TestSignupWatchOutcomes`), and the round's deadline (`TestPageDeadline`, EF4: the arm's `t` is
+`UploadWait` plus the login's or the sign-up's result wait, cut near the fill's deadline; the clear comes only once it
+and the margin have passed; a `late` slot ends `timeout`/`page_late`, a sign-up's too); the Paseo backend's tests above
+run the engine over the Paseo driver (the watch's tables include the challenge rows).
 `calm_test.go` holds a whole login with a 4-second fill against the hub's rate limit (no 429), a test that a 429's
 `Retry-After` holds the calls (before the fix the same login got four 429s while vault repeated the envelope), and
 three logins one right after the other with the default limits (each within 3 s of the approval, each key within

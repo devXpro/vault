@@ -139,6 +139,45 @@ func TestSignupWatch(t *testing.T) {
 			paseotest.After{}, backend.SignupUnclear, "captcha"},
 		{"a field marked invalid beside a challenge", []paseotest.Reading{r("pw", "kept", "err", "cap")},
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		// EF2 (the bench's F10, F11): the site's login page after the sign-up, and a further sign-up step, are never
+		// signed_up.
+		{"the site's login page", []paseotest.Reading{r("pw", "mv", "li")}, paseotest.After{}, backend.SignupUnclear,
+			"login_page"},
+		{"the login view in the same document", []paseotest.Reading{r("pw", "kept", "li")}, paseotest.After{},
+			backend.SignupUnclear, "login_page"},
+		{"the login page behind a challenge", []paseotest.Reading{r("pw", "mv", "li", "cap")}, paseotest.After{},
+			backend.SignupUnclear, "captcha"},
+		{"a field marked invalid beside a login form", []paseotest.Reading{r("pw", "kept", "err", "li")},
+			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		{"a further sign-up step", []paseotest.Reading{r("nx", "mv")}, paseotest.After{}, backend.SignupUnclear,
+			"next_step"},
+		{"a further step in the same document", []paseotest.Reading{r("nx")}, paseotest.After{}, backend.SignupUnclear,
+			"next_step"},
+		{"a further step behind a challenge", []paseotest.Reading{r("nx", "cap")}, paseotest.After{},
+			backend.SignupUnclear, "captcha"},
+		{"a code step beside more fields", []paseotest.Reading{r("otp", "nx", "mv")}, paseotest.After{},
+			backend.SignedUp, "code"},
+		{"loading, then a further step", append(times(3, r()), r("nx")), paseotest.After{}, backend.SignupUnclear,
+			"next_step"},
+		// EF3 (the bench's F14): the new account's page (a password change form beside a log-out control) is signed_up;
+		// behind a challenge it is not.
+		{"the account page with a password change form", []paseotest.Reading{r("pw", "mv", "ac")}, paseotest.After{},
+			backend.SignedUp, "account"},
+		{"the account page behind a challenge", []paseotest.Reading{r("pw", "mv", "ac", "cap")}, paseotest.After{},
+			backend.SignupUnclear, "captcha"},
+		// EF3 (F15): the same document still shows the form, its marks dropped by a re-render, while a navigation is
+		// pending: no decision until the next page (a code step) or the end of the watch.
+		{"the form re-rendered, then the code step", append(times(6, r("pw")), r("otp", "mv")), paseotest.After{},
+			backend.SignedUp, "code"},
+		{"the form re-rendered, and it stays", []paseotest.Reading{r("pw")}, paseotest.After{}, backend.SignupUnclear,
+			"form_stays"},
+		// EF3 (F17): a field of the agent's part marked invalid beside the form is field_error, beside a challenge too.
+		{"a field of the agent's marked invalid", []paseotest.Reading{r("pw", "kept", "fe")}, paseotest.After{},
+			backend.SignupUnclear, "field_error"},
+		{"a field of the agent's marked invalid beside a challenge", []paseotest.Reading{r("pw", "kept", "fe", "cap")},
+			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		{"a new page, a field marked invalid, a challenge", []paseotest.Reading{r("pw", "mv", "fe", "cap")},
+			paseotest.After{}, backend.SignupUnclear, "field_error"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -153,6 +192,11 @@ func TestSignupWatch(t *testing.T) {
 			stayed(t, f, res)
 			if len(f.Got) != 1 || f.Cleared != 1 {
 				t.Fatalf("rounds %d, cleared %d", len(f.Got), f.Cleared)
+			}
+			for _, w := range f.ProbeWords {
+				if !w {
+					t.Fatal("a sign-up's probe without the word lists (li, nx)")
+				}
 			}
 			noLeak(t, f)
 		})
@@ -229,7 +273,8 @@ func TestSignupResolve(t *testing.T) {
 }
 
 // The page never read the drop file: nothing was filled (timeout). It read it and never said what came of it: the
-// form may have gone out (signup_unclear). After the upload, Paseo's failures and a deadline are signup_unclear too.
+// form may have gone out (signup_unclear). It said it stopped before sending (late, EF4): timeout. After the upload,
+// Paseo's failures and a deadline are signup_unclear too.
 func TestSignupUnknownEnd(t *testing.T) {
 	f := newSignup(t)
 	defer f.Close()
@@ -240,6 +285,16 @@ func TestSignupUnknownEnd(t *testing.T) {
 	defer f2.Close()
 	f2.Refuse = "received" // the slot stays "received"
 	check(t, signup(t, newBackend(t, f2), f2.Target()), backend.SignupUnclear, "page_result")
+
+	// EF4: the page function stopped itself before sending (its deadline passed, or the clear's cancel mark): nothing
+	// went out, so the record goes (timeout), never signup_unclear.
+	f6 := newSignup(t)
+	defer f6.Close()
+	f6.Refuse, f6.RefuseCode = "late", "deadline"
+	check(t, signup(t, newBackend(t, f6), f6.Target()), backend.Timeout, "page_late")
+	if f6.Cleared != 1 || f6.ArmCfgs[0]["t"] != float64(400) {
+		t.Fatalf("cleared %d, CFG.t %v", f6.Cleared, f6.ArmCfgs[0]["t"])
+	}
 
 	// The upload call failed (it may still have gone through).
 	f4 := newSignup(t)
