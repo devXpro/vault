@@ -301,6 +301,22 @@ in, no native submission; a wrong password keeps the form: rejected), with a con
 form natively to an address that only leads home, not logged in; and a second sign-up step that says no sign-up but
 keeps its submit control disabled until a username is given (`nx`). Pages like the deadline and cancel-mark ones were
 also run in Camoufox, outside the repo.
+`EF5` adds: a browser monitoring agent's page (its global `Promise` a function that makes the native's promises with
+`Reflect.construct`, the native `then`, `appendChild`, the listeners, timers and `XMLHttpRequest` wrapped: the sign-up and
+the login go through, no wrapper sees a value, the plain text or the key); a consent manager that wraps every way to add
+a node it knows of and the DOM actions that may send, in an older shape and a newer one whose wrapped `contentWindow`
+getter puts its wrappers into every new realm (the frame surrounded by a range and read at its index, the sign-up and
+the login go through, no wrapper sees a value; with `surroundContents` wrapped too, refused); a fake `contentWindow` and
+a frame the page planted at an index (never judge); a one-page sign-up whose only password field says
+`current-password` (the new password goes in; refused with a forgotten-password link, a log-in heading, a "Current
+password" label or a log-in title; the log-in page's field stays the current password in both modes); and R1's pages
+that v1.4.0 filled and EF4 refused: a `Proxy` of `getOwnPropertyDescriptor`, `Reflect.apply`, the `contentWindow` getter
+or the creating builtins, or a bound `getOwnPropertyDescriptor`, beside a monitoring agent's timers (the login goes
+through, no wrapper sees a value), with `Proxy` creating builtins that spoil the new realm (its `Reflect.apply`, its
+value setter, a second frame: refused); a bank-like password step with `new-password` beside "Next" (round 2 fills,
+round 1 refuses); and a page with no frame and a replaced `Date.now` (`performance.now` counts the deadline; with both
+clocks replaced, refused). The bench's recorded pages and R1's pages were also replayed in Chromium and Camoufox,
+outside the repo.
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
 after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot

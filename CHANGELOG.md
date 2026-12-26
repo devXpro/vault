@@ -96,6 +96,22 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   `requestSubmit()`, which sent it natively to an address that only leads home (`done` for a right and a wrong
   password alike); a sign-up's second step that says no sign-up but keeps its submit control disabled until a username
   is given is `signup_unclear`, detail `next_step`, no longer `signed_up`.
+- **The fill engine after R1's comparison with v1.4.0 and the campaign's next findings** (EF5): logins v1.4.0 filled
+  and the engine since EF1/EF4 refused fill again. The pristine frame is proven without calling a function of the page
+  (its window is the one new child of the form window at an index, never the page's `contentWindow` getter), and the
+  page's builtins it is made through only need to be native, as in v1.4.0: a `Proxy` or a bound function there (an
+  anti-fraud kit's `getOwnPropertyDescriptor`, `Reflect.apply`, `createElement`...) beside an ordinary timer
+  wrapper no longer refuses the page `page_builtins`, and when the page's `Reflect.apply` or
+  `getOwnPropertyDescriptor` is such a hook, the frame's serve every later call, so the hook never gets a value (until
+  now, without a frame, a `Proxy` of `Reflect.apply` was called with every value, as in v1.4.0); a page whose consent
+  manager wraps every way to add a node it knows of, the parser's too, gets its frame by a range that surrounds it; a
+  login's password step in round 2 that sets `new-password` beside a "Next" button, nothing on it reading as a log-in,
+  is filled (it was refused `no_login_form`, detail `signup`; a one-field registration form is still refused in round
+  1, and in round 2 when a heading, control or path reads as a sign-up); a page with no frame and a replaced
+  `Date.now` counts its round's deadline by its native `performance.now`, no longer refused. Sign-ups: a one-page
+  sign-up whose only password field says `current-password` takes the new password when the form is plainly a
+  sign-up (its control, the page's path or title; no log-in heading or forgotten-password link), no longer
+  `no_signup_form`, detail `current_password`.
 
 ## [1.3.1] - 2026-12-24
 

@@ -1686,17 +1686,27 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    the form and button `action`/`method` getters, `requestSubmit`, `click`, `focus`, `blur`, `removeAttribute`,
    `getAttributeNames`, and since v1.4 EF4 `Date.now`, the clock of the round's deadline) before any value exists. Since v1.1.8 "native" is judged by the
    `Function.prototype.toString` of a **pristine realm**: a hidden `about:blank` iframe it creates in the form
-   document in the same task, used only when it is a real, fresh child (the page's `createElement`, `appendChild`,
-   `contentWindow` getter, `Reflect.apply` and `getOwnPropertyDescriptor` native by its judge and, v1.4, printing the
-   same text as the frame's own; the window at one of the form window's indices, its `frameElement` the element just
-   made, an empty `about:blank` document, another realm) and then marked, with the frame's own `setAttribute` (v1.4),
-   with the attribute `<mark>-p`. When the page wrapped `createElement` or `appendChild` (v1.4, EF4: a consent manager
-   that blocks scripts and frames until consent wraps the ways to make and add elements it knows of, and its
-   `dispatchEvent` and listener wrappers then refused the whole page, the bench's F19), that frame is removed and a
-   second one is parsed into place as the root's last child with `insertAdjacentHTML` (`<iframe hidden
-   style="display:none !important">`), which counts on the same terms, `insertAdjacentHTML` and the `lastElementChild`
-   getter in place of the first two (a page that enforces Trusted Types refuses the string: no realm); else the page's
-   own `toString` judges, as before. A builtin that is not native, or
+   document in the same task, used only when it is a real, fresh child, proven without calling a function of the page
+   (v1.4, EF5): its window is the one child of the form window at an index that was not there before the frame was
+   added (the page's `contentWindow` getter is never called: a consent manager wraps it to put its own wrappers into
+   every new realm), its `frameElement` the element just made, its `parent` the form window, its `Function` not the
+   form window's, its document an empty `about:blank` without frames; the frame's own `Reflect.apply` then makes every
+   call of the judgement. The page's builtins the frame was made through (`createElement` and `appendChild`, or the
+   others below; `Reflect.apply` and `getOwnPropertyDescriptor`) must be native by its judge, as in v1.4.0: a function
+   of the page there refuses the frame, a `Proxy` or a bound function (native code without a name) does not (EF4 asked
+   them to print the same text as the frame's own, which refused a page with a `Proxy` there and an ordinary timer
+   wrapper that v1.4.0 filled, R1's R-b). When the page's `Reflect.apply` or `getOwnPropertyDescriptor` prints
+   another text than the frame's own, every later call and lookup goes through the frame's, and the frame stays. The
+   frame is marked with its own `setAttribute` (v1.4) with the attribute `<mark>-p`. When the page wrapped
+   `createElement` or `appendChild` (v1.4, EF4: a consent manager that blocks scripts and frames until consent wraps
+   the ways to make and add elements it knows of, and its `dispatchEvent` and listener wrappers then refused the whole
+   page, the bench's F19), that frame is removed and a second one is parsed into place as the root's last child with
+   `insertAdjacentHTML` (`<iframe hidden style="display:none !important">`), which counts on the same terms,
+   `insertAdjacentHTML` and the `lastElementChild` getter in place of the first two (a page that enforces Trusted
+   Types refuses the string: no realm); when that is wrapped too (EF5: a consent manager that wraps every way to add
+   a node it knows of, the parser's included), a third frame made with `createElement` is surrounded by a range
+   collapsed at the end of the root (`createRange`, `selectNodeContents`, `collapse`, `surroundContents` in place
+   of `appendChild`); else the page's own `toString` judges, as before. A builtin that is not native, or
    (with a pristine realm) whose text differs from its pristine counterpart's (a wrapper, a `Proxy`, a bound
    function), is taken from the pristine realm and called on the page's objects; since v1.4 that includes the value
    path (`Reflect.apply`, `getOwnPropertyDescriptor`, `getPrototypeOf`, `hasOwnProperty`, `importKey`/`decrypt`,
@@ -1704,8 +1714,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    value setter and getter, `DataTransfer` and `setData`; and in sign-up mode `RegExp` and `exec`), which was refused
    until then (`URL` with its `origin` getter as a pair; a pristine `setTimeout` runs on the frame's window). It
    refuses with `tampered` (`backend_unavailable`, detail `page_builtins`) when one of them is not native and no
-   pristine realm can stand in: without a trusted pristine realm, any one (as before v1.1.8); with one,
-   `HTMLButtonElement` (an `instanceof` test). The optional ones (`ClipboardEvent`, `DataTransfer`, `setData`,
+   pristine realm can stand in: without a trusted pristine realm, any one (as before v1.1.8; but a replaced
+   `Date.now` gives way to the page's `performance.now` when that is native, one clock for the round's deadline and
+   every check of it, v1.4 EF5, R1's R-a); with one, `HTMLButtonElement` (an `instanceof` test). The optional ones
+   (`ClipboardEvent`, `DataTransfer`, `setData`,
    `getRandomValues`) never refuse: without a pristine one the paste event is left out, a fixed pause used.
    **The awaits (v1.4, EF1b).** The page's global `Promise` and its promises' `then` are not taken and never used
    (until EF1b they had to be native: a zone.js page, which every Angular app is, replaces the one and patches the
@@ -1731,7 +1743,9 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    keep autofill away); and since v1.4 (SR-A L6) when the group of the password field it would fill passes the
    sign-up rule of "Sign-up mode" below on **positive evidence**: its submit control reads as a sign-up and no
    control as a log-in, or, unless every submit control reads as a log-in, a heading or the page's path that reads as
-   a sign-up, or a `new-password` field without a log-in sign (v1.4, EF1: no heading that reads as a log-in,
+   a sign-up, or, in round 1 only (v1.4, EF5, R1's R-c: a bank's password step that sets `new-password` beside a
+   "Next" button follows a login step the site took), a `new-password` field without a log-in sign (v1.4, EF1: no
+   heading that reads as a log-in,
    `triggerText`, and no shown link or control of the group that reads as a forgotten password, `forgotPassword`:
    forgot password, nie pamiętasz hasła, забыли пароль…) (a one-field registration form: an e-mail and one new
    password). A new/repeat pair alone is no such evidence, and a login form that sets `new-password` beside a log-in
@@ -2005,7 +2019,12 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
      v1.4: of a field marked `new-password` only the words a person reads, its labels, `aria-label` and placeholder,
      never its id or name, which a site may set to `current-password` on its sign-up form; of a field marked
      `current-password` whose id or name reads as a sign-up, `new-account-password` on a forum's sign-up form, the
-     same, EF2);
+     same, EF2; a lone field marked `current-password` by its autocomplete only, no word of it, its id and name
+     included, reading as a current password, is none on a form that is plainly a sign-up, EF5: the control that
+     sends it reads as a sign-up and no control of the group as a log-in, the top page's path or title reads as a
+     sign-up and its title not only as a log-in, no heading of the group reads as a log-in and no link or control of
+     the page as a forgotten password; a one-page sign-up whose only password field says `current-password`, the
+     bench's F23; the login mode's check never takes that exception);
      a password field that already holds a value (`password_filled`); change-password words on a heading or the
      submit control (`changePassword`: change, reset, zmień, сменить… a password; `change_password`); a form whose
      action leaves the allowed origins (`form_action`). The method is checked only when the browser sends (step 6's

@@ -116,9 +116,11 @@ read files in its workspace.
   event constructors and the event getters it reads, `click`, `focus`, `blur`, `setTimeout`, the attribute methods,
   the form getters, `URL` and its `origin` getter, `checkValidity`, `requestSubmit`,
   `Reflect.apply`, `Object.getOwnPropertyDescriptor`, `DataTransfer` with its `setData` (the paste's clipboard
-  data: a value goes in there), and `Date.now` (the round's deadline, v1.4 EF4). It calls them only through the
-  `Reflect.apply` it took, so a replacement made **after** the arm (`Function.prototype.call`, a prototype's method or
-  setter, a global) is never called with a value. `clear.js`, which runs after the fill, calls the value getter and
+  data: a value goes in there), and `Date.now` (the round's deadline, v1.4 EF4; the page's `performance.now` when
+  there is no pristine realm and `Date.now` is replaced, EF5). It calls them only through the `Reflect.apply` it took
+  (the pristine realm's when the page's prints another text, EF5), so a replacement made **after** the arm
+  (`Function.prototype.call`, a prototype's method or setter, a global) is never called with a value. `clear.js`,
+  which runs after the fill, calls the value getter and
   setter through `.call`: a replaced `Function.prototype.call` there receives the field and the empty string, never a
   value as an argument, and a script that can replace it can read the field directly anyway (the residual below). The
   origin checks are plain loops, not page methods, and the check itself uses no page method it has not checked.
@@ -126,22 +128,42 @@ read files in its workspace.
   page's own `Function.prototype.toString` is no judge: error-monitoring SDKs replace it so that their wrappers (of
   `addEventListener`, `removeEventListener`, `setTimeout`) print the originals' native text, which hid them from the
   check, and the same trick would hide a hook on the value path. The page function therefore creates a hidden
-  `about:blank` iframe in the form document, in the same task (no page script runs in between), and judges every
-  builtin with that fresh realm's `toString`. It trusts the frame only when the page's `createElement`,
-  `appendChild`, `contentWindow` getter, `Reflect.apply` and `Object.getOwnPropertyDescriptor` (the frame is made and
-  read through them) are native by that judge and print the same text as the frame's own (v1.4: a `Proxy` or a bound
-  function prints native code without the function's name), the frame's window is the form window's child at an index
-  (a script cannot redefine a `WindowProxy` index), its `frameElement` is the element just made and its document an
-  empty `about:blank`. When the page wrapped `createElement` or `appendChild` (v1.4, EF4: a consent manager that
-  blocks scripts and frames until consent wraps every way to make or add an element it knows of, and the page was
-  refused whole, the bench's F19), that frame is removed and a second one is parsed into place with
-  `insertAdjacentHTML`, trusted on the same terms with `insertAdjacentHTML` and the `lastElementChild` getter in place
-  of the first two; a page that wraps those too gives no realm. Otherwise the page's `toString` judges, exactly as
-  before v1.1.8. Either way the only page code that can run between the frame's insertion and its reads is what any
-  insertion of a frame runs: a `load` listener the page put on the document in the capture phase hears the new frame's
-  load synchronously, and could tamper with its realm (the residual below of a script that ran first). It marks the frame with the
-  frame's own `setAttribute` (v1.4: with the page's, which is on no value path, a shop's script-address rewriter kept
-  the realm from being built and had the whole page refused, the bench's F7).
+  `about:blank` iframe in the form document, in the same task (no page script runs in between but the builtins it is
+  made with and its own `load` event, below), and judges every builtin with that fresh realm's `toString`, called
+  through the frame's own `Reflect.apply`. It trusts the frame only when it is proven without calling a function of
+  the page (v1.4, EF5): its window is the one child of the form window at an index that was not there before the frame
+  was added (a script cannot redefine a `WindowProxy` index; the page's `contentWindow` getter is never called, since a
+  consent manager the bench met wraps it to put its own wrappers into every new realm), its `frameElement` is the
+  element just made, its `parent` the form window, its `Function` not the form window's, its document an empty
+  `about:blank` without frames, all read off that window. The page's builtins it was made through must be native by
+  that judge, as in v1.4.0: `createElement` and `appendChild`; when the page wrapped those (v1.4, EF4: a consent manager
+  that blocks scripts and frames until consent wraps every way to make or add an element it knows of, and the page was
+  refused whole, the bench's F19) a second frame parsed into place with `insertAdjacentHTML` and the `lastElementChild`
+  getter; when those are wrapped too (EF5: a newer consent manager wraps the parser's ways as well) a third frame made
+  with `createElement` and surrounded by a range collapsed at the end of the root (`createRange`,
+  `selectNodeContents`, `collapse`, `surroundContents`); and every time `Reflect.apply` and
+  `getOwnPropertyDescriptor`, which every call and lookup went through until then. A frame that does not count is
+  removed before the next way; a page that wraps every way gives no realm. Otherwise the page's `toString` judges,
+  exactly as before v1.1.8. When the page's `Reflect.apply` or `getOwnPropertyDescriptor` prints another text than the
+  frame's own (a `Proxy`, a bound function), every later call and lookup goes through the frame's (EF5), so no
+  function of the page, a `Proxy` included, is called with a value; until EF5 a `Proxy` of `Reflect.apply` left no
+  realm, the page's `toString` judged it native and the fill called it with every value (v1.4.0 likewise). It marks
+  the frame with the frame's own `setAttribute` (v1.4: with the page's, which is on no value path, a shop's
+  script-address rewriter kept the realm from being built and had the whole page refused, the bench's F7).
+  **Why EF5's terms are as strong as EF4's.** EF4 also asked the builtins the frame is made through to print the same
+  text as the frame's own, which a `Proxy` or a bound function does not (they print no name): a page with such a hook
+  there (an anti-fraud kit's) and an ordinary timer wrapper, which v1.4.0 filled, was refused whole (R1's R-b). That
+  test stopped no page that fakes a realm: a page that knows this code tampers with the new realm from a capturing
+  `load` listener, which every insertion of the frame runs synchronously before the frame is read (EF4's own
+  residual), or with a plain hook on a builtin it knows the second or third way uses; and a hook that does not know
+  this code has no reason to touch a realm. What a `Proxy` there can do is what that listener can do, so accepting it
+  gives a page no capability it lacked, while EF5's proof of the frame itself calls no page function (EF4 called the
+  `contentWindow` getter, which a page can fake, and judged the page's `Reflect.apply` through itself). A function
+  of the page there (a wrapper that announces itself, as the consent managers' do, which do patch new frames) still
+  refuses that way, as in v1.4.0. A frame whose realm a creating builtin spoiled is refused when the spoiling shows:
+  its `Reflect.apply` or `toString` not native by itself, a second new child, or a builtin of the table not native by
+  its judge (`pagetest`: a `Proxy` of each creating builtin that replaces the new realm's `Reflect.apply` or its value
+  setter, or adds a second frame: refused).
   **The pristine builtins (v1.4).** Every builtin the page replaced (not native by the judge, or printing another
   text than its pristine counterpart: a wrapper, a `Proxy`, a bound function) is taken from the pristine realm and
   called on the page's objects (the browser's methods and accessors check their receiver's interface, not its realm),
@@ -846,7 +868,12 @@ tab (4.19) can arrange it. What still holds:
   right before the deadline holds the value until the function's next check (one field's paste, a fraction of a
   second) or the clear; the deadline rests on the page's clock (the pristine realm's `Date.now` when the page replaced
   its own), so a system clock set back during a fill lengthens it, and the cancel mark then still stops the function
-  once the clear has run.
+  once the clear has run. Without a pristine realm a replaced `Date.now` gives way to the page's `performance.now`
+  (v1.4, EF5, R1's R-a: a consent manager that blocks the frame beside a timing library's `Date.now`, which v1.4.0
+  filled), judged native by the page's `toString` exactly as `Date.now` was, and the one clock of the deadline and of
+  every check of it (a monotonic one, which a clock set back does not lengthen). With neither native the fill is
+  refused as before: the cancel mark alone cannot stand in, since a late function could send between `vaultd`'s last
+  reading of its slot and its clear, and `vaultd`'s "nothing sent" (a sign-up's record deleted) would be wrong.
 - The tab stays the agent's, emptied. When it could not be emptied, or its URL carries the password (a page script
   sent the form by GET), it is closed. **Page memory** (4.2) applies here, and more so: there is no hand-over
   boundary, the agent keeps the very tab, and after `signup_unclear` (the common case: an error, "e-mail taken") the
@@ -856,7 +883,12 @@ tab (4.19) can arrange it. What still holds:
 - The sign-up mode fills only a sign-up form (the sign-up rule): never a form with a `current-password` field (by
   its autocomplete or its words; a field the page marks `new-password` only by the words a person reads, never its
   id or name: the bench's F5; one marked `current-password` whose id or name reads as a sign-up likewise, a forum's
-  sign-up form: F12), three or more password fields, a password field already filled, a form posting to
+  sign-up form: F12; a lone one marked `current-password` by its autocomplete only on a form that is plainly a
+  sign-up, F23, EF5: its sending control reads as a sign-up and none of its controls as a log-in, the page's path or
+  title reads as a sign-up and its title not only as a log-in, no log-in heading and no forgotten-password link on
+  the page; residual: a login form with all of that, a sign-up control and title but a log-in purpose, would take a
+  new password the site refuses, the record staying unconfirmed), three or more password fields, a password field
+  already filled, a form posting to
   another origin, or one whose submit controls all read as a log-in; never the login field when it holds another
   login (`login_mismatch`). A sign-up control outside the form is clicked only for a field that says it is a new
   one, only when it is the one such control near the form and belongs to no other form, and never beside a log-in
@@ -866,12 +898,16 @@ Accepted: the password is a fresh, random one of a **new** account, made by the 
 nothing else, and the person approved the sign-up on the phone. If in doubt, change it through Vault (the phone makes
 a new one). A login (mode absent) still fills only in `vaultd`'s own tab (4.2), and a stored login never reaches the
 agent's tab (4.4, SR-A M1). A login refuses a form the sign-up rule takes on positive evidence (a sign-up button and no
-log-in control, or, unless every submit control reads as a log-in, a sign-up heading or path, or `new-password` with
-neither a heading that reads as a log-in nor a forgotten-password link or control in the form: some login forms set
-`new-password` to keep the browser's autofill away, FX-V's risk, EF1) and a `new-password` field beside a name or
-another password field; a sign-up never fills a login form. Residual (SR-A L6): a registration form with none of that
+log-in control, or, unless every submit control reads as a log-in, a sign-up heading or path, or, in a login's first
+round, `new-password` with neither a heading that reads as a log-in nor a forgotten-password link or control in the
+form: some login forms set `new-password` to keep the browser's autofill away, FX-V's risk, EF1) and a `new-password`
+field beside a name or another password field; a sign-up never fills a login form. In round 2 (a password step after a
+login step the site took) `new-password` alone is no evidence (v1.4, EF5, R1's R-c: a bank's password step that sets
+it beside a "Next" button, which v1.4.0 filled and EF4 refused); a sign-up heading, control or path still is.
+Residual (SR-A L6): a registration form with none of that
 evidence (no `new-password`, a neutral heading, button and path), or whose only evidence is `new-password` beside a
-log-in heading or a forgotten-password link, looks like a login form and is filled as one when a login lands on it;
+log-in heading or a forgotten-password link, or, in round 2, `new-password` alone (the shape an unknown login's
+first step can bring up), looks like a login form and is filled as one when a login lands on it;
 it is on the record's own origin, so nothing leaves the site. The reverse stays refused: a login form whose only
 mark is `new-password`, with a neutral heading and button and no forgotten-password link, has the shape of a
 one-field registration form and is refused (`no_login_form`, `signup`), nothing filled.
