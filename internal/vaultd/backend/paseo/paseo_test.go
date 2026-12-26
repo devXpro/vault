@@ -491,6 +491,8 @@ func r(marks ...string) paseotest.Reading {
 			rd.Bd = true
 		case "em":
 			rd.Em = true
+		case "es":
+			rd.Es = true
 		}
 	}
 	return rd
@@ -666,6 +668,21 @@ func TestWatch(t *testing.T) {
 			backend.Timeout, "watch", -10, 1, false},
 		{"still loading the next page at the end", nil, [][]paseotest.Reading{{r("loading", "mv")}},
 			backend.Done, "", -10, 1, true},
+		// EF8 (the bench's F33): a new document with an HTTP error status (a 429 interim page that posts the form again)
+		// keeps the watch going and is never done: the site's answer after it decides; still there at the end it is
+		// timeout/error_status, on another origin too (SR-D I1), and after a login-only round never login_sent (SR-D
+		// I2). A slow page that finishes loading, or the page after a redirect, is done as before.
+		{"a 429 interim page, then the form again", nil,
+			[][]paseotest.Reading{append(times(6, r("mv", "es")), r("pw", "mv"))}, backend.Rejected, "asked_again", 8, 1,
+			false},
+		{"an error status to the end", nil, [][]paseotest.Reading{{r("mv", "es")}}, backend.Timeout, "error_status", -10,
+			1, false},
+		{"an error status on another origin", nil, [][]paseotest.Reading{{r("away", "es")}}, backend.Timeout,
+			"error_status", -10, 1, false},
+		{"login step, an error status to the end", loginStep, [][]paseotest.Reading{{r("mv", "es")}}, backend.Timeout,
+			"error_status", -10, 1, false},
+		{"a slow next page that finishes loading", nil,
+			[][]paseotest.Reading{append(times(6, r("loading", "mv")), r("mv"))}, backend.Done, "", 7, 1, true},
 		{"nothing asked, never settled: done at the end", nil,
 			[][]paseotest.Reading{alternate(80, r(), r("kept"))},
 			backend.Done, "", -10, 1, true},

@@ -528,11 +528,11 @@ func TestWordsFile(t *testing.T) {
 // A sign-up's watch never ends with a login's outcome, whatever the probe reads (EF2, the bench's F11): every
 // reading, early or at the end, is signed_up, signup_unclear or "keep watching" (early only).
 func TestSignupWatchOutcomes(t *testing.T) {
-	const flags = 17
+	const flags = 18
 	for bits := range 1 << flags {
 		b := func(i int) bool { return bits&(1<<i) != 0 }
 		r := reading{O: b(0), Pw: b(1), Otp: b(2), Lg: b(3), Err: b(4), Kept: b(5), Rs: b(6), Mv: b(7), Cap: b(8),
-			Li: b(9), Nx: b(10), Fe: b(11), Ac: b(12), Nq: b(13), St: b(14), Rz: b(15), Bd: b(16)}
+			Li: b(9), Nx: b(10), Fe: b(11), Ac: b(12), Nq: b(13), St: b(14), Rz: b(15), Bd: b(16), Es: b(17)}
 		for _, same := range []int{1, 2, sameDocDone} {
 			for _, early := range []bool{true, false} {
 				res, ok := decideSignup(r, same, early)
@@ -566,6 +566,10 @@ func TestSignupWatchOutcomes(t *testing.T) {
 					t.Fatalf("%+v (early %v): no_effect", r, early)
 				case res.Outcome == SignupUnclear && res.Detail == "form_stays" && r.Rz:
 					t.Fatalf("%+v: form_stays for a reset form", r)
+				case res.Outcome == SignedUp && r.Es && !r.Otp && !r.Pw && !r.Ac:
+					// EF8 (F33): an HTTP error status after the send is never signed_up (a code step or the account
+					// page aside).
+					t.Fatalf("%+v (early %v): signed_up on an HTTP error status", r, early)
 				case res.Outcome == SignedUp && r.Bd && r.O && !r.Otp && !r.Pw:
 					// EF7 (F36): a bare answer document (which holds no field) is never signed_up.
 					t.Fatalf("%+v: signed_up on a bare answer", r)
@@ -581,11 +585,11 @@ func TestSignupWatchOutcomes(t *testing.T) {
 // never for a page that offers a log-in without a session or shows the login step again,
 // login_sent never for the login step drawn anew.
 func TestLoginWatchHonest(t *testing.T) {
-	const flags = 17
+	const flags = 18
 	for bits := range 1 << flags {
 		b := func(i int) bool { return bits&(1<<i) != 0 }
 		r := reading{O: b(0), Pw: b(1), Otp: b(2), Lg: b(3), Err: b(4), Kept: b(5), Rs: b(6), Mv: b(7), Cap: b(8),
-			Fe: b(9), Nq: b(10), St: b(11), Ls: b(12), Lo: b(13), Ck: b(15), Em: b(16)}
+			Fe: b(9), Nq: b(10), St: b(11), Ls: b(12), Lo: b(13), Ck: b(15), Em: b(16), Es: b(17)}
 		afterPassword := b(14)
 		for _, same := range []int{1, 2, sameDocDone} {
 			for _, early := range []bool{true, false} {
@@ -616,6 +620,13 @@ func TestLoginWatchHonest(t *testing.T) {
 					t.Fatalf("%+v (early %v): rejected with no request after the send", r, early)
 				case res.Outcome == Rejected && r.Cap && r.Ck && (r.Pw || r.Lg) && !r.Err && !r.Em && !early:
 					t.Fatalf("%+v: rejected beside a challenge that came up after the send", r)
+				case res.Outcome == Done && r.Es:
+					// EF8 (F33, SR-D I1): an interim answer (a new document with an HTTP error status) is never done,
+					// on another origin either.
+					t.Fatalf("%+v (early %v): done on an HTTP error status", r, early)
+				case res.Outcome == LoginSent && r.Es:
+					// EF8 (SR-D I2): an interim error page after the login step is never login_sent.
+					t.Fatalf("%+v (early %v): login_sent on an HTTP error status", r, early)
 				case res.Detail == "password_form" && r.Em:
 					// SR-D L1: the site's error message says it refused the password: never password_form.
 					t.Fatalf("%+v: password_form beside the site's error message", r)
