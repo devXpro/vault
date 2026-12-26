@@ -863,6 +863,17 @@ const pages = {
     `<h1>Create your account</h1><form action="/submit" method="post"><input name="email" type="email"
     autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
     type="submit">Sign up</button></form>`}`),
+  // SR-C L3: a page that wraps setTimeout (so the fill takes the pristine frame's timer) and removes every iframe added
+  // to it (an iframe blocker), right after the arm; a sign-up form posting to /submit (?login=1: a login form). The
+  // removals are counted in window.__removed.
+  '/sr-c/removed': (u) => page(`<script>(() => { const st = window.setTimeout;
+    window.setTimeout = function setTimeout(f, ms, ...a) { return st(f, ms, ...a); }; })();
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => {
+      if (n.tagName === 'IFRAME') { n.remove(); window.__removed = (window.__removed || 0) + 1; } })))
+      .observe(document, { childList: true, subtree: true });</script>${u.searchParams.has('login') ?
+    `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create your account</h1><form action="/submit"
+    method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
+    autocomplete="new-password"><button type="submit">Sign up</button></form>`}`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4241,5 +4252,30 @@ test('SR-C M1: a page with an element named "1" and no frame builds the pristine
   assert.equal(x.slot.s, 'submitted');
   await login.waitForURL('**/submit');
   assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await login.close();
+});
+
+test('SR-C L3: a page that removes the pristine frame the fill takes its timer from no longer holds the fill at its first pause until vaultd reports the form sent: the fill function stops at its next check, empties what it filled, records error/page_builtins (nothing sent: a sign-up\'s record goes) and nothing is posted, also after the clear; a login likewise', async () => {
+  const own = await tab('/sr-c/removed');
+  const mark = newMark();
+  const before = got.site.length;
+  const t0 = Date.now();
+  const r = await engineRound(own, { t: SIGNUP_TIME, mark });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.ok(await own.evaluate(() => window.__removed >= 1), 'the test must see the page remove the frame');
+  assert.deepEqual(r.slot, { s: 'error', l: false, p: false, d: 'page_builtins' }, '2009248: received until vaultd gave up');
+  assert.ok(Date.now() - t0 < 4000, 'no stall');
+  await sleep(1500);
+  assert.equal(got.site.length, before, 'nothing posted, after the clear either');
+  assert.deepEqual(await values(own), [], 'no value left');
+  await own.close();
+
+  const login = await tab('/sr-c/removed?login=1');
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password');
+  assert.deepEqual(x.slot, { s: 'error', l: false, p: false, d: 'page_builtins' });
+  await sleep(1000);
+  assert.equal(got.site.length, before, 'nothing posted');
+  assert.deepEqual(await values(login), []);
   await login.close();
 });

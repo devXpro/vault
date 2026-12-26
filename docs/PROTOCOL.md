@@ -1716,7 +1716,10 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    path (`Reflect.apply`, `getOwnPropertyDescriptor`, `getPrototypeOf`, `hasOwnProperty`, `importKey`/`decrypt`,
    `JSON.parse`, `TextDecoder` and `decode`, `atob`, `charCodeAt`, `Uint8Array`, `InputEvent`, `dispatchEvent`, the
    value setter and getter, `DataTransfer` and `setData`; and in sign-up mode `RegExp` and `exec`), which was refused
-   until then (`URL` with its `origin` getter as a pair; a pristine `setTimeout` runs on the frame's window). It
+   until then (`URL` with its `origin` getter as a pair; a pristine `setTimeout` runs on the form window, SR-C L3: a
+   removed frame's window never fires its timers, and when the page removes the frame while anything of it serves
+   (an iframe blocker), the change handler stops at its next check of the deadline, empties what it filled and records
+   `error`, detail `page_builtins`: `backend_unavailable`, nothing sent). It
    refuses with `tampered` (`backend_unavailable`, detail `page_builtins`) when one of them is not native and no
    pristine realm can stand in: without a trusted pristine realm, any one (as before v1.1.8; but a replaced
    `Date.now` gives way to the page's `performance.now` when that is native, one clock for the round's deadline and

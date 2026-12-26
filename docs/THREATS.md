@@ -185,7 +185,12 @@ read files in its workspace.
   cookie banner is accepted made every fill on that site impossible (the bench's F1), while a `Proxy` around a
   value-path builtin passed as native and was called with the value. The refusal stays where no pristine builtin can
   stand in: without a trusted pristine realm (a replaced value-path builtin refuses, judged by the page's `toString`
-  as before v1.1.8), and for `HTMLButtonElement` (an `instanceof` test). The optional ones (`DataTransfer`,
+  as before v1.1.8), and for `HTMLButtonElement` (an `instanceof` test). A page that removes the frame while
+  anything of it serves (an iframe blocker) gets no fill: the change handler stops at its next check (before the
+  decryption, before each field, before the send), empties what it filled and reports `page_builtins`, nothing sent
+  (SR-C L3: until then the frame's timer never fired, the fill stalled at its first pause and `vaultd` kept the
+  sign-up's record as if the form had gone out); every timer runs on the form window, which a removed frame's
+  `setTimeout` still serves. The optional ones (`DataTransfer`,
   `setData`, `ClipboardEvent`, `getRandomValues`) never refuse: without a realm to take them from, a replaced one is
   left out (no paste event, a fixed pause). **The awaits (v1.4, EF1b).** The key and the decrypted bytes each pass an
   `await`, and the fill's pauses are awaited too. Until EF1b the page's `Promise` and its promises' `then` had to be

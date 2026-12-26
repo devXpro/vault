@@ -503,9 +503,14 @@
     B.urlOrigin = P.urlOrigin;
     if (!native(B.URL) || !native(B.urlOrigin)) intact = false;
   }
-  // A pristine timer runs on its own window (the frame stays until clear.js removes it); when nothing was taken from
-  // the frame, it goes at once and the page is as before.
-  const timerWin = P && B.setTimeout === P.setTimeout ? realm.iw : win;
+  // Every timer runs on the form window, a pristine one too (SR-C L3: a removed frame's window never fires its timers,
+  // so a page that removes the frame would hold a pause for ever; the frame's setTimeout called on the form window
+  // fires, the frame there or not, in Chromium and Firefox). The frame stays while anything of it serves (until
+  // clear.js removes it); when nothing was taken from it, it goes at once and the page is as before.
+  const timerWin = win;
+  // The frame realm's own isConnected getter, read while the frame is in the page (a removed frame's window gives
+  // nothing): onTime's check that the page did not remove a frame the fill still takes builtins from (SR-C L3).
+  const connected = realm && pristineUsed ? desc(realm.iw.Node.prototype, 'isConnected').get : null;
   const dropRealm = () => {
     try { if (realm) realm.frame.remove(); } catch (e) { /* ignore */ }
   };
@@ -548,9 +553,18 @@
   // The round's deadline and the cancel mark (EF4, the header). end is set when the round is armed. late() names the
   // one that has passed ("deadline", "cancelled"), "" while neither; a clock that fails or gives no number counts as
   // passed. onTime() throws LATE when one has: the change handler then empties what it filled and records "late".
+  // SR-C L3: it throws GONE when the pristine frame serves and the page removed it (an iframe blocker): the frame's
+  // realm is detached, and what of it still works there (its crypto's promises, its events) is not something to send
+  // with; the change handler then empties what it filled and records error/page_builtins, nothing sent. Its connected
+  // state is read with the frame realm's own isConnected getter (connected, above).
   let end = Infinity;
   const LATE = { __proto__: null };
+  const GONE = { __proto__: null };
   let lateWhy = '';
+  const frameGone = () => {
+    if (!connected) return false;
+    try { return A(connected, realm.frame, []) !== true; } catch (e) { return true; }
+  };
   const late = () => {
     try {
       if (!(A(B.now, clock, []) <= end)) return 'deadline';
@@ -562,6 +576,7 @@
   const onTime = () => {
     lateWhy = late();
     if (lateWhy) throw LATE;
+    if (frameGone()) throw GONE;
   };
   const getV = (f) => A(B.getValue, f, []);
   const setV = (f, v) => A(B.setValue, f, [v]);
@@ -1268,6 +1283,7 @@
       // A late round (EF4) stopped before it sent: the fields it filled are emptied. A sign-up whose control was
       // clicked may have gone out: say so, never "nothing sent".
       if (e === LATE) put('late', { d: lateWhy, l, p });
+      else if (e === GONE) put('error', { d: 'page_builtins', l, p });
       else if (SIGNUP && clicked) put('submitted', { l, p, d: 'page_error' });
       else put('error');
     } finally {
