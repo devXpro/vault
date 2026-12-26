@@ -19,8 +19,9 @@
   // pristine realm instead, the value path's too (v1.4, EF1), so that the fill never calls page code with a value;
   // without a pristine realm such a replacement refuses the fill. A page script that ran first could still fake the
   // realm (docs/THREATS.md 4.2).
-  // They are called through the Reflect.apply taken here, never through a method looked up later, so a replacement
-  // made after this point (Function.prototype.call, TextDecoder.prototype.decode, the value setter) is never used.
+  // They are called through the Reflect.apply taken here (the pristine realm's when the page's is no twin of it, EF5),
+  // never through a method looked up later, so a replacement made after this point (Function.prototype.call,
+  // TextDecoder.prototype.decode, the value setter) is never used.
   // The page's global Promise and its then are never used (v1.4, EF1b): the awaits run on this function realm's own
   // promises (below), so a page that replaced them (zone.js, which Angular loads) is filled like any other.
   //
@@ -189,16 +190,19 @@
     if (SIGNUP) toSignupDoc(window);
     else toFormDoc(window);
   }
-  const A = win.Reflect.apply;
-  const gopd = win.Object.getOwnPropertyDescriptor;
-  // Native code reads "function name() { [native code] }", as the given Function.prototype.toString (judge) prints it.
-  // Compared character by character (whitespace aside), so that no page builtin (a RegExp or String method) decides it.
+  // Every call (A) and descriptor lookup (gopd) goes through these two: the page's own, else, once the pristine realm
+  // below stands and the page's are no twins of its own (a Proxy, a bound function: EF5, R1 R-b), the frame's.
+  let A = win.Reflect.apply;
+  let gopd = win.Object.getOwnPropertyDescriptor;
+  // Native code reads "function name() { [native code] }", as the given Function.prototype.toString (judge) prints it,
+  // called through ap (A by default). Compared character by character (whitespace aside), so that no page builtin (a
+  // RegExp or String method) decides it.
   const HEAD = 'function';
   const TAIL = '(){[nativecode]}';
-  const nativeBy = (judge, f) => {
+  const nativeBy = (judge, f, ap = A) => {
     try {
       if (typeof f !== 'function') return false;
-      const s = A(judge, f, []);
+      const s = ap(judge, f, []);
       if (typeof s !== 'string') return false;
       let t = '';
       for (let i = 0; i < s.length; i++) {
@@ -216,26 +220,29 @@
     }
   };
   // The pristine realm (docs/THREATS.md "Page builtins"): a hidden about:blank frame made here, in this task, so that
-  // no page script runs between its creation and the reads below. Its Function.prototype.toString judges every builtin:
-  // the page's own one may be a wrapper that prints other wrappers as native code (an error-monitoring SDK does).
-  // The frame counts only when it is a real, fresh child of win: the page's builtins that make it (createElement and
-  // appendChild, or insertAdjacentHTML and the lastElementChild getter, or createElement and the range's; and
-  // Reflect.apply and getOwnPropertyDescriptor, which every call and lookup here goes through) are native by its judge
-  // and print the same text as the frame's own (a Proxy or a bound function prints no name), its window is the one
-  // child of win at an index that was not there before the frame was added (an index of a WindowProxy cannot be
-  // redefined by a script), its frameElement is the element made here, its document an empty about:blank, its realm
-  // not win's. The window is read at that index, never through the page's contentWindow getter (EF5: a consent manager
-  // wraps it to patch every new frame's realm with its own wrappers); a contentWindow getter that is native and the
-  // frame's twin must give the same window. The frame is made with createElement and appendChild, else (EF4, bench
-  // F19: a consent manager that blocks scripts and frames until consent wraps those two, and the other ways to make or
-  // add an element it knows of) parsed into place with insertAdjacentHTML, else (EF5: one that wraps every way to add a
-  // node it knows of, the parser's too) a range collapsed at the end of the root surrounds it; a frame that does not
-  // count is removed before the next way. Else (realm null) the check runs as before v1.1.8, judged by the page's
-  // toString. Only then is the frame marked, with its own setAttribute (the page's is no part of the realm and may be
-  // wrapped, EF1 F7): <mark>-p, which clear.js removes, aria-hidden and hidden.
+  // no page script runs between its creation and the reads below (but what the creating builtins and the frame's own
+  // load event run). Its Function.prototype.toString judges every builtin: the page's own one may be a wrapper that
+  // prints other wrappers as native code (an error-monitoring SDK does).
+  // The frame is proven without calling a function of the page (EF5, R1 R-b): its window is the one child of win at an
+  // index that was not there before the frame was added (an index of a WindowProxy cannot be redefined by a script; the
+  // page's contentWindow getter, which a consent manager wraps to patch every new frame's realm, is never called), its
+  // frameElement is the element made here, its parent win, its Function not win's, its document an empty about:blank
+  // without frames, all read off that window. Its own Reflect.apply then makes every call of the judgement. The page's
+  // builtins that made it (createElement and appendChild, or insertAdjacentHTML and the lastElementChild getter, or
+  // createElement and the range's; and Reflect.apply and getOwnPropertyDescriptor) must be native by its judge, as in
+  // v1.4.0: a function of the page there is refused, a Proxy or a bound function (which print native code without a
+  // name) is not (EF4 asked for twins; that refused harmless hooks and stopped no page that knows this code, which can
+  // tamper with the new realm from a capturing load listener as well). When the page's Reflect.apply or
+  // getOwnPropertyDescriptor is no twin of the frame's, every later call and lookup goes through the frame's (A, gopd
+  // above), so that no page function is ever called with a value. The frame is made with createElement and
+  // appendChild, else (EF4, bench F19: a consent manager that blocks scripts and frames until consent wraps those two,
+  // and the other ways to make or add an element it knows of) parsed into place with insertAdjacentHTML, else (EF5:
+  // one that wraps every way to add a node it knows of, the parser's too) a range collapsed at the end of the root
+  // surrounds it; a frame that does not count is removed before the next way. Else (realm null) the check runs as
+  // before v1.1.8, judged by the page's toString. Only then is the frame marked, with its own setAttribute (the page's
+  // is no part of the realm and may be wrapped, EF1 F7): <mark>-p, which clear.js removes, aria-hidden and hidden.
   const PRISTINE = CFG.m + '-p';
   const realm = (() => {
-    const cw = (A(gopd, null, [win.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get;
     // win's children at their indices, in a table without a prototype (n: how many).
     const children = () => {
       const out = { __proto__: null, n: 0 };
@@ -247,8 +254,7 @@
       }
       return out;
     };
-    // One way: make() adds the frame and returns it with made(twin, iw), which tells whether the builtins it called are
-    // twins of the frame's own.
+    // One way: make() adds the frame and returns it with the page's builtins it called (used).
     const attempt = (make) => {
       let frame = null;
       try {
@@ -267,43 +273,45 @@
           }
         }
         // Exactly one new child (none: the frame got no window; two: something else was added meanwhile).
-        const T = added === 1 ? iw.Function.prototype.toString : null;
-        const d = T ? iw.document : null;
-        const fresh = !!T && iw !== win && iw.Function !== win.Function && iw.parent === win &&
-          iw.frameElement === frame && iw.location.href === 'about:blank' && !!d.body && d.body.firstChild === null &&
-          iw.frames.length === 0;
-        const twin = (f, g) => nativeBy(T, f) && A(T, f, []) === A(T, g, []);
-        if (fresh && nativeBy(T, T) && twin(A, iw.Reflect.apply) && twin(gopd, iw.Object.getOwnPropertyDescriptor) &&
-          (!twin(cw, (A(gopd, null, [iw.HTMLIFrameElement.prototype, 'contentWindow']) || {}).get) ||
-            A(cw, frame, []) === iw) && m.made(twin, iw)) {
-          const mark = iw.Element.prototype.setAttribute;
-          A(mark, frame, [PRISTINE, '']);
-          A(mark, frame, ['aria-hidden', 'true']);
-          A(mark, frame, ['hidden', '']);
-          return { iw, T, frame };
+        if (added === 1) {
+          const iA = iw.Reflect.apply;
+          const iGopd = iw.Object.getOwnPropertyDescriptor;
+          const T = iw.Function.prototype.toString;
+          const d = iw.document;
+          const fresh = iw !== win && iw.Function !== win.Function && iw.parent === win && iw.frameElement === frame &&
+            iw.location.href === 'about:blank' && !!d.body && d.body.firstChild === null && iw.frames.length === 0;
+          const ok = (f) => nativeBy(T, f, iA);
+          const used = m.used;
+          let made = true;
+          for (let i = 0; i < used.length; i++) made = made && ok(used[i]);
+          if (fresh && ok(T) && ok(iA) && ok(iGopd) && ok(A) && ok(gopd) && made) {
+            const mark = iw.Element.prototype.setAttribute;
+            iA(mark, frame, [PRISTINE, '']);
+            iA(mark, frame, ['aria-hidden', 'true']);
+            iA(mark, frame, ['hidden', '']);
+            const twin = (f, g) => iA(T, f, []) === iA(T, g, []);
+            return { iw, T, frame, iA, iGopd, own: twin(A, iA) && twin(gopd, iGopd) };
+          }
         }
       } catch (e) { /* this way gives no pristine realm */ }
       try { if (frame) frame.remove(); } catch (e) { /* ignore */ }
       return null;
     };
-    const lastChild = (w) => (A(gopd, null, [w.Element.prototype, 'lastElementChild']) || {}).get;
     return attempt(() => {
       const make = win.Document.prototype.createElement;
       const add = win.Node.prototype.appendChild;
       const frame = A(make, doc, ['iframe']);
       frame.style.cssText = 'display:none !important'; // CSSOM: a CSP without unsafe-inline blocks only the attribute
       A(add, doc.documentElement, [frame]);
-      return { frame, made: (twin, iw) => twin(make, iw.Document.prototype.createElement) &&
-        twin(add, iw.Node.prototype.appendChild) };
+      return { frame, used: [make, add] };
     }) || attempt(() => {
       // Parsed as the root's last child (the body's context, as browsers parse for the root); hidden by its attribute
       // when a CSP blocks the style attribute. A page that enforces Trusted Types refuses the string: no realm.
       const put = win.Element.prototype.insertAdjacentHTML;
-      const last = lastChild(win);
+      const last = (A(gopd, null, [win.Element.prototype, 'lastElementChild']) || {}).get;
       A(put, doc.documentElement, ['beforeend', '<iframe hidden style="display:none !important"></iframe>']);
       const frame = A(last, doc.documentElement, []);
-      return { frame, made: (twin, iw) => twin(put, iw.Element.prototype.insertAdjacentHTML) &&
-        twin(last, lastChild(iw)) };
+      return { frame, used: [put, last] };
     }) || attempt(() => {
       // A range collapsed at the end of the root (the place appendChild gives) surrounds the frame: the DOM inserts it
       // there itself, through no insertion method of the page.
@@ -318,11 +326,15 @@
       A(select, r, [doc.documentElement]);
       A(collapse, r, [false]);
       A(surround, r, [frame]);
-      return { frame, made: (twin, iw) => twin(make, iw.Document.prototype.createElement) &&
-        twin(range, iw.Document.prototype.createRange) && twin(select, iw.Range.prototype.selectNodeContents) &&
-        twin(collapse, iw.Range.prototype.collapse) && twin(surround, iw.Range.prototype.surroundContents) };
+      return { frame, used: [make, range, select, collapse, surround] };
     });
   })();
+  // The page's Reflect.apply or getOwnPropertyDescriptor is no twin of the frame's: the frame's serve from here on, and
+  // the frame stays until clear.js removes it.
+  if (realm && !realm.own) {
+    A = realm.iA;
+    gopd = realm.iGopd;
+  }
   const fnText = realm ? realm.T : win.Function.prototype.toString;
   const native = (f) => nativeBy(fnText, f);
   const desc = (proto, name) => A(gopd, null, [proto, name]) || {};
@@ -399,8 +411,9 @@
   // crypto.subtle's importKey and decrypt, JSON.parse, TextDecoder and decode, atob, charCodeAt, Uint8Array, InputEvent,
   // dispatchEvent, the value setter and getter, the paste's DataTransfer and setData, and in sign-up mode RegExp and
   // exec). Only the page's own can serve for OWN: HTMLButtonElement (an instanceof test answers only with the page's
-  // own constructor); Reflect.apply and getOwnPropertyDescriptor were checked with the realm. One of those that is not
-  // native refuses the fill (tampered), and so does any other one when there is no pristine realm (judged by the
+  // own constructor); Reflect.apply and getOwnPropertyDescriptor, through which the frame was made (with a realm, the
+  // frame's serve once the page's are no twins, above). One of those that is not native refuses the fill (tampered),
+  // and so does any other one when there is no pristine realm (judged by the
   // page's toString, as before v1.1.8). The optional ones (the paste's ClipboardEvent, DataTransfer and setData,
   // getRandomValues) are taken from the realm the same way, and without one are checked where they are used (the paste
   // event is left out, a fixed pause), never a refusal. The page's Promise and then are not taken at all (EF1b: the
@@ -410,7 +423,7 @@
   const same = (a, b) => {
     try { return A(fnText, a, []) === A(fnText, b, []); } catch (e) { return false; }
   };
-  let pristineUsed = false;
+  let pristineUsed = !!realm && !realm.own; // the frame's Reflect.apply and getOwnPropertyDescriptor serve
   let intact = native(fnText);
   for (const k in B) {
     if ((k === 'requestSubmit' || k === 'submitter') && !B[k]) continue; // older browsers: optional
