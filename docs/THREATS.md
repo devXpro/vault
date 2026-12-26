@@ -130,10 +130,14 @@ read files in its workspace.
   check, and the same trick would hide a hook on the value path. The page function therefore creates a hidden
   `about:blank` iframe in the form document, in the same task (no page script runs in between but the builtins it is
   made with and its own `load` event, below), and judges every builtin with that fresh realm's `toString`, called
-  through the frame's own `Reflect.apply`. It trusts the frame only when it is proven without calling a function of
-  the page (v1.4, EF5): its window is the one child of the form window at an index that was not there before the frame
-  was added (a script cannot redefine a `WindowProxy` index; the page's `contentWindow` getter is never called, since a
-  consent manager the bench met wraps it to put its own wrappers into every new realm), its `frameElement` is the
+  through the frame's own `Reflect.apply`. It trusts the frame only when it is proven off the frame's own window (v1.4,
+  EF5): that window is the one new child of the form window at an index below the window's real number of children
+  (there an index is the child's `WindowProxy`, which no script can redefine), read up to the first value that is not
+  a window (SR-C M1: past the real children `window[i]` is an ordinary lookup through the window's prototype chain,
+  which the page controls, so an element with `id="1"` used to count as a second new child and left an ordinary page
+  without a realm; the read that ends the list may run a getter the page put there, the one page function the proof
+  can meet); the page's `contentWindow` getter is never called, since a consent manager the bench met wraps it to put
+  its own wrappers into every new realm. Its `frameElement` is the
   element just made, its `parent` the form window, its `Function` not the form window's, its document an empty
   `about:blank` without frames, all read off that window. The page's builtins it was made through must be native by
   that judge, as in v1.4.0: `createElement` and `appendChild`; when the page wrapped those (v1.4, EF4: a consent manager
@@ -215,7 +219,9 @@ read files in its workspace.
   values that are never filled. Not a replaced builtin and not a new class: a script in the tab at that moment reads
   the fields as well (the timing note below). A page that knows this code can still fake the frame (hook the creating
   builtins, plant a tampered child at an index, or tamper with the new realm from a capturing `load` listener:
-  Chromium fires an inserted frame's `load` synchronously, before the page function reads the realm) as it could
+  Chromium fires an inserted frame's `load` synchronously, before the page function reads the realm; or, SR-C M1, keep
+  the frame out of the document with a `documentElement` getter and hand out a forged window, an object whose own
+  `window` is itself, from an index getter on the window's prototype chain) as it could
   replace `toString` before; a faked realm now lends its own builtins to the fill where before it only lied about
   the page's, the same capability. What is and is not possible
   in the main world: a script that ran in the page before can replace anything there, including

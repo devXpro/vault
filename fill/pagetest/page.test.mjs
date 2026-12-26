@@ -854,6 +854,15 @@ const pages = {
   }[u.searchParams.get('m')] || ''}<form action="/submit" method="post"><input name="email" type="email">
     <input name="password" type="password" autocomplete="new-password"><input name="password2" type="password"
     autocomplete="new-password"><button type="submit">Sign up</button></form>${CHALLENGE.badge}`),
+  // SR-C M1: an ordinary page with no frame and an element named "1" (a numbered step), beside a sign-up form posting
+  // to /submit (?login=1: a login form); ?wrap=1 also wraps setTimeout (a timing library), so the fill takes its
+  // timers from the pristine frame and keeps it. Until SR-C, window[1] (the element) read as a second new child.
+  '/sr-c/id1': (u) => page(`${u.searchParams.has('wrap') ? `<script>(() => { const st = window.setTimeout;
+    window.setTimeout = function setTimeout(f, ms, ...a) { return st(f, ms, ...a); }; })();</script>` : ''}
+    <p id="1">Step 1 of 2</p>${u.searchParams.has('login') ? `<form action="/submit" method="post">${LOGIN_FORM}</form>` :
+    `<h1>Create your account</h1><form action="/submit" method="post"><input name="email" type="email"
+    autocomplete="username"><input name="password" type="password" autocomplete="new-password"><button
+    type="submit">Sign up</button></form>`}`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4203,4 +4212,34 @@ test('EF5 F24: a sign-up answered with the form again and the site\'s message th
     assert.deepEqual([pr.pw, pr.cap], [true, cap], m);
     await own.close();
   }
+});
+
+test('SR-C M1: a page with an element named "1" and no frame builds the pristine realm (the proof reads the window\'s children only up to the first value that is not a window, never the element): beside a wrapped setTimeout the fill takes the frame\'s timer and keeps the frame, the sign-up and the login go through (2009248: no realm, refused page_builtins)', async () => {
+  for (const q of ['', '?wrap=1']) {
+    const own = await tab('/sr-c/id1' + q);
+    assert.equal(await own.evaluate(() => window[1] instanceof HTMLParagraphElement), true,
+      'the test must see window[1] reach the element');
+    assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES }, q);
+    const mark = newMark();
+    let frames = null;
+    const before = got.site.length;
+    const r = await engineRound(own, { t: SIGNUP_TIME, mark, before: async (p) => { frames = await pristineFrames(p, mark); } });
+    assert.deepEqual(r.armed, { a: 'armed_signup', d: '' }, q);
+    assert.deepEqual(frames, q ? [{ display: 'none', h: 0 }] : [], `${q}: the frame stays only for its timer`);
+    assert.equal(r.slot.s, 'submitted', q);
+    await own.waitForURL('**/submit');
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    await own.close();
+  }
+  const login = await tab('/sr-c/id1?wrap=1&login=1');
+  const m = newMark();
+  let f = null;
+  const x = await vaultdRound(login, { mark: m, selector: 'input[name=u]', between: async (p) => { f = await pristineFrames(p, m); } });
+  assert.equal(x.armed, 'armed_password');
+  assert.deepEqual(f, [{ display: 'none', h: 0 }], 'the login keeps the frame for its timer');
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await login.close();
 });

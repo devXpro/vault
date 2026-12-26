@@ -224,11 +224,16 @@
   // no page script runs between its creation and the reads below (but what the creating builtins and the frame's own
   // load event run). Its Function.prototype.toString judges every builtin: the page's own one may be a wrapper that
   // prints other wrappers as native code (an error-monitoring SDK does).
-  // The frame is proven without calling a function of the page (EF5, R1 R-b): its window is the one child of win at an
-  // index that was not there before the frame was added (an index of a WindowProxy cannot be redefined by a script; the
-  // page's contentWindow getter, which a consent manager wraps to patch every new frame's realm, is never called), its
-  // frameElement is the element made here, its parent win, its Function not win's, its document an empty about:blank
-  // without frames, all read off that window. Its own Reflect.apply then makes every call of the judgement. The page's
+  // The frame is proven off its own window (EF5, R1 R-b): that window is the one new child of win at an index below
+  // win's real number of children (an index there is the child's WindowProxy, which no script can redefine), read
+  // until the first value that is not a window (SR-C M1: past the real children win[i] is an ordinary lookup through
+  // win's prototype chain, which the page controls: an element named "1", a getter on Object.prototype; that last read
+  // may run such a getter, the only page code the proof can meet); the page's contentWindow getter, which a consent
+  // manager wraps to patch every new frame's realm, is never called. Its frameElement is the element made here, its
+  // parent win, its Function not win's, its document an empty about:blank without frames, all read off that window.
+  // Its own Reflect.apply then makes every call of the judgement. A page that knows this code can still fake the realm
+  // (docs/THREATS.md 4.2: a capturing load listener, or a documentElement getter that keeps the frame out of the
+  // document beside an index getter that hands out a forged window). The page's
   // builtins that made it (createElement and appendChild, or insertAdjacentHTML and the lastElementChild getter, or
   // createElement and the range's; and Reflect.apply and getOwnPropertyDescriptor) must be native by its judge, as in
   // v1.4.0: a function of the page there is refused, a Proxy or a bound function (which print native code without a
@@ -244,12 +249,13 @@
   // is no part of the realm and may be wrapped, EF1 F7): <mark>-p, which clear.js removes, aria-hidden and hidden.
   const PRISTINE = CFG.m + '-p';
   const realm = (() => {
-    // win's children at their indices, in a table without a prototype (n: how many).
+    // win's children at their indices, in a table without a prototype (n: how many), up to the first value that is
+    // not a window (its own "window" is itself only on a WindowProxy, where it is unforgeable).
     const children = () => {
       const out = { __proto__: null, n: 0 };
       for (let i = 0; i < 1000; i++) {
         const w = win[i];
-        if (w === undefined) break;
+        if (w === undefined || w === null || w.window !== w) break;
         out[i] = w;
         out.n = i + 1;
       }
