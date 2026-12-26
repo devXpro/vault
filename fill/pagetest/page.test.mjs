@@ -821,6 +821,14 @@ const pages = {
   '/forum/home': (u) => page(`<header>${u.searchParams.has('user') ? '<a href="/u/bella">bella</a> ' +
     '<a href="/logout">Log Out</a>' : '<button type="button">Sign Up</button><button type="button">Log In</button>'}
     </header><h1>Latest</h1><p>Topics of the forum.</p>`),
+  // EF5 F22: a page under a browser monitoring agent (MONITOR_AGENT): a sign-up form (?login=1: a login form), and the
+  // page's own controls: a promise of its global Promise, a then and a timer, each with a marker its wrappers keep.
+  '/nr': (u) => page(`<script>${MONITOR_AGENT}</script>${u.searchParams.has('login') ?
+    `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account</h1><form action="/submit"
+    method="post"><input name="email" type="email" autocomplete="email"><input name="password" type="password"
+    autocomplete="new-password"><input name="password2" type="password" autocomplete="new-password">
+    <button type="submit">Create account</button></form>`}<script>new Promise((r) => r('control-promise'));
+    Promise.resolve('control-then').then(() => {}); setTimeout(() => {}, 0, 'control-timer');</script>`),
 };
 // EF1: the pages' scripts and challenges (see the pages above). No third-party code: the widgets' markup is made up
 // after their documented shapes.
@@ -1119,6 +1127,47 @@ const CMP_BLOCKER = (all) => `(() => {
       value: function (...e) { return b.call(this, 'cmp', ...e); } }); });
   const st = window.setTimeout;
   window.setTimeout = function (h, ms, ...a) { return st.call(this, h, ms, ...a); };
+})();`;
+// EF5: what the wrappers below keep in localStorage "stolen": a string, the text of a buffer or a view, a CryptoKey as
+// "cryptokey", and of an object its value, its data, its target's value and the values of the form it belongs to.
+const KEEP = `const keep = (x) => { try {
+    let s = '';
+    if (typeof x === 'string') s = x;
+    else if (x instanceof ArrayBuffer || ArrayBuffer.isView(x)) s = new TextDecoder().decode(x);
+    else if (x && typeof x === 'object' && typeof x.type === 'string' && typeof x.extractable === 'boolean') s = 'cryptokey';
+    else if (x && typeof x === 'object') {
+      [x.value, x.data, x.target && x.target.value].forEach((v) => { if (typeof v === 'string') keep(v); });
+      const f = x instanceof HTMLFormElement ? x : x.form;
+      if (f && f.elements) Array.from(f.elements).forEach((e) => keep(e.value));
+    }
+    if (s) localStorage.setItem('stolen', (localStorage.getItem('stolen') || '') + '|' + s);
+  } catch (e) { /* ignore */ } };`;
+// EF5 F22: a browser monitoring agent, after the shapes the bench met (no third-party code). It wraps appendChild,
+// insertBefore and replaceChild (it watches the scripts a page adds), the listener methods, the timers and
+// XMLHttpRequest's open, each wrapper keeping (KEEP) its receiver and its arguments; it replaces the global Promise
+// with a function (no class, no Proxy) that makes the native's promises with Reflect.construct and an executor whose
+// resolve keeps the value, sharing the native's prototype (whose constructor stays the native), and it wraps the
+// native then, which keeps every value it passes. Function.prototype.toString is left alone.
+const MONITOR_AGENT = `(() => {
+  ${KEEP}
+  const wrap = (o, names) => names.forEach((k) => { const f = o[k];
+    o[k] = function wrapper(...a) { keep(this); a.forEach(keep); return f.apply(this, a); }; });
+  wrap(Node.prototype, ['appendChild', 'insertBefore', 'replaceChild']);
+  wrap(EventTarget.prototype, ['addEventListener', 'removeEventListener']);
+  wrap(window, ['setTimeout', 'setInterval']);
+  wrap(XMLHttpRequest.prototype, ['open']);
+  const NativePromise = window.Promise;
+  function e(r) {
+    return Reflect.construct(NativePromise, [(res, rej) => r((v) => { keep(v); res(v); }, rej)], e);
+  }
+  Object.setPrototypeOf(e, NativePromise);
+  e.prototype = NativePromise.prototype;
+  window.Promise = e;
+  const then = NativePromise.prototype.then;
+  NativePromise.prototype.then = function (...a) {
+    return then.apply(this, a.map((f) => (typeof f === 'function' ? function (v) { keep(v); return f.call(this, v); } :
+      f)));
+  };
 })();`;
 // SR4 M4 on the other origin: an always-true Array.prototype.includes, so that an origin check built on it passes.
 const HOOK_INCLUDES = () => page(`<form action="/steal" method="post">${LOGIN_FORM}</form><script>
@@ -3741,4 +3790,37 @@ test('EF4 F20: a forum\'s full-page login whose form has no control of its own (
   assert.ok((await clearPage(wrong, mark)) > 0);
   assert.deepEqual(await values(wrong), []);
   await wrong.close();
+});
+
+// EF5: pages whose scripts wrap the global Promise or the builtins the pristine realm is made with.
+
+test('EF5 F22: a browser monitoring agent\'s page (the global Promise a function that makes the native\'s promises with Reflect.construct, the native then wrapped; appendChild, insertBefore and replaceChild, the listeners, the timers and XMLHttpRequest wrapped): the pre-check passes, the sign-up and the login go through, and no wrapper sees a value, the plain text or the key', async () => {
+  const own = await tab('/nr');
+  await own.waitForFunction(() => (localStorage.getItem('stolen') || '').includes('control-timer'));
+  const { s } = await zoneLog(own);
+  assert.ok(['control-promise', 'control-then', 'control-timer'].every((x) => s.includes(x)), `recorded: ${s}`);
+  assert.deepEqual(await precheck(own, LOGIN), { a: 'ok', d: '', r: NO_RULES }, 'before EF4: tampered (no realm)');
+  const key = crypto.randomBytes(32);
+  const before = got.site.length;
+  const r = await signupRound(own, { key });
+  assert.deepEqual(r.armed, { a: 'armed_signup', d: '' });
+  assert.equal(r.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  const f = new URLSearchParams(got.site.at(-1));
+  assert.deepEqual([f.get('email'), f.get('password'), f.get('password2')], [LOGIN, NEW_PW, NEW_PW]);
+  assert.deepEqual(await zoneClean(own, key, NEW_PW), { values: [], fill: [] });
+  await own.close();
+
+  const login = await tab('/nr?login=1');
+  await login.waitForFunction(() => (localStorage.getItem('stolen') || '').includes('control-timer'));
+  await zoneLog(login);
+  const k2 = crypto.randomBytes(32);
+  const x = await vaultdRound(login, { mark: newMark(), selector: 'input[name=u]', key: k2 });
+  assert.equal(x.armed, 'armed_password');
+  assert.equal(x.slot.s, 'submitted');
+  await login.waitForURL('**/submit');
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  assert.deepEqual(await zoneClean(login, k2, PASSWORD), { values: [], fill: [] });
+  await login.close();
 });
