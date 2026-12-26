@@ -881,8 +881,11 @@ tab (4.19) can arrange it. What still holds:
   the site keeps it on the page (an error, "e-mail taken"): an agent polling its tab during that window reads it
   directly, as in 4.2's timing note. **A late page function fills nothing** (v1.4, EF4): the round has a deadline
   the page function counts from its arm by `Date.now` (3 + 8 s for a sign-up), `vaultd` waits for its slot until that
-  has passed, and its clear sets a cancel mark; before it decrypts, before each field and right before it sends, the
-  function checks both and, once either has passed, empties what it filled and stops. Until EF4 a page whose own work
+  has passed, and its clear sets a cancel mark; before it decrypts, before each field and before it starts the send,
+  the function checks both and, once either has passed, empties what it filled and stops: no value goes in and no
+  send starts after a check said late, but page code the send itself runs (the page's listeners of the pointer events,
+  a getter of the form's address) may delay it past `vaultd`'s wait (SR-C I2); its slot says `submitted` before that,
+  so `vaultd` then keeps a sign-up's record (`signup_unclear`), never "nothing sent". Until EF4 a page whose own work
   (or another heavy tab of the site in the same process) held the function past `vaultd`'s wait had it fill and send
   after `vaultd` had reported and emptied the tab, leaving the password in the agent's page. Residuals: a field filled
   right before the deadline holds the value until the function's next check (one field's paste, a fraction of a
