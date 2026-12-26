@@ -125,6 +125,19 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   the sign-up's record as if the form had gone out; the paste imitation's event dictionaries have no prototype, so a
   getter a page put on `Object.prototype` never runs with a value; a sign-up's `drop_unread` is judged after the
   cancel mark, by one more read of the slot.
+- **Outcomes that claim no more than the receiver saw** (EF6, the bench's F25, F27, F28 and F20's class): a send that
+  nothing answered (no navigation, no request of the page, every filled field as it was, no error) ends a sign-up
+  `signup_unclear`, detail `no_effect` (the record kept), and a login `not_accepted`, detail `no_effect`, no longer as
+  if the site had answered (`form_stays`, `rejected`); a field a framework emptied right after the fill gets its value
+  once more before the send, and a password field the page cut to another length is `not_accepted`, detail
+  `value_reset`, nothing sent; a login whose password round ends on the site's login step drawn anew is
+  `login_rejected`, detail `login_step`, when nothing followed the send, else `timeout`, detail `login_step`, never
+  `rejected` ("password refused") or `done`, and after the login step alone `login_rejected`, no longer `login_sent`; a
+  login whose password round ends on a page that offers a log-in and shows no log-out control is `timeout`, detail
+  `logged_out`, never `done`; a password field shown again without its mark in the same document (a page that patched
+  its form, a document waiting for the next one) is no longer `rejected`, detail `asked_again`, before the page moved;
+  a sign-up whose form comes back with every field empty, the e-mail too, and no word is `signup_unclear`, detail
+  `form_reset`, no longer `form_stays`.
 
 ## [1.3.1] - 2026-12-24
 

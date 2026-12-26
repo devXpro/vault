@@ -962,6 +962,36 @@ values reached the page a sign-up never ends with a "nothing sent"
 outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
 record (`signup_unclear`) rather than lose a password the site may hold.
 
+**Readings that claim no more than the watch saw (v1.4, EF6).** A send that nothing answered (no navigation, no
+request of the page completed since the send, every filled field as the fill left it, no error, challenge or invalid
+mark: the bench's F27, where the fill pressed a control that sent nothing) is `signup_unclear`, detail `no_effect`,
+for a sign-up and `not_accepted`, detail `no_effect`, for a login, never `form_stays`, `rejected` or
+`login_rejected`. The requests are counted by a `PerformanceObserver` the page function sets on the form window and
+the top window at the send, which sees resource entries only: a request over an open WebSocket, one a Worker makes,
+and one still pending when the watch ends (15 s) are not counted, so a sign-up keeps its record there (a site that
+took the form that way and showed nothing for 15 s reads `no_effect` and stays unconfirmed, never deleted); a login's
+`not_accepted` would then wrongly say the login was not sent, which changes no record. Any resource entry counts,
+an analytics beacon after the click too, so the rule errs towards "the site may have answered". What the page function
+stores for it on the top window (how many fields it filled, the filled login field's `id`, `name`, `type` and
+`autocomplete`, whether a request completed) is page structure, never a value; the page can rewrite it, as it can
+draw any page it likes, so it decides only which unclear reading the watch gives. Before the send the page function
+reads each filled field back by emptiness and, for a password field, by length (a script that cut or changed it would
+have the site keep another password than the record), and gives a field that lost its value one refill, the same
+paste imitation: the page hears the value once more in the same events, no new exposure. A sign-up whose form comes
+back with every field empty, the agent's e-mail included, and no message reads `signup_unclear`, detail `form_reset`
+(the bench's F28: sites that made the account and emptied the form without a word), not `signed_up`: a site that
+empties its form after a refusal it does not explain reads the same, and a wrong `signed_up` costs more. A login whose
+password round ends on the site's login step drawn anew (its login field, or one with the same `id`, `name`, `type`
+and `autocomplete`, empty, no password field and no log-out control: the bench's F25) is `login_rejected`, detail
+`login_step`, when no request followed the send, else `timeout`, detail `login_step`, never `rejected` (which tells the
+owner the stored password is wrong) or `done`; a site that answers a wrong password by restarting its flow no longer
+reads as a refused password, the price of not calling a bot check or an expired step one. A login whose password
+round ends on a page that offers a log-in (a shown link or control that reads so) and shows no log-out control is
+`timeout`, detail `logged_out`, never `done` (the bench's F20 generalised: a wrong password that led to a home page
+read `done`); a logged-in page that draws its log-out control only on demand and shows a log-in control anyway (a
+consent page in front of the account, another account's "Log in") reads so too, and the agent is told the login could
+not be completed rather than that it went through.
+
 ### 4.21 Export to 1Password (v1.4)
 
 The iPhone app moves logins to 1Password (or another app that imports) through the system's Credential Exchange
