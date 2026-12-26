@@ -479,6 +479,8 @@ func r(marks ...string) paseotest.Reading {
 			rd.Nq = true
 		case "st":
 			rd.St = true
+		case "rz":
+			rd.Rz = true
 		}
 	}
 	return rd

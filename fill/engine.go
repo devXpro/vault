@@ -790,6 +790,9 @@ type reading struct {
 	// changed nothing the probe sees: every field the fill filled still shown with a value, nothing marked invalid, no
 	// challenge, no error message. With !Mv the three say that nothing answered the send (bench F27).
 	Nq, St bool
+	// Rz (EF6), a sign-up's watch only: the form reset (every shown password field empty, and every shown text-like
+	// field of their groups, the agent's e-mail too; no error of any kind: bench F28).
+	Rz bool
 }
 
 // unanswered tells a reading that says nothing answered the send (EF6, bench F27): no navigation, no request the fill
@@ -806,7 +809,7 @@ func (r reading) page() reading {
 
 // probe runs probe.js; false when it gave no reading.
 func (j *job) probe(ctx context.Context) (reading, bool) {
-	// The word lists in both watches (EF6): li, nx and ac in a sign-up's, nq and st in both; CFG.l marks a login's.
+	// The word lists in both watches (EF6): li, nx, ac and rz in a sign-up's, nq and st in both; CFG.l marks a login's.
 	cfg := map[string]any{"o": j.origins, "m": j.mark, "w": words}
 	if !j.signup {
 		cfg["l"] = true
@@ -831,13 +834,14 @@ func (j *job) probe(ctx context.Context) (reading, bool) {
 		Ac   bool  `json:"ac"`
 		Nq   bool  `json:"nq"`
 		St   bool  `json:"st"`
+		Rz   bool  `json:"rz"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
 		return reading{}, false
 	}
 	// A probe that does not tell the readiness (one from before v1.1.1) counts as loaded.
 	return reading{O: p.O, Pw: p.Pw, Otp: p.Otp, Lg: p.Lg, Err: p.Err, Kept: p.Kept, Rs: p.Rs == nil || *p.Rs,
-		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St}, true
+		Mv: p.Mv, Cap: p.Cap, Fe: p.Fe, Li: p.Li, Nx: p.Nx, Ac: p.Ac, Nq: p.Nq, St: p.St, Rz: p.Rz}, true
 }
 
 // watch follows the page from outside after a round (§9.6 step 8) and decides how the round ended; next is true when

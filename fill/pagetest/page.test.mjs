@@ -3696,8 +3696,8 @@ test('EF2 F8/F9: after a native POST the filled fields are emptied without event
 // A sign-up's probe: with the word lists (li, nx), as vaultd runs it in a sign-up's watch.
 const probeSignup = (p, mark) => run(p, SRC.probe, { o: [SITE], m: mark, w: WORDS });
 // EF6: what a sign-up's probe reads beside li, nx and ac: no request since the send (nq), the filled fields as the fill
-// left them (st); false on a page the fill did not send from.
-const SU_EF6 = { nq: false, st: false };
+// left them (st), the form reset (rz); false on a page the fill did not send from.
+const SU_EF6 = { nq: false, st: false, rz: false };
 async function probeSignupUntil(p, mark, ok, ms = 5000) {
   let last = null;
   for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
@@ -4388,7 +4388,7 @@ async function probeLoginUntil(p, mark, ok, ms = 5000) {
   return last;
 }
 // The probe's EF6 reads and the old ones they go with.
-const ef6 = (pr) => ({ pw: pr.pw, kept: pr.kept, mv: pr.mv, nq: pr.nq, st: pr.st });
+const ef6 = (pr) => ({ pw: pr.pw, kept: pr.kept, mv: pr.mv, nq: pr.nq, st: pr.st, ...('rz' in pr ? { rz: pr.rz } : {}) });
 
 test('EF6 F27: a send that nothing answered (no request, no navigation, the filled fields as the fill left them, no error) reads nq and st (no_effect at the end of the watch: never form_stays, rejected or login_rejected); a request (nq false) or an error message (st false) is the site\'s answer; a sign-up and a login', async () => {
   for (const [act, nq, st] of [['none', true, true], ['fetch', false, true], ['error', true, false]]) {
@@ -4398,7 +4398,7 @@ test('EF6 F27: a send that nothing answered (no request, no navigation, the fill
     const r = await signupRound(own, { mark });
     assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, act);
     await sleep(600); // the observers report ~50 ms after a request ends; the watch reads for 15 s
-    assert.deepEqual(ef6(await probeSignup(own, mark)), { pw: true, kept: true, mv: false, nq, st }, act);
+    assert.deepEqual(ef6(await probeSignup(own, mark)), { pw: true, kept: true, mv: false, nq, st, rz: false }, act);
     assert.equal(got.site.length, before + (act === 'fetch' ? 1 : 0), act);
     await clearPage(own, mark);
     await own.close();
@@ -4411,6 +4411,22 @@ test('EF6 F27: a send that nothing answered (no request, no navigation, the fill
     await sleep(600);
     assert.deepEqual(ef6(await probeLogin(own, mark)),
       { pw: true, kept: true, mv: false, nq, st }, `login ${act}`);
+    await clearPage(own, mark);
+    await own.close();
+  }
+});
+
+test('EF6 F28: a sign-up the site takes and answers by emptying every field, the e-mail too, without a word reads rz (signup_unclear/form_reset, the record kept); with a message, or with the fields kept, it does not', async () => {
+  for (const [act, rz] of [['reset', true], ['resetmsg', false], ['fetch', false]]) {
+    const own = await tab('/ef6/quiet?act=' + act);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await signupRound(own, { mark });
+    assert.equal(r.slot.s, 'submitted', act);
+    const pr = await probeSignupUntil(own, mark, (x) => !x.nq);
+    assert.deepEqual([pr.pw, pr.kept, pr.rz, pr.st], [true, true, rz, act === 'fetch'], act);
+    assert.equal(got.site.length, before + 1, act);
+    assert.ok(sent(got.site.at(-1)), `${act}: the site got the new password`);
     await clearPage(own, mark);
     await own.close();
   }

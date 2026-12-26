@@ -178,6 +178,12 @@ func TestSignupWatch(t *testing.T) {
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
 		{"a new page, a field marked invalid, a challenge", []paseotest.Reading{r("pw", "mv", "fe", "cap")},
 			paseotest.After{}, backend.SignupUnclear, "field_error"},
+		// EF6 (the bench's F28): the form shown again with every field empty, the agent's e-mail too, and no error is
+		// form_reset (still unclear: the record stays).
+		{"the form reset in place", []paseotest.Reading{r("pw", "kept", "rz")}, paseotest.After{},
+			backend.SignupUnclear, "form_reset"},
+		{"a new page with the form reset", []paseotest.Reading{r("pw", "mv", "rz")}, paseotest.After{},
+			backend.SignupUnclear, "form_reset"},
 		// EF6 (the bench's F27): the form as the fill left it, nothing answering the send, is no_effect at the end (the
 		// record stays); a request or a change keeps form_stays.
 		{"nothing answered the sign-up", []paseotest.Reading{r("pw", "kept", "nq", "st")}, paseotest.After{},

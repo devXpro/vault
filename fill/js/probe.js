@@ -40,7 +40,11 @@
   //        enabled, holding a value and not marked invalid; no field the fill did not fill is marked invalid (fe), no
   //        challenge shows (cap), and no error message shows (a shown element marked as one, as cap's message rule
   //        reads them, with a text of at most 300 characters);
-  // and in a sign-up's watch (without CFG.l, which marks a login's) three more:
+  // and in a sign-up's watch (without CFG.l, which marks a login's) four more:
+  //   rz   the form reset (EF6, bench F28): a password field is visible, every visible one is empty, none of them in
+  //        a login form or a password change form (as li and ac read them), and so is every visible, enabled text-like
+  //        field (text, e-mail, tel, no type) of their groups (at least one), the e-mail the agent typed too; nothing
+  //        marked invalid (err, fe), no challenge, no error message (as st);
   //   li   every visible password field is one the fill did not fill, in a login form: alone in its form (without
   //        one, its container) and not "new-password", and the group's submit controls all read as a log-in, or, none
   //        of them reading as a sign-up, the field is "current-password" (its id or name not reading as a sign-up), a
@@ -70,6 +74,7 @@
       out.li = false;
       out.nx = false;
       out.ac = false;
+      out.rz = false;
     }
   }
   try { out.o = CFG.o.includes(window.location.origin); } catch (e) { out.o = false; }
@@ -255,7 +260,7 @@
   // A field marked invalid (err, fe): aria-invalid="true", or Bootstrap's class "is-invalid" (EF3).
   const invalid = (f) => (f.getAttribute('aria-invalid') || '').toLowerCase() === 'true' ||
     f.classList.contains('is-invalid');
-  // An error message of the site (st; EF6): shown, marked as one (cap's MESSAGES), with a short text.
+  // An error message of the site (st, rz; EF6): shown, marked as one (cap's MESSAGES), with a short text.
   const message = (w, doc) => Array.from(doc.querySelectorAll(MESSAGES)).some((e) => {
     if (e.closest('.grecaptcha-badge, script, style, template')) return false;
     const t = (e.textContent || '').trim();
@@ -270,14 +275,17 @@
       return undefined;
     }
   };
+  const textLike = (f) => ['text', 'email', 'tel', ''].includes((f.getAttribute('type') || 'text').toLowerCase());
   const empty = (f) => f.value === '';
   let passwords = 0; // visible password fields (li, ac)
   let logins = 0; // of them, those not the fill's in a login form
   let changes = 0; // of them, those not the fill's in a password change form
   let logout = false; // a log-out control in a document (ac)
-  let said = false; // an error message shows (st)
+  let said = false; // an error message shows (st, rz)
   let filled = 0; // fields the fill filled, in the documents (st)
   let intact = 0; // of them, those shown, enabled, holding a value and not marked invalid (st)
+  let reset = true; // every visible password field and text-like field of their groups is empty (rz)
+  let resetText = 0; // the text-like fields rz saw
   const scan = (w, depth) => {
     let doc;
     try { doc = w.document; } catch (e) { return; }
@@ -328,6 +336,11 @@
       if (!LOGIN) {
         inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password').forEach((p) => {
           passwords++;
+          if (!empty(p)) reset = false;
+          shownIn(w, group(w, p), 'input').filter((f) => textLike(f) && !f.disabled).forEach((f) => {
+            resetText++;
+            if (!empty(f)) reset = false;
+          });
           if (CFG.m && p.hasAttribute(CFG.m)) return;
           if (loginForm(w, doc, p)) logins++;
           if (changeForm(w, doc, p)) changes++;
@@ -349,6 +362,8 @@
       out.li = passwords > 0 && logins === passwords;
       out.nx = out.nx && !out.pw;
       out.ac = passwords > 0 && changes === passwords && logout;
+      out.rz = passwords > 0 && reset && resetText > 0 && changes === 0 && logins === 0 && !out.err && !out.fe &&
+        !out.cap && !said;
     }
   }
   return out;
