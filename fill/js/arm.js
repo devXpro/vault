@@ -568,14 +568,17 @@
   const stamp = (n, login) => {
     try { win.top[CFG.m] = win.top.location.href; } catch (e) { /* ignore */ }
     try {
+      // The frames are counted first: when that throws, <mark>-q is never set to false and so never claims "no request"
+      // (EF7, SR-D I1).
+      const frames = providerFrames();
       win.top[CFG.m + '-n'] = n;
       if (login) {
         win.top[CFG.m + '-f'] = ['id', 'name', 'type', 'autocomplete'].map((a) => getA(login, a) || '').join('\n');
       }
-      win.top[CFG.m + '-q'] = false;
+      win.top[CFG.m + '-j'] = frames;
       win.top[CFG.m + '-k'] = false;
-      win.top[CFG.m + '-j'] = providerFrames();
-    } catch (e) { return; }
+      win.top[CFG.m + '-q'] = false;
+    } catch (e) { seen(); return; }
     const wins = win === win.top ? [win] : [win, win.top];
     for (let i = 0; i < wins.length; i++) {
       try {
