@@ -574,14 +574,15 @@ func TestSignupWatchOutcomes(t *testing.T) {
 
 // EF6: a login's watch never claims more than it saw, whatever the probe reads: rejected only when the password went
 // out and a field still asks for it or one is marked invalid (never for the site's login step again, never when nothing
-// answered the send), done never for a page that offers a log-in without a session or shows the login step again,
+// answered the send; EF7: never with no request after the send, never beside a challenge that came up after it), done
+// never for a page that offers a log-in without a session or shows the login step again,
 // login_sent never for the login step drawn anew.
 func TestLoginWatchHonest(t *testing.T) {
-	const flags = 15
+	const flags = 16
 	for bits := range 1 << flags {
 		b := func(i int) bool { return bits&(1<<i) != 0 }
 		r := reading{O: b(0), Pw: b(1), Otp: b(2), Lg: b(3), Err: b(4), Kept: b(5), Rs: b(6), Mv: b(7), Cap: b(8),
-			Fe: b(9), Nq: b(10), St: b(11), Ls: b(12), Lo: b(13)}
+			Fe: b(9), Nq: b(10), St: b(11), Ls: b(12), Lo: b(13), Ck: b(15)}
 		afterPassword := b(14)
 		for _, same := range []int{1, 2, sameDocDone} {
 			for _, early := range []bool{true, false} {
@@ -607,6 +608,11 @@ func TestLoginWatchHonest(t *testing.T) {
 					t.Fatalf("%+v: login_sent for the login step drawn anew", r)
 				case res.Detail == "no_effect" && (early || !r.unanswered()):
 					t.Fatalf("%+v (early %v): no_effect", r, early)
+				case res.Outcome == Rejected && r.Nq:
+					// EF7 (SR-D I2, F34): with no request after the send, never rejected.
+					t.Fatalf("%+v (early %v): rejected with no request after the send", r, early)
+				case res.Outcome == Rejected && r.Cap && r.Ck && (r.Pw || r.Lg) && !r.Err && !early:
+					t.Fatalf("%+v: rejected beside a challenge that came up after the send", r)
 				}
 			}
 		}

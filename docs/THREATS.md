@@ -1003,7 +1003,11 @@ round ends on a page that offers a log-in (a shown link or control that reads so
 `timeout`, detail `logged_out`, never `done` (the bench's F20 generalised: a wrong password that led to a home page
 read `done`); a logged-in page that draws its log-out control only on demand and shows a log-in control anyway (a
 consent page in front of the account, another account's "Log in") reads so too, and the agent is told the login could
-not be completed rather than that it went through.
+not be completed rather than that it went through. A password round that no request followed (EF7, SR-D I2) never
+reads `rejected`, also when the page emptied its fields or showed a message: `timeout`, detail `no_request`; and one
+whose form stays beside a challenge that came up after the send (a challenge provider's request or a new frame of one:
+the bench's F34, where the challenge held the send) is `captcha`, detail `password_form`: a site that asks for a
+challenge after a wrong password reads so too, no longer as a refused password.
 
 ### 4.21 Export to 1Password (v1.4)
 

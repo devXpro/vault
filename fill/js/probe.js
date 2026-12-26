@@ -47,6 +47,9 @@
   //        type and autocomplete it stored, when they name it by more than its type: a step drawn anew; bench F25);
   //   lo   logged out: no password field is visible, a shown link or control reads as a log-in (not as a sign-up or a
   //        stop word), and no log-out control is in the page (as ac reads one; bench F20's class);
+  //   ck   a challenge came up after the send (EF7, bench F34): a request to a challenge provider completed since (the
+  //        fill function's observers), or the documents hold more frames of a challenge provider (by their address)
+  //        than at the send;
   // and in a sign-up's watch (without CFG.l) four more:
   //   rz   the form reset (EF6, bench F28): a password field is visible, every visible one is empty, none of them in
   //        a login form or a password change form (as li and ac read them), and so is every visible, enabled text-like
@@ -80,6 +83,7 @@
     if (LOGIN) {
       out.ls = false;
       out.lo = false;
+      out.ck = false;
     } else {
       out.li = false;
       out.nx = false;
@@ -286,6 +290,10 @@
     }
   };
   const textLike = (f) => ['text', 'email', 'tel', ''].includes((f.getAttribute('type') || 'text').toLowerCase());
+  // A challenge provider's address (ck), as arm.js's stamp counts its frames.
+  const PROVIDER = new RegExp('^https://(?:(?:www\\.google\\.com|www\\.recaptcha\\.net|recaptcha\\.google\\.com)' +
+    '/recaptcha/|(?:[a-z0-9-]+\\.)?hcaptcha\\.com/|challenges\\.cloudflare\\.com/|' +
+    '(?:[a-z0-9-]+\\.)?(?:arkoselabs|funcaptcha)\\.com/)', 'i');
   const empty = (f) => f.value === '';
   // The filled login field's id, name, type and autocomplete (ls); only one that names the field by more than its type.
   const sig = ((v) => (typeof v === 'string' && v.split('\n').some((x, i) => i !== 2 && x !== '') ? v : null))(
@@ -300,6 +308,7 @@
   let intact = 0; // of them, those shown, enabled, holding a value and not marked invalid (st)
   let loginAgain = false; // ls before the password check
   let loginShown = false; // a shown log-in link or control (lo)
+  let providers = 0; // frames of a challenge provider, by their address (ck)
   let reset = true; // every visible password field and text-like field of their groups is empty (rz)
   let resetText = 0; // the text-like fields rz saw
   const scan = (w, depth) => {
@@ -352,6 +361,11 @@
       if (!logout && logoutIn(doc)) logout = true;
       const pws = inputs.filter((f) => (f.getAttribute('type') || '').toLowerCase() === 'password');
       if (LOGIN) {
+        Array.from(doc.querySelectorAll('iframe')).forEach((f) => {
+          try { if (PROVIDER.test(new URL(f.getAttribute('src') || '', doc.baseURI).href)) providers++; } catch (e) {
+            /* none */
+          }
+        });
         if (!loginAgain && inputs.some((f) => textLike(f) && !f.readOnly && empty(f) &&
           ((CFG.m && f.hasAttribute(CFG.m)) || (sig !== null && sigOf(f) === sig)))) loginAgain = true;
         if (!loginShown && shownIn(w, doc, 'a[href], ' + CTLS).some(loginLike)) loginShown = true;
@@ -382,6 +396,8 @@
     if (LOGIN) {
       out.ls = loginAgain && !out.pw && !logout;
       out.lo = loginShown && !logout && !out.pw;
+      const j = CFG.m ? stored('-j') : undefined;
+      out.ck = !!CFG.m && (stored('-k') === true || (typeof j === 'number' && providers > j));
     } else {
       out.li = passwords > 0 && logins === passwords;
       out.nx = out.nx && !out.pw;

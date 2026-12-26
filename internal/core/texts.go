@@ -141,6 +141,27 @@ var waitLoginDetail = map[string]string{
 	statusNotAccepted + "/no_effect": "The receiver filled the form and sent it, but the page did not answer: no new " +
 		"page, no request the receiver could see, no message, so the site may not have received the login. Nothing " +
 		"more was tried. Tell the owner.",
+	// EF7 (bench F34): a challenge came up after the send beside the login form still shown (no tab handed over).
+	statusCaptcha + "/password_form": "The receiver sent the form, and the site answered with a 'verify you are human' " +
+		"check beside its login form: it may not have taken the password. The receiver could not hand you that page " +
+		"safely and closed it. Nothing more was tried. Ask the owner; once a person has solved such a check, " +
+		"vault_login may be tried again.",
+}
+
+// waitTabDetail and waitBrowserDetail are waitLoginDetail's sentences with a handed-over tab (%s) and on a browser:
+// target (EF7).
+var waitTabDetail = map[string]string{
+	statusCaptcha + "/password_form": "The receiver sent the form, and the site answered with a 'verify you are " +
+		"human' check beside its login form, in your tab %s (your login tab was closed): it may not have taken the " +
+		"password, and the form was emptied. Nothing more was tried. Ask the owner to solve the check in that tab; " +
+		"then vault_login may be tried again.",
+}
+
+var waitBrowserDetail = map[string]string{
+	statusCaptcha + "/password_form": "The receiver sent the form, and the site answered with a 'verify you are " +
+		"human' check beside its login form: it may not have taken the password, and the form was emptied. Nothing " +
+		"more was tried. The page stays open in the owner's browser session: call browser_handoff so the owner " +
+		"solves it there; then vault_login may be tried again.",
 }
 
 // The sign-up texts of a failed request (PROTOCOL §6.7).

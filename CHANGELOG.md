@@ -152,6 +152,10 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   keeps its values in no structure a page can reach; `vault_wait` says for a login's `login_step` that the site
   showed its login step again and for a login's or a sign-up's `no_effect` that the site may not have received the
   form, no longer that nothing was sent.
+- **A login held by a challenge is not a refused password** (EF7, bench F34): a password round whose form stays
+  beside a challenge that came up after the send ends `captcha`, detail `password_form` (the tab handed over, a
+  sentence of its own: the site may not have taken the password), and one that no request followed ends `timeout`,
+  detail `no_request`, never `rejected`.
 
 ## [1.3.1] - 2026-12-24
 

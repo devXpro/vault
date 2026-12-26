@@ -1023,6 +1023,24 @@ const pages = {
       fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
       if (wizard) { const pw = document.getElementById('pw'); pw.type = 'text'; pw.value = '';
         pw.placeholder = 'Pick a nickname'; } });</script>`),
+  // EF7 (bench F34): a login form whose script takes the send. By ?mode=: challenge, it puts a challenge provider's frame
+  // up (an image challenge, visible) and posts nothing; before, the provider's checkbox frame shows from the start, the
+  // script posts the password (/api/bank/password) and answers "Wrong password" beside the form; empty, it posts
+  // nothing, empties the password field and says "Something went wrong".
+  '/ef7/login': (u) => page(`${u.searchParams.get('mode') === 'before' ? '<iframe title="reCAPTCHA" ' +
+    'src="https://www.google.com/recaptcha/api2/anchor?k=x&size=normal" style="width:304px;height:78px"></iframe>' : ''}
+    <form id="f">${LOGIN_FORM}</form><div id="msg"></div><script>
+    const mode = new URLSearchParams(location.search).get('mode');
+    const f = document.getElementById('f');
+    f.addEventListener('submit', async (e) => { e.preventDefault();
+      if (mode === 'challenge') {
+        f.insertAdjacentHTML('afterend', '<iframe title="recaptcha challenge" ' +
+          'src="https://www.google.com/recaptcha/api2/bframe?k=x" style="width:400px;height:580px"></iframe>');
+        return; }
+      if (mode === 'empty') { f.p.value = ''; document.getElementById('msg').textContent = 'Something went wrong.';
+        return; }
+      await fetch('/api/bank/password', { method: 'POST', body: new URLSearchParams({ password: f.p.value }) });
+      document.getElementById('msg').textContent = 'Wrong password.'; });</script>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4708,6 +4726,26 @@ test('SR-D L3: in a sign-up, once the control was clicked and the page\'s own ha
     assert.equal(got.site.length, before + 1, q);
     assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
     assert.ok(!own.url().includes(encodeURIComponent(NEW_PW)) && !own.url().includes(NEW_PW), `${q}: the URL clean`);
+    await own.close();
+  }
+});
+
+test('EF7 F34: a login whose send a challenge held (a challenge provider\'s frame came up after the send, the form still shown, the login never posted) reads cap and ck (captcha/password_form, never rejected); a checkbox that was there before the send, beside a wrong password the site answered, reads no ck (rejected as before); a form the page emptied with no request after the send reads nq without st (timeout/no_request, never rejected)', async () => {
+  const cases = [['challenge', { cap: true, ck: true, nq: false }, 0], ['before', { cap: true, ck: false, nq: false }, 1],
+    ['empty', { cap: false, ck: false, nq: true, st: false }, 0]];
+  for (const [mode, want, posts] of cases) {
+    const own = await tab('/ef7/login?mode=' + mode);
+    const mark = newMark();
+    const before = got.site.length;
+    const r = await vaultdRound(own, { mark, selector: 'input[name=u]' });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d: '' }, mode);
+    const pr = await probeLoginUntil(own, mark, (x) => (want.nq ? true : !x.nq) && x.cap === want.cap, 4000);
+    await sleep(300);
+    const p2 = await probeLogin(own, mark);
+    const pick = Object.fromEntries(Object.keys(want).map((k) => [k, p2[k]]));
+    assert.deepEqual([p2.pw, pick], [true, want], `${mode}: ${JSON.stringify(pr)}`);
+    assert.equal(got.site.length, before + posts, mode);
+    await clearPage(own, mark);
     await own.close();
   }
 });
