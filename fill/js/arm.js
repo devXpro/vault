@@ -1317,7 +1317,10 @@
           if (now.ok && !now.get) { natively = true; seen(); return; }
           A(B.preventDefault, e, []);
           wipe();
-          put(now.ok ? 'no_submit' : 'wrong_site', { d: now.ok ? 'form_method' : 'form_action', l, p });
+          // SR-D L3: the page's own submit handlers ran before this listener and may have sent the form (a fetch that
+          // never prevents the default): a sign-up says so (submitted, with the detail), never "nothing sent".
+          const d = now.ok ? 'form_method' : 'form_action';
+          put(SIGNUP ? 'submitted' : now.ok ? 'no_submit' : 'wrong_site', { d, l, p });
         };
         A(B.listen, win, ['submit', last]);
         stamp(set.length, l ? login : null);
@@ -1351,7 +1354,9 @@
       await null;
       if (p && !natively && pws.some((f) => !isPassword(f))) {
         wipe();
-        put('not_accepted', { d: 'wrong_control', l, p });
+        // A sign-up's control was clicked and the page's handlers ran (a wizard that sent the form and reuses the
+        // field for its next step): submitted, with the detail, never "nothing sent" (SR-D L3).
+        put(SIGNUP ? 'submitted' : 'not_accepted', { d: 'wrong_control', l, p });
       }
     } catch (e) {
       wipe();

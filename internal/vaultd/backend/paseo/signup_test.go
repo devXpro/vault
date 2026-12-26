@@ -244,6 +244,13 @@ func TestSignupRefusals(t *testing.T) {
 		{"form invalid", nil, "not_accepted", "form_invalid", backend.NotAccepted, "form_invalid", 1},
 		{"GET form", nil, "no_submit", "form_method", backend.NoSignupForm, "form_method", 1},
 		{"form moved off the origin", nil, "wrong_site", "form_action", backend.WrongSite, "form_action", 1},
+		// SR-D L3: after the click the page's own handlers ran: the page function stopped a GET or off-site submission,
+		// or the click turned the password field into text, and says submitted with the detail; the form may have gone
+		// out, so signup_unclear (the record kept), never a "nothing sent" outcome, and nothing to watch.
+		{"GET stopped after the click", nil, "submitted", "form_method", backend.SignupUnclear, "form_method", 1},
+		{"off-site stopped after the click", nil, "submitted", "form_action", backend.SignupUnclear, "form_action", 1},
+		{"the field's type changed after the click", nil, "submitted", "wrong_control", backend.SignupUnclear,
+			"wrong_control", 1},
 		{"page builtins at the fill", nil, "error", "page_builtins", backend.BackendUnavailable, "page_builtins", 1},
 		{"a page error before the click", nil, "error", "", backend.NoSignupForm, "page_error", 1},
 	}

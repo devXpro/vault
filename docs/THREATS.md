@@ -961,7 +961,11 @@ field before the person passed would leave a sign-up that waits for it reading a
 probe does not know (a site's own picture puzzle, a provider's frame on an address it does not list). And once the
 values reached the page a sign-up never ends with a "nothing sent"
 outcome unless the page function or `vaultd` said so before sending, so a Paseo failure after the upload keeps the
-record (`signup_unclear`) rather than lose a password the site may hold.
+record (`signup_unclear`) rather than lose a password the site may hold. That holds after the click too (SR-D L3):
+the page's own handlers run before the page function can stop a GET or off-site submission or see that the click
+changed the password field's type, and they may have sent the form already (a handler that posts with `fetch`, a
+wizard that reuses the field), so those end `signup_unclear` with their detail; until then they read "nothing sent"
+and deleted the one password the site may have taken.
 
 **Readings that claim no more than the watch saw (v1.4, EF6).** A send that nothing answered (no navigation, no
 request of the page completed since the send, every filled field as the fill left it, no error, challenge or invalid

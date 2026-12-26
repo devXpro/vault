@@ -1009,6 +1009,19 @@ const pages = {
     `<form action="/submit" method="post">${LOGIN_FORM}</form>` : `<h1>Create account</h1><form action="/submit"
     method="post"><input name="email" type="email" autocomplete="username"><input name="password" type="password"
     autocomplete="new-password"><button type="submit">Sign up</button></form>`}`),
+  // SR-D L3: a sign-up whose submit handler posts the form with fetch and then reuses the password input as its next
+  // step's text field in the same task (?wizard), or one without a method (GET) whose handler posts with fetch and
+  // never prevents the default (?get).
+  '/sr-d/after': (u) => page(`<h1>Create your account</h1><form id="f"><input name="email" type="email"
+    autocomplete="username"><input id="pw" name="password" type="password" autocomplete="new-password"><button
+    type="submit">Sign up</button></form><script>
+    const f = document.getElementById('f');
+    const wizard = new URLSearchParams(location.search).has('wizard');
+    f.addEventListener('submit', (e) => {
+      if (wizard) e.preventDefault();
+      fetch('/api/signup', { method: 'POST', body: new URLSearchParams(new FormData(f)) });
+      if (wizard) { const pw = document.getElementById('pw'); pw.type = 'text'; pw.value = '';
+        pw.placeholder = 'Pick a nickname'; } });</script>`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4680,4 +4693,18 @@ test('SR-D L2: a page\'s wrapper of Map.prototype.set beside a wrapped timer nev
   assert.equal(await login.evaluate(() => localStorage.getItem('mapset')), null);
   await login.evaluate(() => localStorage.clear());
   await login.close();
+});
+
+test('SR-D L3: in a sign-up, once the control was clicked and the page\'s own handlers ran, the page function never says "nothing sent": a wizard that posted the form and turned the password field into its next step\'s text field, and a GET form whose handler posted with fetch before the page function stopped the native submission, record submitted with the detail (wrong_control, form_method: vaultd keeps the record, signup_unclear), and the site did get the new password (2009248 and 1fd4519: not_accepted, no_submit, the record deleted)', async () => {
+  for (const [q, d] of [['?wizard=1', 'wrong_control'], ['?get=1', 'form_method']]) {
+    const own = await tab('/sr-d/after' + q);
+    const before = got.site.length;
+    const r = await signupRound(own, { mark: newMark() });
+    assert.deepEqual(r.slot, { s: 'submitted', l: true, p: true, d }, q);
+    for (let i = 0; i < 20 && got.site.length === before; i++) await sleep(100);
+    assert.equal(got.site.length, before + 1, q);
+    assert.ok(sent(got.site.at(-1)), `${q}: the site got the new password`);
+    assert.ok(!own.url().includes(encodeURIComponent(NEW_PW)) && !own.url().includes(NEW_PW), `${q}: the URL clean`);
+    await own.close();
+  }
 });
