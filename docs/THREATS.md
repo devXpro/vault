@@ -148,10 +148,16 @@ read files in its workspace.
   `selectNodeContents`, `collapse`, `surroundContents`); and every time `Reflect.apply` and
   `getOwnPropertyDescriptor`, which every call and lookup went through until then. A frame that does not count is
   removed before the next way; a page that wraps every way gives no realm. Otherwise the page's `toString` judges,
-  exactly as before v1.1.8. When the page's `Reflect.apply` or `getOwnPropertyDescriptor` prints another text than the
-  frame's own (a `Proxy`, a bound function), every later call and lookup goes through the frame's (EF5), so no
-  function of the page, a `Proxy` included, is called with a value; until EF5 a `Proxy` of `Reflect.apply` left no
-  realm, the page's `toString` judged it native and the fill called it with every value (v1.4.0 likewise). It marks
+  exactly as before v1.1.8. With a realm, when the page's `Reflect.apply` or `getOwnPropertyDescriptor` prints another
+  text than the frame's own (a `Proxy`, a bound function), every later call and lookup goes through the frame's (EF5),
+  so no function of the page, a `Proxy` included, is called with a value (until EF5 such a `Proxy` left no realm and
+  was called with every value). **Without a realm** (a page whose own functions wrap every way to make the frame) the
+  page's `toString` judges, as in v1.4.0, and a `Proxy` or a bound function prints native code without a name and
+  passes: one on the value path (`Reflect.apply`, `TextDecoder.prototype.decode`, `JSON.parse`, the value setter,
+  `setData`, or the intrinsic promise's `constructor` and `then`) is still called with the key, the plain text and
+  the values, as in v1.4.0 (SR-C L1). The exposure is the record's own password to its own site's page, which gets it
+  with the form anyway. A check that the judged text names its function would close it, but it would also refuse
+  pages v1.4.0 filled, so there is none. It marks
   the frame with the frame's own `setAttribute` (v1.4: with the page's, which is on no value path, a shop's
   script-address rewriter kept the realm from being built and had the whole page refused, the bench's F7).
   **Why EF5's terms are as strong as EF4's.** EF4 also asked the builtins the frame is made through to print the same
