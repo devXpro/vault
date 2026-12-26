@@ -558,7 +558,7 @@ func TestSignupWatchOutcomes(t *testing.T) {
 				case r.O && r.Pw && r.Ac && !r.Cap && !r.Err && res != result(SignedUp, "account"):
 					// F14: the account page with a password change form is signed_up.
 					t.Fatalf("%+v: %+v, want signed_up/account", r, res)
-				case res.Detail == "form_reset" && !(r.Rz && r.Pw):
+				case res.Detail == "form_reset" && (!r.Rz || !r.Pw):
 					// EF6 (F28): form_reset only for a form shown again with every field empty.
 					t.Fatalf("%+v: form_reset", r)
 				case res.Detail == "no_effect" && (early || !r.unanswered() || !r.Pw):
