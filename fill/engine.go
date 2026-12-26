@@ -943,7 +943,7 @@ const sameDocDone = 10
 //
 // EF8 (bench F33): an interim answer is never done. A new document that came with an HTTP error status (Es: a 429
 // rate limit's challenge page, which posts the form again once it passes) keeps the watch going; still there at the
-// end it is timeout/error_status.
+// end it is timeout/error_status, also on another origin (SR-D I1) and after a login-only round (SR-D I2).
 func decide(r reading, afterPassword bool, same int, early bool) (res Result, next, ok bool) {
 	if !afterPassword {
 		switch {
@@ -973,6 +973,10 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 		case r.Ls:
 			// EF6 (bench F25): the login step drawn anew, its field empty: the site asks for the login again.
 			return result(LoginRejected, "login_step"), false, true
+		case r.Es:
+			// EF8 (SR-D I2): an interim error page still there at the end: the site moved on to nothing, never
+			// login_sent.
+			return result(Timeout, "error_status"), false, true
 		default:
 			// The login field is gone and nothing is asked: an e-mail link, a confirmation in an app.
 			return result(LoginSent, ""), false, true

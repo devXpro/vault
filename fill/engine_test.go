@@ -624,6 +624,9 @@ func TestLoginWatchHonest(t *testing.T) {
 					// EF8 (F33, SR-D I1): an interim answer (a new document with an HTTP error status) is never done,
 					// on another origin either.
 					t.Fatalf("%+v (early %v): done on an HTTP error status", r, early)
+				case res.Outcome == LoginSent && r.Es:
+					// EF8 (SR-D I2): an interim error page after the login step is never login_sent.
+					t.Fatalf("%+v (early %v): login_sent on an HTTP error status", r, early)
 				case res.Detail == "password_form" && r.Em:
 					// SR-D L1: the site's error message says it refused the password: never password_form.
 					t.Fatalf("%+v: password_form beside the site's error message", r)
