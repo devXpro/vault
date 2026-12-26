@@ -4147,3 +4147,33 @@ test('EF5 (R1 R-c): a two-step login whose password step says autocomplete="new-
   assert.match(await own.textContent('#app'), /Welcome/);
   await own.close();
 });
+
+// EF5 (R1 R-a): no pristine frame (a consent manager wraps every way the fill makes it) and a replaced Date.now.
+test('EF5 (R1 R-a): a consent manager that leaves no pristine frame beside a replaced Date.now: the page\'s native performance.now is the round\'s clock, the login goes through (EF4: tampered) and a round past its deadline still stops (late, deadline); with performance.now replaced too the fill is refused as before', async () => {
+  const own = await tab('/r1?w=consentNow');
+  const before = got.site.length;
+  const x = await vaultdRound(own, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(x.armed, 'armed_password', 'EF4: tampered');
+  assert.equal(x.slot.s, 'submitted');
+  await own.waitForURL('**/submit');
+  assert.equal(got.site.length, before + 1);
+  assert.ok(got.site.at(-1).includes(encodeURIComponent(PASSWORD)), 'the site got the login');
+  await own.close();
+
+  // A round whose deadline (t: 0) has passed when the drop file is read: the fallback clock says so.
+  const late = await tab('/r1?w=consentNow');
+  const b2 = got.site.length;
+  const r = await engineRound(late, { t: 0, selector: 'input[name=u]', creds: CREDS });
+  assert.equal(r.armed, 'armed_password');
+  assert.deepEqual(r.slot, { s: 'late', l: false, p: false, d: 'deadline' });
+  assert.deepEqual(await values(late), []);
+  assert.equal(got.site.length, b2);
+  await late.close();
+
+  const neither = await tab('/r1?w=consentNow&t=perf');
+  const b3 = got.site.length;
+  const y = await vaultdRound(neither, { mark: newMark(), selector: 'input[name=u]' });
+  assert.equal(y.armed, 'tampered');
+  assert.equal(got.site.length, b3);
+  await neither.close();
+});

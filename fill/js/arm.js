@@ -8,9 +8,10 @@
   // The round's deadline (v1.4, EF4): t, in ms from the arm (none without it; vaultd always passes it). vaultd waits
   // for the slot until it has passed; its clear (clear.js) sets the cancel mark, the property <m>-c of the top window,
   // when it stops waiting earlier. Before it decrypts, before it fills each field (and again right before the value
-  // goes in) and right before it sends, the change handler checks both by the clock taken below (Date.now); when either
-  // has passed it empties what it filled, records "late" (detail deadline or cancelled) and stops: a page whose busy
-  // thread held it past vaultd's wait never gets a value or a submission after vaultd reported the round.
+  // goes in) and right before it sends, the change handler checks both by the clock taken below (Date.now, else
+  // performance.now, EF5); when either has passed it empties what it filled, records "late" (detail deadline or
+  // cancelled) and stops: a page whose busy thread held it past vaultd's wait never gets a value or a submission after
+  // vaultd reported the round.
   //
   // It runs in the page's main world: a login in a tab vaultd opened itself (no agent script ever ran in it), a sign-up
   // in the agent's own tab (below; docs/THREATS.md 4.20). The builtins it
@@ -424,6 +425,7 @@
     try { return A(fnText, a, []) === A(fnText, b, []); } catch (e) { return false; }
   };
   let pristineUsed = !!realm && !realm.own; // the frame's Reflect.apply and getOwnPropertyDescriptor serve
+  let clock = null; // the receiver of the round's clock (B.now): none for Date.now, the page's performance for its now
   let intact = native(fnText);
   for (const k in B) {
     if ((k === 'requestSubmit' || k === 'submitter') && !B[k]) continue; // older browsers: optional
@@ -433,6 +435,18 @@
       B[k] = P[k];
       pristineUsed = true;
       continue;
+    }
+    if (k === 'now') {
+      // No pristine realm and a replaced Date.now (EF5, R1 R-a: a consent manager that blocks the frame, beside a
+      // timing library): the page's performance.now, judged as every builtin here, is the round's clock (one clock for
+      // its deadline and every check of it); with neither native the fill is refused as before.
+      let pn = null;
+      try { pn = desc(win.Performance.prototype, 'now').value; } catch (e) { pn = null; }
+      if (native(pn)) {
+        B.now = pn;
+        clock = win.performance;
+        continue;
+      }
     }
     if (OPTIONAL[k] !== 1) intact = false;
   }
@@ -533,7 +547,7 @@
   let lateWhy = '';
   const late = () => {
     try {
-      if (!(A(B.now, null, []) <= end)) return 'deadline';
+      if (!(A(B.now, clock, []) <= end)) return 'deadline';
       return dataIs(win.top, CFG.m + '-c', true) ? 'cancelled' : '';
     } catch (e) {
       return 'deadline';
@@ -1051,7 +1065,7 @@
   }
   // The round's deadline (EF4): CFG.t ms from here, by the clock taken above (a clock that fails: already passed).
   if (typeof CFG.t === 'number' && CFG.t >= 0) {
-    try { end = A(B.now, null, []) + CFG.t; } catch (e) { end = -Infinity; }
+    try { end = A(B.now, clock, []) + CFG.t; } catch (e) { end = -Infinity; }
   }
 
   const topDoc = win.top.document; // readable: allowed() required a same-origin top
