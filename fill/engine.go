@@ -945,6 +945,20 @@ func decide(r reading, afterPassword bool, same int, early bool) (res Result, ne
 	}
 }
 
+// cancelRead sets the round's cancel mark and reads the slot in the same evaluation (SR-C I3), with a context of its own
+// (the fill's may have ended): a slot still "armed" then is final, since the page function checks the mark before it
+// decrypts. A final state stays in place (peek).
+func (j *job) cancelRead(ctx context.Context, cfg map[string]any) roundState {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	raw, err := j.eval(cctx, readJS, map[string]any{"s": cfg["s"], "peek": true, "m": j.mark, "c": true}, "")
+	var st roundState
+	if err != nil || json.Unmarshal(raw, &st) != nil || st.S == "" {
+		return roundState{S: "unknown"}
+	}
+	return st
+}
+
 // read reads the page's result slot ("none" when it has none, "unknown" when the page did not answer); peek leaves
 // a final state in place.
 func (j *job) read(ctx context.Context, cfg map[string]any, peek bool) roundState {

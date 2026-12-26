@@ -105,6 +105,10 @@ type Fake struct {
 	SSE           bool              // answer as an event stream
 	Delay         time.Duration     // before every answer
 	NoRead        bool              // the page never reads the uploaded file
+	// AfterCancel is the slot a read with the cancel mark (SR-C I3) finds, when set: a page function that read the drop
+	// file right before the mark. CancelReads records the mark each such read carried.
+	AfterCancel map[string]any
+	CancelReads []string
 	ClearFails    bool              // the clear function cannot run (a tool error)
 	ClearFailOnce bool              // only its first run fails
 	AgentCloseErr string            // browser_close_tab of the agent's own tab answers this Paseo error code
@@ -631,6 +635,14 @@ func (f *Fake) evaluate(fn, ref string) any {
 		return "armed"
 	case strings.HasPrefix(Purpose(fn), "Reads (and, once final"):
 		s, _ := cfg["s"].(string)
+		if c, _ := cfg["c"].(bool); c {
+			// SR-C I3: the cancel mark, then the read; AfterCancel is the page function that read the drop just before.
+			m, _ := cfg["m"].(string)
+			f.CancelReads = append(f.CancelReads, m)
+			if f.AfterCancel != nil && f.slots[s] != nil {
+				f.slots[s] = f.AfterCancel
+			}
+		}
 		v := f.slots[s]
 		if v == nil {
 			return map[string]any{"s": "none", "l": false, "p": false, "d": ""}

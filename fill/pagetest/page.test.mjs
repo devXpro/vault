@@ -4320,3 +4320,22 @@ test('SR-C I1: getters a page put on Object.prototype under the names of init di
   await login.evaluate(() => localStorage.clear());
   await login.close();
 });
+
+test('SR-C I3: a read with the cancel mark (CFG.c) sets it before it reads, so a slot still "armed" then is final: a drop file uploaded afterwards is never decrypted, the slot says late (cancelled), nothing is filled or sent', async () => {
+  const own = await tab('/su/one');
+  const mark = newMark();
+  const key = crypto.randomBytes(32);
+  const cfg = { o: [SITE], k: key.toString('base64'), r: 1, s: '__vd' + rand(8), l: 'vault-drop-' + rand(6), m: mark,
+    w: WORDS, v: 'signup', t: SIGNUP_TIME };
+  assert.deepEqual(await run(own, SRC.arm, cfg, null), { a: 'armed_signup', d: '' });
+  const before = got.site.length;
+  assert.deepEqual(await run(own, SRC.read, { s: cfg.s, peek: true, m: mark, c: true }),
+    { s: 'armed', l: false, p: false, d: '' });
+  assert.equal(await own.evaluate((m) => window[m + '-c'], mark), true, 'the cancel mark');
+  const slot = await dropAndRead(own, cfg, key, NEW.u, NEW.p);
+  assert.deepEqual(slot, { s: 'late', l: false, p: false, d: 'cancelled' });
+  await sleep(500);
+  assert.equal(got.site.length, before, 'nothing sent');
+  assert.ok(!(await values(own)).some((v) => v === NEW.u || v === NEW_PW), 'nothing filled');
+  await own.close();
+});

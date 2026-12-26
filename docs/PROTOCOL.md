@@ -2079,7 +2079,10 @@ folding. A false match of the hash (2⁻³²) only moves the refusal to the fill
    `password_rules`, `no_fields` (→ `no_signup_form`), `error` (→ `no_signup_form`/`page_error`, or
    `backend_unavailable`/`page_builtins`), `late` (v1.4, EF4: the page function stopped itself before sending, step 6's
    deadline → `timeout`/`page_late`) → their outcomes, nothing sent; a page that never read the drop file →
-   `timeout`/`drop_unread`; one that read it and never said what came of it before the round's deadline (step 7, with
+   `timeout`/`drop_unread`, judged by one more read of the slot that first sets the cancel mark in the same evaluation
+   (`read.js` with `c`, SR-C I3: the last read before the deadline may have run in the page well before it came back,
+   and the page function checks the mark before it decrypts, so `armed` then is final; anything else it says decides
+   as above); one that read it and never said what came of it before the round's deadline (step 7, with
    `SignupResultWait` 8 s: 3 + 8 s from the arm, 5 s after the hand-over until EF4) → `signup_unclear`/`page_result`
    (from then on it fills and sends nothing, but whether it sent before is unknown: the record stays).
 5. **The watch** of step 8, with this table (early: two equal readings with `rs`; at the end: the last reading):

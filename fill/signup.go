@@ -156,44 +156,60 @@ func (j *job) signupRound(ctx context.Context) (Result, bool) {
 	until := armedAt.Add(pt + lateMargin) // the page's own deadline has passed (pageTime)
 	for {
 		st := j.read(ctx, cfg, false)
-		switch st.S {
-		case "submitted", "none":
-			return Result{}, true
-		case "late":
-			// EF4: the page function outlived its deadline (or the clear's cancel mark): it emptied what it filled and
-			// sent nothing.
-			return result(Timeout, "page_late"), false
-		case "not_accepted":
-			return result(NotAccepted, st.detail("")), false
-		case "wrong_site":
-			return result(WrongSite, st.detail("page")), false
-		case "no_fields":
-			return result(NoSignupForm, "no_fields"), false
-		case "no_submit":
-			return result(NoSignupForm, st.detail("no_submit")), false
-		case "no_signup_form":
-			return result(NoSignupForm, st.detail("no_evidence")), false
-		case "login_mismatch":
-			return result(LoginMismatch, ""), false
-		case "password_rules":
-			return result(PasswordRules, st.detail("")), false
-		case "error":
-			if st.D == "page_builtins" {
-				return result(BackendUnavailable, "page_builtins"), false
-			}
-			return result(NoSignupForm, st.detail("page_error")), false
+		if r, ok, final := signupSlot(st); final {
+			return r, ok
 		}
 		if time.Now().After(until) || !sleep(ctx, j.t.Step) {
 			if st.S == "armed" {
-				// The page never read the upload: nothing was filled (and its deadline has passed: a late read fills
-				// nothing either).
-				return result(Timeout, "drop_unread"), false
+				// The last read said the page never read the upload, but that read may have run in the page well before
+				// it came back (SR-C I3): the cancel mark first, then one more read in the same evaluation.
+				st = j.cancelRead(ctx, cfg)
+				if st.S == "armed" {
+					// Nothing was filled, and nothing will be: the page function checks the mark before it decrypts.
+					return result(Timeout, "drop_unread"), false
+				}
+				if r, ok, final := signupSlot(st); final {
+					return r, ok
+				}
 			}
 			// The page took the values and never said what came of them: the form may have gone out. (Its deadline has
 			// passed, so it sends nothing from now on; whether it sent before is unknown, so the record stays.)
 			return result(SignupUnclear, "page_result"), false
 		}
 	}
+}
+
+// signupSlot maps a sign-up round's slot to its end: ok when the form went out (or may have: the page left the slot's
+// session); final false while the page function is still at work (armed, received) or did not answer.
+func signupSlot(st roundState) (res Result, ok, final bool) {
+	switch st.S {
+	case "submitted", "none":
+		return Result{}, true, true
+	case "late":
+		// EF4: the page function outlived its deadline (or the clear's cancel mark): it emptied what it filled and sent
+		// nothing.
+		return result(Timeout, "page_late"), false, true
+	case "not_accepted":
+		return result(NotAccepted, st.detail("")), false, true
+	case "wrong_site":
+		return result(WrongSite, st.detail("page")), false, true
+	case "no_fields":
+		return result(NoSignupForm, "no_fields"), false, true
+	case "no_submit":
+		return result(NoSignupForm, st.detail("no_submit")), false, true
+	case "no_signup_form":
+		return result(NoSignupForm, st.detail("no_evidence")), false, true
+	case "login_mismatch":
+		return result(LoginMismatch, ""), false, true
+	case "password_rules":
+		return result(PasswordRules, st.detail("")), false, true
+	case "error":
+		if st.D == "page_builtins" {
+			return result(BackendUnavailable, "page_builtins"), false, true
+		}
+		return result(NoSignupForm, st.detail("page_error")), false, true
+	}
+	return Result{}, false, false
 }
 
 // decideSignup maps a reading after a sign-up's round to its end (as decide does for a password round); ok false:

@@ -280,6 +280,26 @@ func TestSignupUnknownEnd(t *testing.T) {
 	defer f.Close()
 	f.NoRead = true
 	check(t, signup(t, newBackend(t, f), f.Target()), backend.Timeout, "drop_unread")
+	// SR-C I3: drop_unread only after a read that first set the cancel mark (the fill's own) still said "armed".
+	if len(f.CancelReads) != 1 || f.CancelReads[0] != f.ClearMarks[0] {
+		t.Fatalf("cancel reads %v, the fill's mark %v", f.CancelReads, f.ClearMarks)
+	}
+	// The page function read the drop file right before the mark: what it says decides, never drop_unread.
+	for _, c := range []struct {
+		slot   map[string]any
+		want   backend.Outcome
+		detail string
+	}{
+		{map[string]any{"s": "received"}, backend.SignupUnclear, "page_result"},
+		{map[string]any{"s": "late", "d": "cancelled"}, backend.Timeout, "page_late"},
+		{map[string]any{"s": "not_accepted", "d": "value_reset"}, backend.NotAccepted, "value_reset"},
+	} {
+		f7 := newSignup(t)
+		f7.NoRead = true
+		f7.AfterCancel = c.slot
+		check(t, signup(t, newBackend(t, f7), f7.Target()), c.want, c.detail)
+		f7.Close()
+	}
 
 	f2 := newSignup(t)
 	defer f2.Close()
