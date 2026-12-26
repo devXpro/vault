@@ -651,9 +651,9 @@
   // or "new-password"), a form with neither (3) is sent by the one control outside it, in the nearest of its 5
   // ancestors that holds one, that belongs to no other form and reads as a sign-up (kind 5: a forum's "Sign Up" below
   // its form, EF2 F12; a submit control its form attribute ties to the form is kind 1); none when there are several,
-  // or when a control tied to the form reads as a log-in; when none reads as a sign-up, the one control of the form's
-  // parent that the rules let count (EF6, bench F27: a step's "Next" beside "Back"). In 1, a submit control inside a
-  // label (a consent box's "More..." button, which has no type) counts only when no other one does (EF6).
+  // or when a control tied to the form reads as a log-in (a control beside the form that reads as nothing is never
+  // taken: SR-D M1, it may close the panel or pay). In 1, a submit control inside a label (a consent box's "More..."
+  // button, which has no type) counts only when no other one does (EF6).
   const pick = (list) => list.find((b) => shown(b) && enabled(b)) || list.find(shown) || null;
   const ctlWords = (b) => {
     const out = [words(b.textContent), words(b.getAttribute('aria-label')), words(b.getAttribute('title'))];
@@ -686,24 +686,18 @@
       if (b) return { form: f.form, button: b, kind: 1 };
       if (btns.length === 1) return { form: f.form, button: btns[0], kind: 2 };
       if (su && SIGNUP && btns.length === 0 && isPassword(f) && (codeSignup(f) || tokens(f).includes('new-password'))) {
-        const tied = (x) => ({ form: f.form, button: x, kind: x.form === f.form && x.matches(SUBMITS) ? 1 : 5 });
-        // EF6 (bench F27): when no control around reads as a sign-up, the one control beside the form itself (in its
-        // parent) that passes the rules above (a step's "Next" beside "Back", whose page does nothing with the form's
-        // own submission, which requestSubmit made).
-        let beside = null;
         let n = f.form.parentElement;
         for (let i = 0; n && i < 5; i++, n = n.parentElement) {
           const near = Array.from(n.querySelectorAll('button:not([type="reset"]), input[type="button"], ' +
             'input[type="submit"], [role="button"]')).filter((x) => !f.form.contains(x) && shown(x));
           // A log-in control of this form (its form attribute names it) says it is a login form.
-          if (near.some((x) => x.form === f.form && reads(RX.triggerText, ctlWords(x)))) { beside = null; break; }
-          const mine = near.filter((x) => (!x.form || x.form === f.form) && go(x));
-          const out = mine.filter((x) => reads(RX.signup, ctlWords(x)));
-          if (i === 0 && mine.length === 1) beside = mine[0];
-          if (out.length === 1) return tied(out[0]);
-          if (out.length > 1) { beside = null; break; }
+          if (near.some((x) => x.form === f.form && reads(RX.triggerText, ctlWords(x)))) break;
+          const out = near.filter((x) => (!x.form || x.form === f.form) && go(x) && reads(RX.signup, ctlWords(x)));
+          if (out.length === 1) {
+            return { form: f.form, button: out[0], kind: out[0].form === f.form && out[0].matches(SUBMITS) ? 1 : 5 };
+          }
+          if (out.length > 1) break;
         }
-        if (beside) return tied(beside);
       }
       return { form: f.form, button: null, kind: 3 };
     }
