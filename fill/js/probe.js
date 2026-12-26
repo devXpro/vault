@@ -23,7 +23,13 @@
   //        shown or not ("verifying your request"). Only an unsolved one counts (v1.4, EF3): a response field that
   //        holds the provider's token is solved, and so is a frame whose widget (the nearest of its 4 ancestors that
   //        holds a response field) holds a solved one. Page structure only: frame addresses, aria-busy, the providers'
-  //        response fields and whether they are empty (never their value).
+  //        response fields and whether they are empty (never their value). Or (v1.4, EF5, bench F24) the site's message
+  //        that its challenge refused the send: a shown element marked as an error message (role alert, aria-live
+  //        assertive, or a class or id that reads as an error, a danger, an invalid value or a validation) that holds
+  //        no link, control or frame and whose text, at most 300 characters, names a challenge (captcha, reCAPTCHA,
+  //        hCaptcha, капча, robot): "there was an error validating recaptcha" beside a form that only an invisible
+  //        challenge's badge guards (a notice that the site is protected by one carries links, a cookie banner its
+  //        buttons).
   // With the word lists (CFG.w, js/words.json: a sign-up's watch, v1.4 EF2), three more:
   //   li   every visible password field is one the fill did not fill, in a login form: alone in its form (without
   //        one, its container) and not "new-password", and the group's submit controls all read as a log-in, or, none
@@ -121,6 +127,17 @@
     return Array.from(doc.querySelectorAll('[aria-busy="true"]')).some((b) => visible(w, b) &&
       (frames.some((f) => b.contains(f)) || fields.some((f) => b.contains(f))));
   };
+  // A message of the site that names a challenge (cap, EF5): marked as an error message, shown, short, without a link,
+  // a control or a frame, not the badge's own.
+  const MESSAGES = '[role="alert"], [aria-live="assertive"], [class*="error" i], [class*="danger" i], ' +
+    '[class*="invalid" i], [class*="validation" i], [id*="error" i]';
+  const challengeWords = /(?:captcha|капч|robot|робот)/iu;
+  const refusal = (w, doc) => Array.from(doc.querySelectorAll(MESSAGES)).some((e) => {
+    if (e.closest('.grecaptcha-badge, script, style, template')) return false;
+    if (e.querySelector('a, button, input, select, textarea, iframe')) return false;
+    const t = (e.textContent || '').trim();
+    return t !== '' && t.length <= 300 && challengeWords.test(t) && shown(w, e);
+  });
   // The word lists (li, nx, ac), compiled with flags "iu" and compared as words, as arm.js does; a missing list never
   // matches.
   const RX = {};
@@ -257,7 +274,7 @@
         if (own.length >= 4 && own.length <= 8 && own.every(box)) out.otp = true;
       }
     });
-    if (!out.cap && challenge(w, doc)) out.cap = true;
+    if (!out.cap && (challenge(w, doc) || refusal(w, doc))) out.cap = true;
     if (inputs.some((f) => !(CFG.m && f.hasAttribute(CFG.m)) && !f.closest('[role="search"]') &&
       ['text', 'email', 'tel', 'number', ''].includes((f.getAttribute('type') || 'text').toLowerCase()) &&
       invalid(f))) out.fe = true;

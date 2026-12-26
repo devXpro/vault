@@ -316,7 +316,8 @@ through, no wrapper sees a value), with `Proxy` creating builtins that spoil the
 value setter, a second frame: refused); a bank-like password step with `new-password` beside "Next" (round 2 fills,
 round 1 refuses); and a page with no frame and a replaced `Date.now` (`performance.now` counts the deadline; with both
 clocks replaced, refused). The bench's recorded pages and R1's pages were also replayed in Chromium and Camoufox,
-outside the repo.
+outside the repo. Last, a sign-up answered with the site's message that its challenge refused the send (`cap`;
+not for a hidden one, another error or the protected-by notice with its links).
 The fill engine (package `fill`, v1.4) has its own tests against a fake `fill.Driver`: a login and a sign-up over it
 (only the caller's tab and the engine's own touched, no value in any argument but the upload's ciphertext, a release
 after every upload), a refusal at every step, an upload that never left the driver, the pre-check, the snapshot

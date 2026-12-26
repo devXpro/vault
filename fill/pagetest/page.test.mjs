@@ -838,6 +838,22 @@ const pages = {
   '/forum/home': (u) => page(`<header>${u.searchParams.has('user') ? '<a href="/u/bella">bella</a> ' +
     '<a href="/logout">Log Out</a>' : '<button type="button">Sign Up</button><button type="button">Log In</button>'}
     </header><h1>Latest</h1><p>Topics of the forum.</p>`),
+  // EF5 F24: a sign-up form (a challenge's invisible badge beside it) with the site's message above it, by ?m=:
+  // captcha, a validation summary "There was an error validating recaptcha"; robot, role=alert "Please verify that you
+  // are not a robot"; hidden, that summary hidden; taken, the summary "This e-mail is already taken"; notice, the
+  // protected-by notice with its links, styled as an error.
+  '/su/refused': (u) => page(`<h1>Register</h1>${{
+    captcha: '<div class="validation-summary-errors text-danger"><ul><li>There was an error validating recaptcha. ' +
+      'Please try again!</li></ul></div>',
+    robot: '<div role="alert">Please verify that you are not a robot.</div>',
+    hidden: '<div class="validation-summary-errors" style="display:none"><ul><li>There was an error validating ' +
+      'recaptcha.</li></ul></div>',
+    taken: '<div class="validation-summary-errors text-danger"><ul><li>This e-mail is already taken.</li></ul></div>',
+    notice: '<p class="recaptcha-notice text-danger">This site is protected by reCAPTCHA and the Google ' +
+      '<a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Service</a> apply.</p>',
+  }[u.searchParams.get('m')] || ''}<form action="/submit" method="post"><input name="email" type="email">
+    <input name="password" type="password" autocomplete="new-password"><input name="password2" type="password"
+    autocomplete="new-password"><button type="submit">Sign up</button></form>${CHALLENGE.badge}`),
   // EF5 (R1): a login form under the scripts R1_WRAP names (?w=, ?t=).
   '/r1': (u) => page(`<script>${R1_WRAP(u.searchParams.get('w') || '', u.searchParams.get('t') || '')}</script>
     <form action="/submit" method="post">${LOGIN_FORM}</form>`),
@@ -4176,4 +4192,15 @@ test('EF5 (R1 R-a): a consent manager that leaves no pristine frame beside a rep
   assert.equal(y.armed, 'tampered');
   assert.equal(got.site.length, b3);
   await neither.close();
+});
+
+// EF5 F24: the site's message that its challenge refused the send.
+test('EF5 F24: a sign-up answered with the form again and the site\'s message that its challenge refused it ("There was an error validating recaptcha", "verify that you are not a robot") reads a challenge (cap: signup_unclear/captcha, no longer asked_again); a hidden one, another error and the protected-by notice do not', async () => {
+  for (const [m, cap] of [['captcha', true], ['robot', true], ['hidden', false], ['taken', false], ['notice', false],
+    ['', false]]) {
+    const own = await tab('/su/refused?m=' + m);
+    const pr = await probeSignup(own, newMark());
+    assert.deepEqual([pr.pw, pr.cap], [true, cap], m);
+    await own.close();
+  }
 });

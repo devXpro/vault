@@ -1878,7 +1878,12 @@ from DuckDuckGo's autofill, Apache-2.0). `vaultd` reads them once and passes the
    holding such a frame or field, shown or not: "verifying your request"; only an unsolved one counts (v1.4, EF3): a
    response field that holds the provider's token is solved, and so is a frame whose widget, the nearest of its 4
    ancestors below the body that holds a response field, holds a solved one; page structure only, and of a response
-   field only whether it is empty); in a sign-up's watch
+   field only whether it is empty; or, v1.4 EF5, the site's message that its challenge refused the send: a shown
+   element marked as an error message, `role="alert"`, `aria-live="assertive"` or a class or id that reads `error`,
+   `danger`, `invalid` or `validation`, that holds no link, control or frame and whose text, at most 300
+   characters, names one, `captcha`, `капч`, `robot`, `робот`: "There was an error validating recaptcha" beside a
+   form that only an invisible challenge guards, the bench's F24; a sign-up then ends `signup_unclear`, detail
+   `captcha`, no longer `asked_again`); in a sign-up's watch
    only, where it gets the word lists (v1.4, EF2), `li` (every visible password field is one `vaultd` did not fill,
    in the site's login form: alone in its form, else its container, not `new-password`, and the group's submit
    controls all read as a log-in, or, none of them reading as a sign-up, the field is `current-password` with an id

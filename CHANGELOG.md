@@ -112,6 +112,10 @@ pre-check and mode): the Paseo plugin's update rebuilds it, and macOS asks once 
   sign-up whose only password field says `current-password` takes the new password when the form is plainly a
   sign-up (its control, the page's path or title; no log-in heading or forgotten-password link), no longer
   `no_signup_form`, detail `current_password`.
+- **A challenge that refused the send** (EF5, bench F24): a sign-up answered with the form again and the site's
+  message that its challenge refused it ("There was an error validating recaptcha", "verify that you are not a robot":
+  an error message without links or controls that names a captcha) ends `signup_unclear`, detail `captcha`, no
+  longer `asked_again`; a login step answered so ends `captcha`, detail `login_step`.
 
 ## [1.3.1] - 2026-12-24
 
