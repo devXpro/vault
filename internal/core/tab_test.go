@@ -48,7 +48,8 @@ func sectionOf(doc *contract.TabDocument, sec string) *contract.TabSection {
 	return nil
 }
 
-// TestLoginsByUse: the logins come by last use; the ones never used follow, the last added first.
+// TestLoginsByUse: the logins come by the newest activity, the latest of the last use and the creation: a login
+// added after the last use of another (rec_new) goes above it.
 func TestLoginsByUse(t *testing.T) {
 	e := newEnv(t)
 	now := e.clock.now()
@@ -60,8 +61,28 @@ func TestLoginsByUse(t *testing.T) {
 			t.Fatalf("login row %+v", r)
 		}
 	}
-	if !slices.Equal(ids, []string{"rec_mail", "rec_bank", "rec_new", "rec_shop"}) {
+	if !slices.Equal(ids, []string{"rec_mail", "rec_new", "rec_bank", "rec_shop"}) {
 		t.Fatalf("order %v", ids)
+	}
+}
+
+// TestRecordsByUse: a fresh sign-up goes above every login used before it, a just-used one goes on top, and on a
+// tie of the activity the last added comes first.
+func TestRecordsByUse(t *testing.T) {
+	st := &State{Records: []Record{
+		{ID: "old_used", Created: 100, Used: 500},
+		{ID: "signup", Created: 600},
+		{ID: "tie_old", Created: 200, Used: 400},
+		{ID: "tie_new", Created: 400},
+		{ID: "just_used", Created: 50, Used: 700},
+		{ID: "never", Created: 10},
+	}}
+	var ids []string
+	for _, r := range st.recordsByUse() {
+		ids = append(ids, r.ID)
+	}
+	if want := []string{"just_used", "signup", "old_used", "tie_new", "tie_old", "never"}; !slices.Equal(ids, want) {
+		t.Fatalf("order %v, want %v", ids, want)
 	}
 }
 

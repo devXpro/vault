@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-31
+
+- The Vault list shows the newest activity first: a login made by a sign-up, or used last, is on top.
+
 ## [1.5.0] - 2026-12-26
 
 Needs Family Hub v1.21.0, the hub with mints and exports (and v1.20.0's `usage`): the manifest's `exports` is refused

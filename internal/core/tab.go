@@ -382,14 +382,15 @@ func joinDot(parts ...string) string {
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), " · ")
 }
 
-// recordsByUse are the person's records, the last used first; the ones never used follow, the last added first.
+// recordsByUse are the person's records, the newest activity first: the latest of the last use and the creation, so
+// a login just made by a sign-up or just used is on top; on a tie the last added comes first.
 func (st *State) recordsByUse() []*Record {
 	out := make([]*Record, len(st.Records))
 	for i := range st.Records {
 		out[i] = &st.Records[i]
 	}
 	slices.SortStableFunc(out, func(a, b *Record) int {
-		if c := cmp.Compare(b.Used, a.Used); c != 0 {
+		if c := cmp.Compare(max(b.Used, b.Created), max(a.Used, a.Created)); c != 0 {
 			return c
 		}
 		return cmp.Compare(b.Created, a.Created)
