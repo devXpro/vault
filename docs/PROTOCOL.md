@@ -341,7 +341,7 @@ Open requests for it end as `failed` (`record_gone`).
     this login a short name: another login exists for this site. Ask the owner to edit it on the Vault screen of the
     Family Hub and save it with a short name. Until then it cannot be used.` Nothing is counted against the limits.
     (An alias the receiver does not know goes to a pick like any other and gives the assistant nothing; §6.2.)
-  - The screen's **Use** on a pick, and **Show**: refused `422 login_needs_name` with the person's sentence `This
+  - The choice of it in a pick, and **Show**: refused `422 login_needs_name` with the person's sentence `This
     login cannot be used yet: another login exists for this site. Edit it and give it a short name.` A pick stays
     open.
   - A request that was already on its way when the second login was added, and reaches its confirmation: `failed`
@@ -394,21 +394,25 @@ Document actions: **Add a login** (id `add`, icon `plus`, opens form `add`) and,
 `pair` of the connections, and still from the document (empty section and row) for an app that shows a document of
 v1.1. Either form posted as a plain tab action (an app older than forms) is refused `update_app`.
 
+**What waits for the person never pushes the list down.** An open pick (§7.3) is the document's `attention` card: title
+`<asker> asks to log in to <host>` (the asker is "Claude", "ChatGPT", or the receiver's name for the agent), subtitle
+`Your assistant's request · code <code> · expires in 4 min`, tone warning, and the action **Choose a login** (id
+`pick:<request id>`, icon `checkmark`, form `pick`). With more than one open pick the card is the first asked. Every
+open pick is also a row of the activity with that action as its `tap`, for the others and for an app without the card.
+The form `pick` has the one field `login`, a `choice` whose options vault sends per opening: the candidates (`<alias> ·
+<place> · <hint>`, or `<alias> · Needs a short name`, whose choice is refused, §4.3), then `none` "None of these",
+which declines. A pending re-pair is on its connection's row, below.
+
 Sections, in order, each only when it has a row:
 
-1. **Waiting for you**: one section per open pick (id `pick:<request id>`, §7.3): title `<asker> asks to log in to
-   <host>` (the asker is "Claude", "ChatGPT", or the receiver's name for the agent), footer `Code <code> · expires in
-   4 min. Tap a login to approve it with Face ID.`; rows: the candidate records in the login row's recipe (below),
-   each with `tap` `pick` and the action **Use** (id `pick`); last row `none` "None of these" (lead `skipped`) with
-   `tap` `decline` and the destructive action **Decline** (id `decline`). A candidate that needs a name (§4.3) has the
-   badge `Needs a short name` and its **Use** is refused. Then the section `repairs`: a row per pending re-pair, lead
-   the receiver's symbol as on its Connections row in tone warning, title `<name> restarted`, subtitle `Approve on
-   your iPhone · code <code>` (no action: the confirm item carries the decision, and the key).
-2. **Connections** (id `receivers`): one row per receiver that is not revoked and not waiting for its pairing's
+1. **Connections** (id `receivers`): one row per receiver that is not revoked and not waiting for its pairing's
    approval (§8.3), row id = receiver id, `page: true`, no actions (they are on its page): lead `laptop` (`server` for
    memory and sealed mode, §8.10), title the name, badge `online` (success), `offline` (neutral) or `needs approval`
    (warning: a generation a re-pair made, §8.7, before the phone has pinned it), and, when not online, the subtitle
-   `last seen 2 h ago` or `not connected yet`. No key fingerprint. Revoked by the tripwire: badge `disconnected`
+   `last seen 2 h ago` or `not connected yet`. After a module restart one that was online and has not polled yet keeps
+   `online` with `last seen 1 min ago` for up to 40 s (§8.5). While a re-pair waits (§8.7): the lead in tone warning,
+   the badge `needs approval` and the subtitle `Approve on your iPhone · code <code>` (no action: the confirm item
+   carries the decision, and the key). No key fingerprint. Revoked by the tripwire: badge `disconnected`
    (danger) for 7 days, subtitle `Two copies used it. Connect it again if this was you.` The section always ends with
    the row `pair`: lead `link` in tone accent, title `New connection`, subtitle `Assistants log in to sites through
    it` only while no computer is connected, `tap` `pair` and the action `pair` (icon `link`, form `pair`).
@@ -418,7 +422,7 @@ Sections, in order, each only when it has a row:
    Mode and backends are the receiver's own claim at `pair_start`, so its name follows (`Browser (<person>) ·
    browser-2`) when it is not `browser` or when the person has more than one such receiver not revoked; the same
    label names it in the activity and in a login confirmation's `Through:` line.
-3. **Logins** (id `logins`, `preview` 4): one row per record, the last used first, then the ones never used, the last
+2. **Logins** (id `logins`, `preview` 4): one row per record, the last used first, then the ones never used, the last
    added first. Lead a monogram: the alias's first letter, upper-cased, keyed on the registrable domain of the first
    origin (two logins of one site share its colour). Title the alias; subtitle `place · hint`, where place is the first
    origin's host without `www.` and with ` +N` for more origins, left out when it equals the alias. Badge `Needs a
@@ -428,9 +432,10 @@ Sections, in order, each only when it has a row:
    **Edit** (id `edit`, icon `pencil`, form `edit`), **Delete** (id `delete`, icon `trash`); a login that needs a name
    has **Edit** and **Delete** only. Without records, the one row `first`: lead `plus` in tone accent, `Add your first
    login`, subtitle `Stored only on this iPhone`, `tap` `add` and the action `add` (form `add`).
-4. **Activity** (id `requests`, `preview` 3, footer `Last 24 hours.`): the requests of the last 24 hours, newest first,
+3. **Activity** (id `requests`, `preview` 3, footer `Last 24 hours.`): the requests of the last 24 hours, newest first,
    at most 20 rows, metadata only. Consecutive requests of one record (or asked alias or site), receiver, client and
-   status, each within 60 minutes of the one after it, are one row with a count (`logged in (4)`). Title the record's
+   status, each within 60 minutes of the one after it, are one row with a count (`logged in (4)`) and the id of the
+   oldest, so the row stays the same while newer ones join; an open pick never joins one. Title the record's
    alias, or what was asked (the alias or the site's host); `detail` how long ago; subtitle the lower-case status word,
    the asker, and the receiver's name only while two or more receivers are connected. Lead the status symbol: `done`
    (success) for logged in; `waiting` (accent) for waiting and logging in; `attention` (warning) for code needed, site
@@ -810,13 +815,13 @@ match goes direct, §7.2):
    screen): title `Pick a login for <receiver>`, body `Asked for “<requested>”. Code <code>.` `requested` is the
    alias, or the site's origin, cleaned and cut to 64 characters. It is urgent (it pushes) only when no other
    request of the person is waiting for a pick; otherwise it waits quietly with the screen (L5).
-2. The screen shows the pick (§5, "Waiting for you"). Candidates: the record the alias names (for `recent`: the
-   recent record) when it exists, then exact site matches, then loose matches, then the most recently used records,
-   without repeats, at most 20 in all. The person may also add a record first (form `add`) and then pick it.
-3. **Use** on a candidate → the request continues as **direct** with that record (key, confirm with Face ID). The
-   record joins `known` when the request reaches `done` (or `needs_code`). Candidate order is as above; the last
-   row of the pick section is always "None of these".
-4. **Decline** → `denied`. Nothing chosen within 5 minutes → `expired`.
+2. The screen shows the pick as its attention card, whose form `pick` offers the candidates (§5): the record the alias
+   names (for `recent`: the recent record) when it exists, then exact site matches, then loose matches, then the most
+   recently used records, without repeats, at most 19 in all (a `choice` takes 20 options, the last is "None of
+   these"). The person may also add a record first (form `add`) and then pick it.
+3. A candidate sent with the form → the request continues as **direct** with that record (key, confirm with Face ID).
+   The record joins `known` when the request reaches `done` (or `needs_code`).
+4. "None of these" → `denied`. Nothing chosen within 5 minutes → `expired`.
 
 The assistant's view is the same in both paths: `waiting` until the confirm's outcome. Only the time to `expired` of a
 request nobody answers differs (about 2 minutes direct, 5 for a pick): an accepted leak, THREATS 4.15.
@@ -1103,8 +1108,9 @@ Sending `HMAC(cap, op‖p)` instead is a later protocol change.
 
 `poll` with `wait` holds the call until an event is ready or `wait` passes (vault's own maximum 25 s, under the hub's
 90 s). A receiver is **online** while a poll is held, and for 40 s after one ended; this state is in memory, so after a
-module restart receivers count as offline until their next poll (seconds). A newer poll of the same receiver answers
-the older one at once with no events. A poll writes the person's document only when it hands out events or once a
+module restart receivers count as offline until their next poll (seconds). The screen does not say so: for the first
+40 s of a process it shows a receiver that polled until the restart (by its stored last-seen time) as it was, `online`.
+A newer poll of the same receiver answers the older one at once with no events. A poll writes the person's document only when it hands out events or once a
 minute (the receiver's last-seen time). A held poll sleeps until the person's state changes or its next timeout is
 due; it never reloads the state on a clock (L4). `vaultd` takes five empty answers in a row that each came back in under a
 second as another copy polling (`last_error: poll_superseded`, a warning in its log, a 30 s wait).
@@ -1181,7 +1187,7 @@ identity key and no capability. It re-pairs at once, with no waiting period.
 3. vault writes a `confirm` without a bundle (H7) to the person: title `Re-pair <name>?`, lines `It restarted and has a
    new key.`, `Key <fingerprint>` (the newest key), the replaced key's line when there is one, `Approve only if you
    expect this.`, `requires: device`, 5 minutes. The screen shows
-   it under "Waiting for you". `vaultd` keeps calling `repair` (long poll, `wait` 25).
+   it on the connection's row. `vaultd` keeps calling `repair` (long poll, `wait` 25).
 4. Approved (checked with `confirm.VerifyAnswer`) → vault creates a **new receiver generation**: a new receiver id (so
    the phone's TOFU sees a new receiver and asks to trust its key at first use, H6), carrying over the name, backends
    and `known`; it revokes the old id (reason: superseded). The next `repair` call, signed by the new key, is answered

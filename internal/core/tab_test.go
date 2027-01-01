@@ -1,6 +1,8 @@
 package core
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -137,7 +139,7 @@ func TestActivity(t *testing.T) {
 	want := []row{
 		{"req_1", "mail", "16 мин назад", "вход выполнен · Claude"},
 		{"req_2", "mail", "20 мин назад", "время вышло · Claude"},
-		{"req_3", "mail", "33 мин назад", "вход выполнен (3) · Claude"}, // 33, 80 and 130 min: each within the hour
+		{"req_5", "mail", "33 мин назад", "вход выполнен (3) · Claude"}, // 33, 80 and 130 min: each within the hour
 		{"req_6", "mail", "5 ч назад", "вход выполнен · Claude"},
 		{"req_7", "other.example", "6 ч назад", "не удалось · ChatGPT"},
 		{"req_8", "bank", "7 ч назад", "пароль не подошёл · Pay the bill"},
@@ -291,26 +293,149 @@ func TestRefresh(t *testing.T) {
 	if d.RefreshAfter != 15 {
 		t.Fatalf("urgent %d", d.RefreshAfter)
 	}
-	// The pick: who asks for which site, and the code in the footer; candidates read as logins.
-	if d.Sections[0].ID != secPickPrefix+"req_2" || d.Sections[0].Title != "Claude просит войти в x.example" ||
-		d.Sections[0].Footer != "Код 4821 · истекает через 4 мин. Нажмите логин, чтобы подтвердить его через Face ID." {
-		t.Fatalf("pick %+v", d.Sections[0])
+}
+
+// TestAttention: a request that waits for the person's choice is the attention card, and no section comes in above the
+// list for it: the sections are those of the same screen without it. The card's form offers the logins and "None of
+// these"; a second one waits on its activity row.
+func TestAttention(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	picking := func(id, code string) Request {
+		return Request{ID: id, Receiver: "rcv_1", Site: "https://x.example", State: stPicking, Code: code, Client: "claude",
+			Created: now.Unix(), Deadline: now.Unix() + 240}
 	}
-	if c := d.Sections[0].Rows[1]; c.ID != "rec_bank" || c.Subtitle != "ebank.example.com +1 · work" || c.Detail != "" ||
-		c.Page || c.Actions[0].ID != actPick {
-		t.Fatalf("candidate %+v", c)
+	st.Requests = []Request{{ID: "req_1", Receiver: "rcv_1", Record: "rec_mail", State: statusDone, Created: now.Unix() - 3000}}
+	before := e.svc.document(st, now, "ru")
+	st.Requests = append(st.Requests, picking("req_2", "4821"), picking("req_3", "1177"))
+	d := e.svc.document(st, now, "ru")
+	ids := func(d *contract.TabDocument) (out []string) {
+		for _, s := range d.Sections {
+			out = append(out, s.ID)
+		}
+		return out
+	}
+	if before.Attention != nil || !slices.Equal(ids(d), ids(before)) {
+		t.Fatalf("sections %v, before the request %v", ids(d), ids(before))
+	}
+	want := contract.TabAttention{Title: "Claude просит войти в x.example",
+		Subtitle: "Просьба ассистента · код 4821 · истекает через 4 мин", Tone: contract.ToneWarning,
+		Action: contract.TabAction{ID: "pick:req_2", Title: "Выбрать логин", Icon: "checkmark", Form: formPick}}
+	if d.Attention == nil || *d.Attention != want {
+		t.Fatalf("attention %+v", d.Attention)
+	}
+	rows := rowsOf(d, secRequests)
+	if len(rows) != 3 || rows[0].Tap == "" || rows[1].Tap == "" || rows[0].Tap == rows[1].Tap || rows[2].Tap != "" {
+		t.Fatalf("each waiting request opens from its own row: %+v", rows)
+	}
+	if err := contract.CheckTabForms(*d, map[string]contract.Form{formAdd: {}, formEdit: {}, formPair: {}, formPick: {}}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, q := range []contract.TabActionRequest{{Action: "pick:req_2"}, {Section: secRequests, Row: "req_2", Action: "pick:req_2"}} {
+		if r := st.pickOf(q); r == nil || r.ID != "req_2" {
+			t.Fatalf("%+v opens %+v", q, r)
+		}
+	}
+	if st.pickOf(contract.TabActionRequest{Section: secRequests, Row: "req_3", Action: "pick:req_2"}) != nil ||
+		st.pickOf(contract.TabActionRequest{Action: "pick:req_1"}) != nil {
+		t.Fatal("a form for a request that does not wait, or from another's row")
+	}
+	fs := st.pickState(st.pickOf(contract.TabActionRequest{Action: "pick:req_2"}), now, "ru")
+	opts := fs.Options[fieldLogin]
+	if fs.Notice != "Claude просит войти в x.example · Просьба ассистента · код 4821 · истекает через 4 мин" ||
+		len(opts) != 5 || opts[1] != (contract.FormOption{ID: "rec_bank", Label: "bank · ebank.example.com +1 · work"}) ||
+		opts[4] != (contract.FormOption{ID: pickNone, Label: "Ни один из них"}) {
+		t.Fatalf("form %+v", fs)
+	}
+
+	// More logins than a field takes: the nearest ones, and always the way to decline.
+	for i := range 30 {
+		st.Records = append(st.Records, Record{ID: fmt.Sprintf("rec_%d", i), Alias: fmt.Sprintf("site-%d", i),
+			Origins: []string{fmt.Sprintf("https://s%d.example", i)}})
+	}
+	opts = st.pickState(&st.Requests[1], now, "en").Options[fieldLogin]
+	if len(opts) != contract.FormMaxOptions || opts[len(opts)-1].ID != pickNone {
+		t.Fatalf("%d options, the last %+v", len(opts), opts[len(opts)-1])
 	}
 }
 
-// TestRepairRow: a computer that restarted waits for the person, without its key on the list.
+// TestActivityKeepsItsRow: a login that joins a row of the activity leaves the row its id.
+func TestActivityKeepsItsRow(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.now()
+	st := screenFixture(now)
+	done := func(id string, ago int64) Request {
+		return Request{ID: id, Receiver: "rcv_1", Record: "rec_mail", Client: "claude", State: statusDone, Created: now.Unix() - ago}
+	}
+	st.Requests = []Request{done("req_1", 1200)}
+	before := rowsOf(e.svc.document(st, now, "en"), secRequests)[0]
+	st.Requests = append(st.Requests, done("req_2", 60))
+	after := rowsOf(e.svc.document(st, now, "en"), secRequests)
+	if len(after) != 1 || after[0].ID != before.ID || after[0].Subtitle != "logged in (2) · Claude" || after[0].Detail != "1 min ago" {
+		t.Fatalf("before %+v, after %+v", before, after)
+	}
+}
+
+// TestAfterARestart: until a receiver had the time to poll the new process, its row says what was last known.
+func TestAfterARestart(t *testing.T) {
+	e := newEnv(t)
+	st := screenFixture(e.clock.now())
+	state := func() (string, string) {
+		r := rowsOf(e.svc.document(st, e.clock.now(), "en"), secReceivers)[0]
+		return r.Badge.Text, r.Subtitle
+	}
+	st.Receivers[0].Seen = e.clock.now().Add(-70 * time.Second).Unix() // polled until the old process stopped
+	if b, s := state(); b != "online" || s != "last seen 1 min ago" {
+		t.Fatalf("just started: %q %q", b, s)
+	}
+	e.svc.presence.start("rcv_1")
+	if b, s := state(); b != "online" || s != "" {
+		t.Fatalf("polls again: %q %q", b, s)
+	}
+	e.svc.presence.m = map[string]*pres{}
+	e.clock.add(onlineGrace)
+	if b, _ := state(); b != "offline" {
+		t.Fatalf("no poll for %s: %q", onlineGrace, b)
+	}
+	// One that was gone before the restart was offline, and still is.
+	e.clock.add(seenBefore)
+	e.svc.started = e.clock.now()
+	if b, s := state(); b != "offline" || s != "last seen 4 min ago" {
+		t.Fatalf("gone before: %q %q", b, s)
+	}
+}
+
+// TestFormTitles: a form's sheet opens with the title of the action that opens it, in every language.
+func TestFormTitles(t *testing.T) {
+	raw, err := os.ReadFile("../../hub-module.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := contract.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for form, key := range map[string]string{formAdd: "act.add", formEdit: "act.edit", formPair: "act.pair", formPick: "act.choose"} {
+		for _, lang := range Languages {
+			if got, want := m.Forms[form].Title[lang], tr(lang, key); got != want {
+				t.Errorf("%s %s: the form %q, its action %q", form, lang, got, want)
+			}
+		}
+	}
+}
+
+// TestRepairRow: a computer that restarted waits for the person on its own row, without its key on the list.
 func TestRepairRow(t *testing.T) {
 	e := newEnv(t)
 	now := e.clock.now()
 	st := screenFixture(now)
 	st.Receivers[0].Repair = &Repair{State: repairPending, Code: "1234", Pub: "x"}
 	d := e.svc.document(st, now, "ru")
-	r := rowsOf(d, secRepairs)
-	if len(r) != 1 || r[0].Title != "studio-mac перезапустился" || r[0].Subtitle != "Подтвердите на iPhone · код 1234" ||
+	r := rowsOf(d, secReceivers)
+	if d.Sections[0].ID != secReceivers || d.RefreshAfter != 15 || len(r) != 2 || r[0].ID != "rcv_1" || r[0].Title != "studio-mac" ||
+		r[0].Badge == nil || r[0].Badge.Text != "ждёт подтверждения" || r[0].Subtitle != "Подтвердите на iPhone · код 1234" ||
 		*r[0].Lead != (contract.TabLead{Symbol: receiverIcon(&st.Receivers[0]), Tone: contract.ToneWarning}) {
 		t.Fatalf("re-pair %+v", r)
 	}
@@ -494,7 +619,8 @@ func TestBrowserReceiverOnTheScreen(t *testing.T) {
 		t.Fatalf("page %+v", p)
 	}
 	st.Receivers[1].Repair = &Repair{State: repairPending, Code: "1234", Pub: "x"}
-	if r := rowsOf(e.svc.document(st, now, "en"), secRepairs); len(r) != 1 || r[0].Title != "Browser (Alice) restarted" {
+	if r := rowsOf(e.svc.document(st, now, "en"), secReceivers)[1]; r.Title != "Browser (Alice)" ||
+		r.Subtitle != "Approve on your iPhone · code 1234" {
 		t.Fatalf("re-pair %+v", r)
 	}
 }

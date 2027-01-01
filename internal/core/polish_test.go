@@ -86,8 +86,8 @@ func TestStatusLeads(t *testing.T) {
 	}
 }
 
-// TestTapsAndIcons: the calls to action and a pick's rows run their action on a tap; every action that has an icon
-// names one of TabIcons; a row with a tap has no page.
+// TestTapsAndIcons: the calls to action and a waiting request's row run their action on a tap; every action that has an
+// icon names one of TabIcons; a row with a tap has no page.
 func TestTapsAndIcons(t *testing.T) {
 	e := newEnv(t)
 	now := e.clock.now()
@@ -119,17 +119,13 @@ func TestTapsAndIcons(t *testing.T) {
 			}
 		}
 	}
-	pick := secPickPrefix + "req_2"
-	for k, want := range map[string]string{secReceivers + "/" + rowPair: actPair, pick + "/rec_mail": actPick,
-		pick + "/" + rowNone: actDecline} {
+	for k, want := range map[string]string{secReceivers + "/" + rowPair: actPair,
+		secRequests + "/req_2": actPickPrefix + "req_2"} {
 		if taps[k] != want {
 			t.Errorf("%s: tap %q, want %q (%v)", k, taps[k], want, taps)
 		}
 	}
-	if l := rowsOf(doc, pick); *l[len(l)-1].Lead != (contract.TabLead{Symbol: "skipped"}) {
-		t.Fatalf("none of these %+v", l[len(l)-1].Lead)
-	}
-	if l := rowsOf(doc, secRepairs)[0].Lead; *l != (contract.TabLead{Symbol: "laptop", Tone: contract.ToneWarning}) {
+	if l := rowsOf(doc, secReceivers)[0].Lead; *l != (contract.TabLead{Symbol: "laptop", Tone: contract.ToneWarning}) {
 		t.Fatalf("re-pair lead %+v", l)
 	}
 	// The login rows' actions carry icons; the header action too.
@@ -185,7 +181,7 @@ func TestConfirmIDs(t *testing.T) {
 	if e.state(a).request(id).State != stPicking {
 		t.Fatal("no pick")
 	}
-	res, err = e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + id, Row: rec, Action: actPick})
+	res, err = e.pick(a, id, rec)
 	if err != nil || res.Confirm != confirmID(id) || res.Toast == "" {
 		t.Fatalf("pick: %+v %v", res, err)
 	}

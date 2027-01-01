@@ -18,6 +18,8 @@ import (
 const (
 	formAdd    = "add"
 	formEdit   = "edit"
+	formPick   = "pick" // the login of a request that waits for the person's choice (tab.go)
+	fieldLogin = "login"
 	maxRecords = 500
 	maxHint    = 40
 	// maxSiteText: the site text travels as the confirmation's expected value, at most 512 bytes of clean text.
@@ -159,14 +161,14 @@ func checkBundle(b string) *Refusal {
 }
 
 // opener checks that the action which opened a form is one that opens it now, and returns the record an edit is of.
-// Add opens from the header and from the logins' first row; pair from the connections' last row, and from the header
+// Add opens from the header and from the logins' first row; pick from what waits (pickOf); pair from the connections' last row, and from the header
 // for an app that still shows a document of v1.1 or older.
 func (st *State) opener(form string, q contract.TabActionRequest) (*Record, *Refusal) {
 	switch {
 	case form == formAdd && q.Action == actAdd && (q.Section == "" && q.Row == "" ||
 		q.Section == secLogins && q.Row == rowFirst):
 		return nil, nil
-	case form == formPair && pairOpener(q):
+	case form == formPair && pairOpener(q), form == formPick && st.pickOf(q) != nil:
 		return nil, nil
 	case form == formEdit && q.Section == secLogins && q.Action == formEdit:
 		if rec := st.record(q.Row); rec != nil {
@@ -176,7 +178,8 @@ func (st *State) opener(form string, q contract.TabActionRequest) (*Record, *Ref
 	return nil, refGone
 }
 
-// FormGet answers what a form needs now (GET /hub/v1/forms/{form}): nothing for add and pair; for an edit the record's
+// FormGet answers what a form needs now (GET /hub/v1/forms/{form}): nothing for add and pair; the logins for a pick
+// (pickState); for an edit the record's
 // site, alias and hint, and the stored bundle when the phone may prefill the login and the password from it
 // (editPrefill). No key: they are sealed to the person's phone, which alone opens the bundle.
 func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract.TabActionRequest) (contract.FormState, error) {
@@ -192,6 +195,8 @@ func (s *Service) FormGet(ctx context.Context, c Caller, form string, q contract
 	switch form {
 	case formPair:
 		return contract.FormState{}, nil
+	case formPick:
+		return st.pickState(st.pickOf(q), s.now(), lang), nil
 	case formAdd:
 		if len(st.Records) >= maxRecords {
 			return contract.FormState{}, localize(refTooMany, lang)
@@ -291,15 +296,19 @@ func (s *Service) FormPost(ctx context.Context, c Caller, form string, req contr
 		return s.pairForm(ctx, c, req, lang)
 	}
 	err := s.update(ctx, c.Acc, c.Sub, func(st *State, now time.Time) error {
-		st.Lang = lang
-		rec, ref := st.opener(form, contract.TabActionRequest{Section: req.Section, Row: req.Row, Action: req.Action})
+		st.Lang, res = lang, contract.TabActionResult{} // an update may run this again
+		q := contract.TabActionRequest{Section: req.Section, Row: req.Row, Action: req.Action}
+		rec, ref := st.opener(form, q)
 		if ref != nil {
 			return ref
 		}
 		var err error
-		if form == formAdd {
+		switch form {
+		case formAdd:
 			res.Toast, err = st.add(req, now, lang)
-		} else {
+		case formPick:
+			res.Toast, err = s.pick(st, st.pickOf(q), req.Values[fieldLogin], now, lang, &res.Confirm)
+		default:
 			res.Toast, err = st.edit(rec, req, now, lang)
 		}
 		if err != nil {

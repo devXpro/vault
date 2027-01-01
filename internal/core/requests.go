@@ -203,12 +203,15 @@ func (st *State) direct(alias, site string) *Record {
 	return match
 }
 
+// maxCandidates is how many logins a pick offers: a form field takes contract.FormMaxOptions, and one declines.
+const maxCandidates = contract.FormMaxOptions - 1
+
 // candidates are the records a pick offers, in order (PROTOCOL §7.3): the record the alias names, exact site
-// matches, loose ones, then the most recently used; at most 20.
+// matches, loose ones, then the most recently used; at most maxCandidates.
 func (st *State) candidates(r *Request) []*Record {
 	var out []*Record
 	add := func(rec *Record) {
-		if rec != nil && len(out) < 20 && !slices.Contains(out, rec) {
+		if rec != nil && len(out) < maxCandidates && !slices.Contains(out, rec) {
 			out = append(out, rec)
 		}
 	}

@@ -52,6 +52,7 @@ type Service struct {
 	waitMu  sync.Mutex
 	waiters map[string]chan struct{} // person key -> closed on the next change
 
+	started   time.Time // when this process started: what it does not know yet it says as it was (onlineBefore)
 	presence  presence
 	held      counter
 	auth      authCache
@@ -83,6 +84,7 @@ func New(cfg Config) (*Service, error) {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.started = s.now()
 	s.presence.m = map[string]*pres{}
 	s.limits.m = map[string]limitEvents{}
 	s.held.m = map[string]int{}
@@ -308,8 +310,8 @@ func newCode(taken []string) string {
 	}
 }
 
-// Presence: which receivers hold a poll now (online), in memory: a restart makes every receiver offline until its
-// next poll, which comes within seconds.
+// Presence: which receivers hold a poll now (online), in memory: after a restart none is known to until its next poll,
+// which comes within seconds. Until then the screen says what was last known (onlineBefore); a login waits for a poll.
 
 const onlineGrace = 40 * time.Second
 

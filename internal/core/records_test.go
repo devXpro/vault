@@ -323,7 +323,7 @@ func TestRecentAndScreenActions(t *testing.T) {
 	}
 	// Unknown rows and actions: gone.
 	for _, q := range [][3]string{{secLogins, "rec_none", actDelete}, {secLogins, second, "nope"},
-		{secReceivers, "rcv_none", actRevoke}, {secPickPrefix + "lr_none", second, actPick}, {"x", "y", "z"}} {
+		{secReceivers, "rcv_none", actRevoke}, {"", "", actPickPrefix + "lr_none"}, {"x", "y", "z"}} {
 		if _, err := act(q[0], q[1], q[2]); refusalCode(err) != "gone" {
 			t.Errorf("%v: %v", q, err)
 		}
@@ -358,12 +358,10 @@ func TestPickChoices(t *testing.T) {
 	if !slices.Equal(order[:2], []string{"sso", "web"}) || len(order) != 3 {
 		t.Fatalf("candidates %v: loose, then the rest", order)
 	}
-	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + id, Row: "rec_other",
-		Action: actPick}); refusalCode(err) != "gone" {
+	if _, err := e.pick(a, id, "rec_other"); refusalCode(err) != "gone" {
 		t.Fatal("a record that is not a candidate was used")
 	}
-	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + id, Row: rowNone,
-		Action: actDecline}); err != nil {
+	if _, err := e.pick(a, id, pickNone); err != nil {
 		t.Fatal(err)
 	}
 	if e.wait(a, id)["status"] != statusDenied {
@@ -566,14 +564,14 @@ func TestNeedsName(t *testing.T) {
 		t.Fatalf("show: %v", err)
 	}
 	pid := sid
-	_, err = e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + pid, Row: work.ID, Action: actPick})
+	_, err = e.pick(a, pid, work.ID)
 	if refusalCode(err) != "login_needs_name" {
 		t.Fatalf("pick: %v", err)
 	}
 	if got := e.state(a).request(pid).State; got != stPicking {
 		t.Fatalf("a refused pick moved the request to %s", got)
 	}
-	if _, err := e.svc.TabAction(e.ctx, a, contract.TabActionRequest{Section: secPickPrefix + pid, Row: home.ID, Action: actPick}); err != nil {
+	if _, err := e.pick(a, pid, home.ID); err != nil {
 		t.Fatal(err)
 	}
 	mac.answer(mac.poll())

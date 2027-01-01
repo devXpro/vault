@@ -17,13 +17,10 @@ import (
 
 // Section, row and action ids of the screen (PROTOCOL §5).
 const (
-	secPickPrefix = "pick:"
-	secRepairs    = "repairs"
-	secLogins     = "logins"
-	secReceivers  = "receivers"
-	secRequests   = "requests"
+	secLogins    = "logins"
+	secReceivers = "receivers"
+	secRequests  = "requests"
 
-	rowNone  = "none"
 	rowPair  = "pair"  // the receivers' call to action: connect a computer
 	rowFirst = "first" // the logins' call to action while there is none
 
@@ -35,9 +32,10 @@ const (
 	actDelete  = "delete"
 	actForget  = "forget"
 	actRevoke  = "revoke"
-	actPick    = "pick"
-	actDecline = "decline"
 	actExport  = "export" // a login, or several, moved to another app on the iPhone (PROTOCOL §5)
+
+	actPickPrefix = "pick:" // and the request's id: the form pick for it, from the attention card and its activity row
+	pickNone      = "none"  // the form's option that declines
 
 	exportLogin = "login" // the manifest's export of the logins (hub-module.yaml exports)
 
@@ -94,53 +92,34 @@ func (s *Service) document(st *State, now time.Time, lang string) *contract.TabD
 			Icon: iconExport, Export: exportLogin})
 	}
 	urgent := false
-	rows := 0
 	addSection := func(sec contract.TabSection) {
-		if len(sec.Rows) > 0 && len(doc.Sections) < contract.TabMaxSections {
-			rows += len(sec.Rows)
+		if len(sec.Rows) > 0 {
 			doc.Sections = append(doc.Sections, sec)
 		}
 	}
 
-	// Waiting for you: picks, then re-pairs.
+	// What waits for the person is never a section that pushes the list down: a pick is the attention card (the first
+	// asked; any other is on its activity row), a re-pair is on its connection's row.
 	for i := range st.Requests {
-		r := &st.Requests[i]
-		if r.State != stPicking || st.receiver(r.Receiver) == nil {
-			continue
-		}
-		urgent = true
-		sec := contract.TabSection{ID: secPickPrefix + r.ID,
-			Title:  tr(lang, "tab.pick_title", r.asker(lang), cut(r.asked(), 64)),
-			Footer: tr(lang, "tab.pick_footer", r.Code, in(now, r.Deadline, lang))}
-		for _, rec := range st.candidates(r) {
-			row := st.loginRow(rec, now, lang)
-			row.Actions = []contract.TabAction{{ID: actPick, Title: tr(lang, "act.use"), Icon: iconPick}}
-			row.Tap = actPick // a tap picks it: the approval opens on the phone
-			sec.Rows = append(sec.Rows, row)
-		}
-		sec.Rows = append(sec.Rows, contract.TabRow{ID: rowNone, Title: tr(lang, "tab.none"),
-			Lead: &contract.TabLead{Symbol: "skipped"}, Tap: actDecline,
-			Actions: []contract.TabAction{{ID: actDecline, Title: tr(lang, "act.decline"), Style: contract.ActionDestructive}}})
-		addSection(sec)
-	}
-	repairs := contract.TabSection{ID: secRepairs, Title: tr(lang, "tab.waiting")}
-	for _, rc := range st.Receivers {
-		if rc.Revoked == 0 && rc.Repair != nil && rc.Repair.State == repairPending {
+		if r := &st.Requests[i]; st.picking(r) {
 			urgent = true
-			repairs.Rows = append(repairs.Rows, contract.TabRow{ID: "repair:" + rc.ID,
-				Lead:     &contract.TabLead{Symbol: receiverIcon(&rc), Tone: contract.ToneWarning},
-				Title:    tr(lang, "tab.repair_title", st.receiverLabel(lang, &rc, st.name)),
-				Subtitle: tr(lang, "tab.repair_sub", rc.Repair.Code)})
+			doc.Attention = &contract.TabAttention{Title: tr(lang, "tab.pick_title", r.asker(lang), cut(r.asked(), 64)),
+				Subtitle: tr(lang, "tab.pick_request", r.Code, in(now, r.Deadline, lang)), Tone: contract.ToneWarning,
+				Action: pickAction(r, lang)}
+			break
 		}
 	}
-	addSection(repairs)
+	for i := range st.Receivers {
+		rc := &st.Receivers[i]
+		urgent = urgent || rc.Revoked == 0 && rc.repairing()
+	}
 
 	// Connections and the activity are drawn before the logins are cut to fit the row limit.
 	receivers := s.receiversSection(st, now, lang)
 	requests := st.activitySection(now, lang)
 
 	logins := contract.TabSection{ID: secLogins, Title: tr(lang, "tab.logins"), Preview: loginsPreview}
-	room := contract.TabMaxRows - rows - len(receivers.Rows) - len(requests.Rows)
+	room := contract.TabMaxRows - len(receivers.Rows) - len(requests.Rows)
 	sorted := st.recordsByUse()
 	for _, rec := range sorted[:min(len(sorted), max(0, room))] {
 		row := st.loginRow(rec, now, lang)
@@ -184,6 +163,9 @@ func (s *Service) receiversSection(st *State, now time.Time, lang string) contra
 			live++
 			row := contract.TabRow{ID: rc.ID, Title: st.receiverLabel(lang, rc, st.name), Page: true,
 				Lead: &contract.TabLead{Symbol: receiverIcon(rc)}}
+			if rc.repairing() {
+				row.Lead.Tone = contract.ToneWarning
+			}
 			row.Subtitle, row.Badge = s.receiverState(rc, now, lang)
 			sec.Rows = append(sec.Rows, row)
 		case rc.Why == whyTripwire && t-rc.Revoked < int64(tripwireShown/time.Second):
@@ -209,6 +191,9 @@ func (s *Service) receiverState(rc *Receiver, now time.Time, lang string) (strin
 	online := s.presence.online(rc.ID, now)
 	sub := ""
 	switch {
+	case rc.repairing(): // it restarted with a new key, which the person approves on the phone
+		return tr(lang, "tab.repair_sub", rc.Repair.Code),
+			&contract.TabBadge{Text: tr(lang, "tab.untrusted"), Tone: contract.ToneWarning}
 	case online:
 	case rc.Seen > 0:
 		sub = tr(lang, "tab.seen", ago(now, rc.Seen, lang))
@@ -218,14 +203,38 @@ func (s *Service) receiverState(rc *Receiver, now time.Time, lang string) (strin
 	switch {
 	case !rc.Trusted:
 		return sub, &contract.TabBadge{Text: tr(lang, "tab.untrusted"), Tone: contract.ToneWarning}
-	case online:
+	case online || s.onlineBefore(rc, now):
 		return sub, &contract.TabBadge{Text: tr(lang, "tab.online"), Tone: contract.ToneSuccess}
 	}
 	return sub, &contract.TabBadge{Text: tr(lang, "tab.offline"), Tone: contract.ToneNeutral}
 }
 
-// loginRow is a login's row, in the list and among a pick's candidates: its monogram, the alias, then "place · hint",
-// and the badge that says it needs a short name, else a sign-up's (loginBadge).
+// repairing reports whether the receiver restarted with a new key that waits for the person's yes.
+func (rc *Receiver) repairing() bool { return rc.Repair != nil && rc.Repair.State == repairPending }
+
+// seenBefore is how long before this process started a receiver may have been seen last and still count as online
+// until then: a poll writes that time once a minute (seenEvery) and is held for up to 25 s, and a restart takes a
+// while.
+const seenBefore = 3 * time.Minute
+
+// onlineBefore reports whether rc was online when the process before this one ended and has had no time to poll since:
+// its state is not known yet, so the screen shows the last one, with when it was seen.
+func (s *Service) onlineBefore(rc *Receiver, now time.Time) bool {
+	return now.Sub(s.started) < onlineGrace && s.started.Sub(time.Unix(rc.Seen, 0)) < seenBefore
+}
+
+// picking reports whether r waits for the person to choose its login.
+func (st *State) picking(r *Request) bool {
+	return r.State == stPicking && st.receiver(r.Receiver) != nil
+}
+
+// pickAction opens the form pick for r.
+func pickAction(r *Request, lang string) contract.TabAction {
+	return contract.TabAction{ID: actPickPrefix + r.ID, Title: tr(lang, "act.choose"), Icon: iconPick, Form: formPick}
+}
+
+// loginRow is a login's row: its monogram, the alias, then "place · hint", and the badge that says it needs a short
+// name, else a sign-up's (loginBadge).
 func (st *State) loginRow(rec *Record, now time.Time, lang string) contract.TabRow {
 	row := contract.TabRow{ID: rec.ID, Title: rec.Alias, Subtitle: cut(loginSubtitle(rec), contract.TabMaxSubtitle),
 		Lead: monogram(rec), Badge: st.loginBadge(rec, now, lang)}
@@ -398,10 +407,12 @@ func (st *State) recordsByUse() []*Record {
 	return out
 }
 
-// activityEntry is one row of the activity: the newest of consecutive requests of one kind, and how many there were.
+// activityEntry is one row of the activity: the newest of consecutive requests of one kind, how many there were, and
+// the id of the oldest, the row's: it stays while newer ones join.
 type activityEntry struct {
 	r     *Request
 	count int
+	id    string
 }
 
 // activity is the requests of the last day, newest first, consecutive ones with the same login, receiver, client and
@@ -419,18 +430,20 @@ func (st *State) activity(now time.Time) []activityEntry {
 	for _, r := range recent {
 		if prev != nil && st.sameKind(prev, r) && prev.Created-r.Created <= int64(mergeGap/time.Second) {
 			out[len(out)-1].count++
+			out[len(out)-1].id = r.ID
 		} else {
-			out = append(out, activityEntry{r: r, count: 1})
+			out = append(out, activityEntry{r: r, count: 1, id: r.ID})
 		}
 		prev = r
 	}
 	return out
 }
 
-// sameKind reports whether two requests read the same in the activity: a login and a sign-up never merge.
+// sameKind reports whether two requests read the same in the activity: a login and a sign-up never merge, and neither
+// does one that waits for the person's choice (its row opens it).
 func (st *State) sameKind(a, b *Request) bool {
-	return a.Kind == b.Kind && a.target() == b.target() && a.Receiver == b.Receiver && a.Client == b.Client &&
-		a.Label == b.Label && st.word(a) == st.word(b)
+	return !st.picking(a) && !st.picking(b) && a.Kind == b.Kind && a.target() == b.target() &&
+		a.Receiver == b.Receiver && a.Client == b.Client && a.Label == b.Label && st.word(a) == st.word(b)
 }
 
 // target is what a request is about: its record once known, else the alias or the site it asked for.
@@ -507,9 +520,14 @@ func (st *State) activitySection(now time.Time, lang string) contract.TabSection
 		if !ok {
 			lead = contract.TabLead{Symbol: "skipped"}
 		}
-		sec.Rows = append(sec.Rows, contract.TabRow{ID: r.ID, Title: cut(title, 64), Lead: &lead,
+		row := contract.TabRow{ID: e.id, Title: cut(title, 64), Lead: &lead,
 			Subtitle: cut(joinDot(word, r.asker(lang), rcName), contract.TabMaxSubtitle),
-			Detail:   cut(ago(now, r.Created, lang), contract.TabMaxDetail)})
+			Detail:   cut(ago(now, r.Created, lang), contract.TabMaxDetail)}
+		if st.picking(r) {
+			row.Actions = []contract.TabAction{pickAction(r, lang)}
+			row.Tap = row.Actions[0].ID
+		}
+		sec.Rows = append(sec.Rows, row)
 	}
 	return sec
 }
@@ -548,6 +566,8 @@ func (s *Service) TabAction(ctx context.Context, c Caller, req contract.TabActio
 func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, lang string, opened *string) (string, error) {
 	t := now.Unix()
 	switch {
+	case st.pickOf(q) != nil:
+		return "", refUpdateApp // a form action posted by a client that predates forms
 	case q.Section == "" && q.Row == "", q.Section == secReceivers && q.Row == rowPair,
 		q.Section == secLogins && q.Row == rowFirst:
 		switch q.Action {
@@ -598,31 +618,60 @@ func (s *Service) action(st *State, q contract.TabActionRequest, now time.Time, 
 			s.revoke(st, rc, whyPerson, t)
 			return tr(lang, "toast.revoked"), nil
 		}
-	case strings.HasPrefix(q.Section, secPickPrefix):
-		r := st.request(strings.TrimPrefix(q.Section, secPickPrefix))
-		if r == nil || r.State != stPicking {
-			break
+	}
+	return "", refGone
+}
+
+// pickOf is the request the form pick is opened for: by the attention card, or by the request's row in the activity.
+func (st *State) pickOf(q contract.TabActionRequest) *Request {
+	id, ok := strings.CutPrefix(q.Action, actPickPrefix)
+	if !ok || (q.Section != "" || q.Row != "") && (q.Section != secRequests || q.Row != id) {
+		return nil
+	}
+	if r := st.request(id); r != nil && st.picking(r) {
+		return r
+	}
+	return nil
+}
+
+// pickState is the form pick for r: who asks for which site, the request's code, and the logins to choose from, then
+// "None of these".
+func (st *State) pickState(r *Request, now time.Time, lang string) contract.FormState {
+	var opts []contract.FormOption
+	for _, rec := range st.candidates(r) {
+		label := joinDot(rec.Alias, loginSubtitle(rec))
+		if st.needsName(rec) {
+			label = joinDot(rec.Alias, tr(lang, "tab.needs_name"))
 		}
-		switch {
-		case q.Row == rowNone && q.Action == actDecline:
-			s.end(st, r, statusDenied, "", t)
-			return tr(lang, "toast.declined"), nil
-		case q.Action == actPick:
-			for _, rec := range st.candidates(r) {
-				if rec.ID == q.Row {
-					if st.needsName(rec) {
-						return "", refNeedsName
-					}
-					r.Record, r.State, r.Round = rec.ID, stKeying, 2
-					r.KeyNA, r.Deadline = t+int64(keyLife/time.Second), t+int64(probeTimeout/time.Second)
-					st.dropOutbox(pickID(r.ID))
-					// The receiver publishes its key next, and vault writes the confirmation under this id: the hub waits a
-					// few seconds for it, else drops the id and the app shows the toast.
-					*opened = confirmID(r.ID)
-					return tr(lang, "toast.pick"), nil
-				}
-			}
+		opts = append(opts, contract.FormOption{ID: rec.ID, Label: cut(label, contract.FormMaxLabel)})
+	}
+	opts = append(opts, contract.FormOption{ID: pickNone, Label: tr(lang, "tab.none")})
+	return contract.FormState{Options: map[string][]contract.FormOption{fieldLogin: opts},
+		Notice: cut(joinDot(tr(lang, "tab.pick_title", r.asker(lang), cut(r.asked(), 64)),
+			tr(lang, "tab.pick_request", r.Code, in(now, r.Deadline, lang))), contract.FormMaxNotice)}
+}
+
+// pick takes the person's choice for r, and returns its toast; the id of the confirmation that follows goes in opened.
+func (s *Service) pick(st *State, r *Request, choice string, now time.Time, lang string, opened *string) (string, error) {
+	t := now.Unix()
+	if choice == pickNone {
+		s.end(st, r, statusDenied, "", t)
+		return tr(lang, "toast.declined"), nil
+	}
+	for _, rec := range st.candidates(r) {
+		if rec.ID != choice {
+			continue
 		}
+		if st.needsName(rec) {
+			return "", refNeedsName
+		}
+		r.Record, r.State, r.Round = rec.ID, stKeying, 2
+		r.KeyNA, r.Deadline = t+int64(keyLife/time.Second), t+int64(probeTimeout/time.Second)
+		st.dropOutbox(pickID(r.ID))
+		// The receiver publishes its key next, and vault writes the confirmation under this id: the hub waits a
+		// few seconds for it, else drops the id and the app shows the toast.
+		*opened = confirmID(r.ID)
+		return tr(lang, "toast.pick"), nil
 	}
 	return "", refGone
 }

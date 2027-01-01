@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- **When an assistant asks which login to use, the Vault tab shows it as the attention card**, not as a list of logins
+  put in above everything. **Choose a login** opens the logins in a sheet, with "None of these"; the same sheet opens
+  from the request's row in the activity.
+- A computer that restarted and waits for an approval says so on its own row under Connections.
+- After a restart of the module a connection is shown as it was last known, with when it was seen, not as offline for a
+  moment.
+- A login that joins a row of the activity ("logged in (2)") leaves the row in place.
+- The sheet of **Edit** has the title of its button.
+
 ## [1.5.1] - 2026-12-31
 
 - The Vault list shows the newest activity first: a login made by a sign-up, or used last, is on top.

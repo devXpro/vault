@@ -415,7 +415,7 @@ func TestForms(t *testing.T) {
 			t.Fatalf("%s: labels %+v", name, f.Fields)
 		}
 	}
-	if m.Forms["edit"].Title["ru"] != "Изменить логин" {
+	if m.Forms["edit"].Title["ru"] != "Изменить" {
 		t.Fatal("edit title")
 	}
 	// One help line under the site, the short name and the hint, in 14 languages; one wording for add and edit. The edit

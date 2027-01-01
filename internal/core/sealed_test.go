@@ -130,7 +130,7 @@ func TestSealedNoRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sectionOf(&doc, secRepairs) != nil {
+	if r := rowsOf(&doc, secReceivers)[0]; r.Lead.Tone == contract.ToneWarning {
 		t.Fatal("a re-pair waits on the screen")
 	}
 	r.poll() // it goes on as before

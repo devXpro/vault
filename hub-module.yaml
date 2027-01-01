@@ -239,22 +239,23 @@ forms:
           "zh-Hant": "只有你在確認時看得到，例如「工作」。"
   # The same fields in the same order, the site, alias and hint prefilled. The iPhone app may fill the login and the
   # password from the stored bundle (sealed prefill); without a new bundle the save is a rename (docs/PROTOCOL.md §4.2).
+  # Its title is the word of the action that opens it (act.edit): the sheet never changes its title.
   edit:
     title:
-      en: "Change login"
-      ru: "Изменить логин"
-      uk: "Змінити логін"
-      pl: "Zmień login"
-      de: "Zugangsdaten ändern"
-      fr: "Modifier l’identifiant"
-      es: "Cambiar el acceso"
-      it: "Modifica l’accesso"
-      nl: "Inloggegevens wijzigen"
-      "pt-BR": "Alterar login"
-      tr: "Giriş bilgisini değiştir"
-      ar: "تعديل بيانات الدخول"
-      "zh-Hans": "修改登录信息"
-      "zh-Hant": "修改登入資訊"
+      en: "Edit"
+      ru: "Изменить"
+      uk: "Змінити"
+      pl: "Zmień"
+      de: "Ändern"
+      fr: "Modifier"
+      es: "Editar"
+      it: "Modifica"
+      nl: "Wijzigen"
+      "pt-BR": "Editar"
+      tr: "Düzenle"
+      ar: "تعديل"
+      "zh-Hans": "编辑"
+      "zh-Hant": "編輯"
     fields:
       - key: site
         label: *site
@@ -363,6 +364,58 @@ forms:
         required: true
         scan: qr
         pins: receiver
+  # An assistant asks for a login that does not say which one (docs/PROTOCOL.md §7.3): the attention card opens it. The
+  # options are the person's logins, sent per opening, and "None of these".
+  pick:
+    title:
+      en: "Choose a login"
+      ru: "Выбрать логин"
+      uk: "Вибрати логін"
+      pl: "Wybierz login"
+      de: "Login auswählen"
+      fr: "Choisir un identifiant"
+      es: "Elegir un acceso"
+      it: "Scegli un accesso"
+      nl: "Kies een login"
+      "pt-BR": "Escolher um login"
+      tr: "Giriş bilgisi seç"
+      ar: "اختر بيانات الدخول"
+      "zh-Hans": "选择登录信息"
+      "zh-Hant": "選擇登入資訊"
+    submit:
+      en: "Use"
+      ru: "Использовать"
+      uk: "Використати"
+      pl: "Użyj"
+      de: "Verwenden"
+      fr: "Utiliser"
+      es: "Usar"
+      it: "Usa"
+      nl: "Gebruiken"
+      "pt-BR": "Usar"
+      tr: "Kullan"
+      ar: "استخدم"
+      "zh-Hans": "使用"
+      "zh-Hant": "使用"
+    fields:
+      - key: login
+        label:
+          en: "Login"
+          ru: "Логин"
+          uk: "Логін"
+          pl: "Login"
+          de: "Login"
+          fr: "Identifiant"
+          es: "Acceso"
+          it: "Accesso"
+          nl: "Login"
+          "pt-BR": "Login"
+          tr: "Giriş bilgisi"
+          ar: "بيانات الدخول"
+          "zh-Hans": "登录信息"
+          "zh-Hant": "登入資訊"
+        type: choice
+        required: true
 # The logins' bundles as a credential an app outside the hub takes: the iPhone app moves them to 1Password (the
 # login page's and the screen's "Move to 1Password" actions, docs/PROTOCOL.md §5).
 exports:

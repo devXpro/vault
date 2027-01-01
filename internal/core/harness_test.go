@@ -366,6 +366,13 @@ func (e *env) submitAdd(c Caller, site, alias, login, password string) (contract
 		Bundle: e.phone.bundle(c, formAdd, values, login, password)})
 }
 
+// pick chooses a login for request id, or pickNone, in the form the attention card opens.
+func (e *env) pick(c Caller, id, choice string) (contract.TabActionResult, error) {
+	e.t.Helper()
+	return e.svc.FormPost(e.ctx, c, formPick, contract.FormRequest{Action: actPickPrefix + id,
+		Values: map[string]string{fieldLogin: choice}})
+}
+
 // outbox is the outbox as the hub reads it.
 func (e *env) outbox() []contract.OutboxItem {
 	e.t.Helper()
