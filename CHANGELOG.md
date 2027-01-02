@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.6.0] - 2027-01-02
+
 - **When an assistant asks which login to use, the Vault tab shows it as the attention card**, not as a list of logins
   put in above everything. **Choose a login** opens the logins in a sheet, with "None of these"; the same sheet opens
   from the request's row in the activity.
